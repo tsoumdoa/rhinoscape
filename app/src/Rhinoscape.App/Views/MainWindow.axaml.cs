@@ -23,10 +23,9 @@ public partial class MainWindow : Window
     {
         _theme = theme;
         InitializeComponent();
-        UpdateThemeLabel();
-        SizeChanged += (_, _) => ArrangePanels();
-
-        Viewport.SizeChanged += (_, e) => _vm?.ViewportResized(e.NewSize.Width, e.NewSize.Height);
+        UpdateThemeHint();
+        Workspace.SizeChanged += (_, _) => UpdateWorkspaceSize();
+        Viewport.DoubleTapped += (_, _) => SetFocusView(false);
         Viewport.PointerPressed += OnPointerPressed;
         Viewport.PointerMoved += OnPointerMoved;
         Viewport.PointerReleased += (_, _) => _lastPointer = null;
@@ -49,36 +48,27 @@ public partial class MainWindow : Window
         _vm.PickExportPath = PickExportPathAsync;
         UpdateSyncDot();
         UpdateCursor();
-        ArrangePanels();
-        if (Viewport.Bounds.Width > 0) _vm.ViewportResized(Viewport.Bounds.Width, Viewport.Bounds.Height);
+        UpdateWorkspaceSize();
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(MainViewModel.SyncStatus)) UpdateSyncDot();
         if (e.PropertyName == nameof(MainViewModel.CanNavigate)) UpdateCursor();
-        if (e.PropertyName is nameof(MainViewModel.IsAdvancedOpen) or nameof(MainViewModel.IsMaterialsOpen))
-            ArrangePanels();
+        if (e.PropertyName == nameof(MainViewModel.CanUseFrame) && _vm?.CanUseFrame != true)
+            SetFocusView(false);
     }
 
-    private bool _lookHidden;
-
-    private void ArrangePanels()
+    private void UpdateWorkspaceSize()
     {
-        var width = Bounds.Width > 0 ? Bounds.Width : Width;
-        Classes.Set("compact", width < 900);
-        Inspector.IsVisible = _vm is { IsAdvancedOpen: true } or { IsMaterialsOpen: true };
-        LookPanel.IsVisible = !_lookHidden && !(width < 960 && Inspector.IsVisible);
-        PanelToggle.IsChecked = !LookPanel.IsVisible;
-        Avalonia.Automation.AutomationProperties.SetName(PanelToggle,
-            LookPanel.IsVisible ? "Hide look panel" : "Show look panel");
-    }
-
-    private void TogglePanel(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
-    {
-        _lookHidden = LookPanel.IsVisible;
-        if (!_lookHidden && Bounds.Width < 960 && Inspector.IsVisible) DismissDrawer();
-        ArrangePanels();
+        // Only a window resize changes the render target. Fit the same frame into
+        // the remaining space when a drawer opens or the toolbar is hidden.
+        var size = Workspace.Bounds;
+        if (size.Width <= 0 || size.Height <= Toolbar.Height) return;
+        Classes.Set("shortStats", size.Width < 1190);
+        Classes.Set("compact", size.Width < 1010);
+        Classes.Set("narrow", size.Width < 860);
+        _vm?.ViewportResized(size.Width, size.Height - Toolbar.Height);
     }
 
     private void CloseDrawer(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => DismissDrawer();
@@ -88,22 +78,42 @@ public partial class MainWindow : Window
         if (_vm == null) return;
         if (_vm.IsMaterialsOpen) MaterialsButton.Focus();
         if (_vm.IsAdvancedOpen) AdvancedButton.Focus();
-        _vm.IsMaterialsOpen = false;
-        _vm.IsAdvancedOpen = false;
+        if (_vm.IsLookOpen) PanelToggle.Focus();
+        _vm.ActivePanel = WorkspacePanel.None;
+    }
+
+    private void EnterFocusView(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => SetFocusView(true);
+
+    private void SetFocusView(bool focus)
+    {
+        if (focus != Toolbar.IsVisible) return;
+        if (focus && _vm is not { CanUseFrame: true, IsExporting: false }) return;
+        Toolbar.IsVisible = !focus;
+        DrawerHost.IsVisible = !focus;
+        if (focus) Viewport.Focus();
+        else FocusButton.Focus();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Handled || e.Key != Key.Escape || !Inspector.IsVisible) return;
-        DismissDrawer();
+        if (e.Handled) return;
+        if (e.Key == Key.F11) SetFocusView(Toolbar.IsVisible);
+        else if (e.Key == Key.Escape && !Toolbar.IsVisible) SetFocusView(false);
+        else if (e.Key == Key.Escape && Inspector.IsVisible) DismissDrawer();
+        else return;
         e.Handled = true;
     }
 
-    private void UpdateThemeLabel()
+    private void DismissNotice(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_vm is { HasNotice: true, IsExporting: false }) _vm.StatusMessage = null;
+        StatusButton.Flyout?.Hide();
+    }
+
+    private void UpdateThemeHint()
     {
         bool dark = Application.Current!.RequestedThemeVariant == ThemeVariant.Dark;
-        ThemeLabel.Text = dark ? "Light" : "Dark";
         var hint = dark ? "Switch to light theme" : "Switch to dark theme";
         ToolTip.SetTip(ThemeSwitch, hint);
         Avalonia.Automation.AutomationProperties.SetName(ThemeSwitch, hint);
@@ -114,7 +124,7 @@ public partial class MainWindow : Window
         var app = Application.Current!;
         var next = app.RequestedThemeVariant == ThemeVariant.Dark ? ThemeVariant.Light : ThemeVariant.Dark;
         app.RequestedThemeVariant = next;
-        UpdateThemeLabel();
+        UpdateThemeHint();
         UpdateSyncDot();
         if (!_theme.Save(next) && _vm != null)
             _vm.StatusMessage = "Theme changed for this session. Could not save the preference.";

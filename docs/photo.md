@@ -9,7 +9,7 @@ package hashes and the outstanding Raytraced comparison.
 ## Render the current view
 
 1. Run `RhinoscapeOpen` in Rhino. The app follows the active viewport.
-2. Choose **Photo**. Live sessions start with **Rhino sun**. Select **Preset lighting**
+2. Choose **Photo**. Live sessions start with **Rhino sun**. Open **Look** and select **Preset lighting**
    for Overcast soft, Morning sun, Golden hour, Gallery white or Dusk interior.
    The demo starts with Overcast soft. [Six panoramas](lighting.md) are included.
 3. Use **Exposure** to adjust the result. The [look pipeline](look.md) applies
@@ -20,16 +20,19 @@ package hashes and the outstanding Raytraced comparison.
 
 ## Workspace
 
-The top toolbar contains the five render modes, Materials, Advanced and
-Export. The panel button beside the Rhinoscape mark hides the look controls
-for a larger preview. On narrow windows the inspector temporarily takes
-their place. Escape closes the inspector.
+The window opens with a single toolbar above the preview. **Look**,
+**Materials** and **Advanced** share one panel on the right. Select the
+active tool again or press **Esc** to close the panel. The preview fits the
+available space without cropping or restarting sampling.
 
-The bottom strip shows connection status, sample count, image size and
-camera lock. Choose **Dark** or **Light** at the right edge to switch themes.
-The first launch uses light. The app remembers the preference on this
-computer, independently of Rhino documents and named views. Switching themes
-keeps the render settings and exported pixels unchanged.
+- Click the status readout for the full document name, sample count, image
+  size and any export message. Narrow windows show abbreviated details.
+- The camera icon locks the view. The half-circle switches between light
+  and dark. Light is the default. The app saves this choice on the computer,
+  independently of Rhino documents and named views.
+- Press **F11** or click the four corners to hide the toolbar and panel.
+  Press **Esc**, press **F11** again or double-click the preview to return.
+  Focus view stays inside the window. It is unavailable during export.
 
 ## Edit the model
 

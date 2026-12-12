@@ -8,6 +8,7 @@ using Rhinoscape.App.Rendering;
 
 namespace Rhinoscape.App.ViewModels;
 
+public enum WorkspacePanel { None, Look, Materials, Advanced }
 public enum SyncStatus { Demo, Connecting, Connected, Disconnected }
 
 public sealed class PresetItem(Preset preset)
@@ -56,7 +57,7 @@ public partial class MainViewModel : ObservableObject
         if (host is not null) host.FrameUpdated += OnFrameUpdated;
     }
 
-    // ---- left rail ----
+    // ---- render mode and look ----
 
     public IReadOnlyList<ViewMode> Modes { get; } = Enum.GetValues<ViewMode>();
     public IReadOnlyList<PresetItem> PresetItems { get; }
@@ -130,6 +131,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasNotice))] private string? _statusMessage;
     public bool HasNotice => Frame != null && !string.IsNullOrWhiteSpace(StatusMessage);
     [ObservableProperty] private string _sampleText = "";
+    [ObservableProperty] private string _sampleCount = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanUseFrame), nameof(HasNotice))] private IImage? _frame;
     private const string WaitingForPreview = "Rendering the first preview…";
     private bool _hasSnapshot;
@@ -149,7 +151,7 @@ public partial class MainViewModel : ObservableObject
         _syncGeneration++;
         ExportCommand.Cancel();
         Frame = null;
-        SampleText = "";
+        SampleCount = SampleText = "";
         StatusMessage = message;
         NotifySession();
     }
@@ -204,12 +206,33 @@ public partial class MainViewModel : ObservableObject
     /// <summary>Set by the view. A null path means the picker was cancelled.</summary>
     public Func<Task<string?>>? PickExportPath { get; set; }
 
-    // ---- right drawer (Advanced) ----
+    // Only one inspector can occupy the edge of the canvas.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLookOpen), nameof(IsMaterialsOpen), nameof(IsAdvancedOpen), nameof(IsPanelOpen))]
+    private WorkspacePanel _activePanel;
+    public bool IsPanelOpen => ActivePanel != WorkspacePanel.None;
+    public bool IsLookOpen
+    {
+        get => ActivePanel == WorkspacePanel.Look;
+        set => SetPanel(WorkspacePanel.Look, value);
+    }
+    public bool IsMaterialsOpen
+    {
+        get => ActivePanel == WorkspacePanel.Materials;
+        set => SetPanel(WorkspacePanel.Materials, value);
+    }
+    public bool IsAdvancedOpen
+    {
+        get => ActivePanel == WorkspacePanel.Advanced;
+        set => SetPanel(WorkspacePanel.Advanced, value);
+    }
 
-    [ObservableProperty] private bool _isAdvancedOpen;
-    [ObservableProperty] private bool _isMaterialsOpen;
-    partial void OnIsAdvancedOpenChanged(bool value) { if (value) IsMaterialsOpen = false; }
-    partial void OnIsMaterialsOpenChanged(bool value) { if (value) IsAdvancedOpen = false; }
+    private void SetPanel(WorkspacePanel panel, bool open)
+    {
+        if (open) ActivePanel = panel;
+        else if (ActivePanel == panel) ActivePanel = WorkspacePanel.None;
+    }
+
     [ObservableProperty] private decimal? _maxSamples = 256; // decimal? to match NumericUpDown.Value
     [ObservableProperty] private double _resolutionScale = 1.0;
     public string RenderDevice { get; }
@@ -369,6 +392,7 @@ public partial class MainViewModel : ObservableObject
         Frame = image;
         uint max = CurrentRenderOptions.MaxSamples;
         string samples = max > 0 ? $"{info.samples} / {max}" : $"{info.samples}";
+        SampleCount = $"{info.samples} spp";
         SampleText = $"{samples} spp" + (info.denoised != 0 ? " · denoised" : "") + $" · {info.width}×{info.height}";
     }
 }

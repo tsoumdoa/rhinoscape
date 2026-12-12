@@ -26,7 +26,8 @@ public class MainViewModelTests
         }
         public void SetLook(LookData look) => Looks.Add(look);
         public void SetRenderOptions(RenderParams options) => Options.Add(options);
-        public void SetViewportSize(double width, double height) { }
+        public List<(double Width, double Height)> ViewportSizes { get; } = [];
+        public void SetViewportSize(double width, double height) => ViewportSizes.Add((width, height));
         public void Navigate(NavigateKind kind, double dx, double dy, double viewHeight) => Navigations.Add(kind);
         public List<bool> CameraLocks { get; } = [];
         public void SetCameraLocked(bool locked) => CameraLocks.Add(locked);

@@ -41,7 +41,7 @@ public class WorkspaceTests
     }
 
     [Fact]
-    public async Task Theme_and_panel_controls_work_at_minimum_size_without_changing_render_settings()
+    public async Task Workspace_controls_fit_and_leave_the_render_target_stable()
     {
         var session = HeadlessUnitTestSession.StartNew(typeof(WorkspaceTests));
         try { await session.Dispatch(CheckWorkspace, TestContext.Current.CancellationToken); }
@@ -57,10 +57,12 @@ public class WorkspaceTests
         var folder = Directory.CreateTempSubdirectory("rs-workspace-");
         var preference = new ThemePreference(Path.Combine(folder.FullName, "theme.txt"));
         Application.Current!.RequestedThemeVariant = ThemeVariant.Light;
-        var vm = new MainViewModel(new MainViewModelTests.FakeHost(), SyncStatus.Connected);
+        var host = new MainViewModelTests.FakeHost();
+        var vm = new MainViewModel(host, SyncStatus.Connected);
         vm.SetSync(SyncStatus.Connected, new string('a', 240) + ".3dm");
         vm.SnapshotReceived();
         vm.Frame = new DrawingImage();
+        vm.SampleCount = "256 spp";
         vm.SampleText = "256 / 256 spp · denoised · 1920×1080";
         var window = new MainWindow(preference) { DataContext = vm, Width = 720, Height = 420 };
         try
@@ -83,7 +85,21 @@ public class WorkspaceTests
                 Layout();
             }
             var theme = window.FindControl<Button>("ThemeSwitch")!;
-            var look = window.FindControl<Border>("LookPanel")!;
+            var look = window.FindControl<ScrollViewer>("LookPanel")!;
+            var view = window.FindControl<Border>("Viewport")!;
+            var bar = window.FindControl<Border>("Toolbar")!;
+            var focus = window.FindControl<Button>("FocusButton")!;
+            var status = window.FindControl<Button>("StatusButton")!;
+            void KeyStroke(PhysicalKey key)
+            {
+                window.KeyPressQwerty(key, RawInputModifiers.None);
+                window.KeyReleaseQwerty(key, RawInputModifiers.None);
+                Layout();
+            }
+            Layout();
+            Assert.Equal(new Size(720, 386), view.Bounds.Size);
+            Assert.Equal((720d, 386d), host.ViewportSizes.Last());
+            host.ViewportSizes.Clear();
             var inspector = window.FindControl<Border>("Inspector")!;
             var original = vm.CurrentRenderOptions;
             Click(theme);
@@ -94,19 +110,33 @@ public class WorkspaceTests
             Click(theme);
             Assert.Equal(ThemeVariant.Light, preference.Read());
 
+            vm.StatusMessage = "Saved " + new string('x', 180) + ".png";
+            Click(status);
+            Assert.True(status.Flyout!.IsOpen);
+            status.Flyout.Hide();
+            Assert.Equal(new Size(720, 386), view.Bounds.Size);
+            vm.StatusMessage = null;
             Click(window.FindControl<Button>("AdvancedButton")!);
             Assert.True(inspector.IsVisible);
-            Assert.False(look.IsVisible);
-            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
-            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
-            Layout();
+            Assert.Equal(456, view.Bounds.Width);
+            KeyStroke(PhysicalKey.Escape);
             Assert.False(inspector.IsVisible);
-            Assert.True(look.IsVisible);
-            var collapse = window.FindControl<Button>("PanelToggle")!;
-            Click(collapse);
-            Assert.False(look.IsVisible);
-            Click(collapse);
-            Assert.True(look.IsVisible);
+            var toggle = window.FindControl<Button>("PanelToggle")!;
+            Click(toggle);
+            Assert.True(look.IsEffectivelyVisible);
+            Assert.Equal(524, view.Bounds.Width);
+            Click(focus);
+            Assert.False(bar.IsVisible);
+            Assert.False(look.IsEffectivelyVisible);
+            Assert.Equal(window.ClientSize, view.Bounds.Size);
+            KeyStroke(PhysicalKey.Escape);
+            Assert.True(look.IsEffectivelyVisible);
+            KeyStroke(PhysicalKey.F11);
+            Assert.False(bar.IsVisible);
+            KeyStroke(PhysicalKey.F11);
+            Assert.True(bar.IsVisible);
+            Assert.True(look.IsEffectivelyVisible);
+            Assert.Empty(host.ViewportSizes);
 
             var camera = window.FindControl<Button>("CameraLock")!;
             camera.Focus();
@@ -129,12 +159,38 @@ public class WorkspaceTests
 
             window.Width = 1200;
             Layout();
+            Assert.Equal((1200d, 386d), host.ViewportSizes.Last());
+            host.ViewportSizes.Clear();
             Click(window.FindControl<Button>("MaterialsButton")!);
-            Assert.True(look.IsVisible);
+            Assert.False(look.IsVisible);
             Assert.True(inspector.IsVisible);
             Click(window.FindControl<Button>("AdvancedButton")!);
             Assert.True(vm.IsAdvancedOpen);
             Assert.False(vm.IsMaterialsOpen);
+            Assert.Equal(936, view.Bounds.Width);
+            Click(toggle);
+            Assert.True(vm.IsLookOpen);
+            Assert.False(vm.IsAdvancedOpen);
+            Click(toggle);
+            Assert.Equal(1200, view.Bounds.Width);
+            Assert.Empty(host.ViewportSizes);
+
+            Click(focus);
+            Click(view);
+            Click(view);
+            Assert.True(bar.IsVisible);
+
+            vm.IsExporting = true;
+            Layout();
+            KeyStroke(PhysicalKey.F11);
+            Assert.True(bar.IsVisible);
+            Assert.False(focus.IsVisible);
+            vm.IsExporting = false;
+            Click(focus);
+            vm.SetSync(SyncStatus.Disconnected);
+            Layout();
+            Assert.True(bar.IsVisible);
+            Assert.False(focus.IsEnabled);
         }
         finally
         {

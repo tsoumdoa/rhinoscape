@@ -14,7 +14,7 @@ verified work from targets for other hosts, GPUs and distribution.
 1. Run `RhinoscapeOpen` in Rhino. A separate window follows the active view.
    Opening it leaves the document unchanged. A broken connection requires a
    fresh scene before export. Closing the session intentionally closes its window.
-2. Start in **Photo** with Rhino sun. Choose **Preset lighting** to see
+2. Start in **Photo** with Rhino sun. In **Look**, choose **Preset lighting** to see
    Overcast soft, Morning sun, Golden hour, Gallery white and Dusk interior.
    Alternatively, choose and rotate one of six panoramas. Exposure is in EV.
 3. Change modes without rebuilding the model by hand. **Clay** studies mass
@@ -24,8 +24,9 @@ verified work from targets for other hosts, GPUs and distribution.
    The standalone demo has its own orbit, pan and zoom controls.
 5. Use **Materials** to edit a Rhino selection or layer. Use **Advanced** for
    named-view settings, lighting options, layer ghosting, sample limits,
-   preview scale and device information. Both drawers start closed. The [workspace](photo.md#workspace) keeps
-   status and sampling information outside the render in both themes.
+   preview scale and device information. The [workspace](photo.md#workspace)
+   opens with a single toolbar. One optional panel fits beside the preview.
+   Changing panels preserves framing and accumulated samples.
 6. **Export** saves the displayed PNG or renders at a chosen width while
    preserving proportions. OpenEXR exports include linear and display colour,
    depth, object ID, normals, albedo and AO. Interrupted writes preserve the
@@ -83,7 +84,7 @@ These identifiers retain the original design priorities. A target can span sever
 | F8–F10 | Curated materials, automatic portals and saved settings per named view | 32 materials, glazing-based portals and explicit document writes |
 | F11 | Temporary diagram overrides | One layer as glass. Wireframe deferred |
 | N1, N3 | CPU fallback, prebuilt GPU kernels and simple installation | Windows MSI and Yak built. See the [device matrix](devices.md) |
-| N4 | Keep common controls visible and secondary controls out of the image | Mode-specific controls and mutually exclusive drawers. Verify at narrow widths |
+| N4 | Keep common controls visible and secondary controls out of the image | One toolbar, a shared side panel and F11 focus view. Tested down to 720 × 420 |
 
 The first release focuses on stills. Walkthroughs, VR, animation, panoramic
 output, entourage assets, Grasshopper preview geometry and a node editor
