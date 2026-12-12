@@ -6,8 +6,11 @@ An open-source renderer for Rhino (working name). A separate app, live-linked to
 Rhino, built on Cycles, aimed at tasteful realistic stills and clean diagrams
 with almost no setup. Private until v0.
 
-**v0 in progress.** [Clay, Line and PNG export](docs/v0.md) now work from
-the live viewport. Try `--demo --mode line` after building the app and core.
+**Private Windows v0 candidate.** [Clay, Line, Paper and Muted](docs/v0.md)
+render live in Rhino 8. Save the preview, render a larger PNG or export
+a multi-channel OpenEXR. The [Windows packaging guide](packaging/README.md)
+covers the unsigned app installer and Rhino plugin. Review the
+[release blockers](docs/v0.md#before-public-distribution) before sharing binaries.
 
 **M0 passed on Windows with Rhino 8 and the Radeon 8060S.** The published app
 rendered all three prepared views within the preview budget and recovered
@@ -28,7 +31,7 @@ the edited scene after an app restart. [Results and repeat instructions](docs/be
 
 ## Run the Windows prototype
 
-Use branch `m0-spike`, .NET 10 and an x64 C++ toolchain. For the Cycles backend
+Use .NET 10 and an x64 C++ toolchain. For the Cycles backend
 first follow [the dependency build](docs/cycles-build.md). For a local CPU
 reference build without Cycles, use `core\build.cmd windows-release` instead.
 If several builds exist the app prefers `release-cycles`.

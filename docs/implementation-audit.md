@@ -4,7 +4,7 @@
 
 **Keep the architecture.** This audit records the initial small-scene tests. The subsequent [M0 report](bench/2026-12-12-m0.md) closes the real-file gate and supersedes the open timing, clipping and recovery items below.
 
-The [v0 implementation notes](v0.md) supersede the initial findings on Clay, Line and PNG export.
+The [v0 implementation notes](v0.md) supersede the initial findings on diagram rendering, export and packaging.
 
 The [design](design-doc.md) describes the intended product. The later [M0 plan](m0.md) narrows the first test to Windows, Rhino 8 and CPU/HIP. It leaves the choice of a diagram-first or photo-first v0 open. This audit keeps that decision open.
 

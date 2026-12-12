@@ -223,7 +223,7 @@ The diagram modes ship first, as v0, and become the public MIT release. The phot
 
 Each gate's condition must be true to pass. "Preferred over Raytraced" means that, in a blind side-by-side test, people pick Rhiscape's image over Rhino's own Raytraced render of the same scene.
 
-The [v0 implementation notes](v0.md) track the first working Clay, Line and PNG path, test coverage and remaining release work.
+The [v0 implementation notes](v0.md) cover the four diagram modes, PNG and EXR export, Windows packages, measured performance and remaining release work.
 
 **M0 checklist**
 
