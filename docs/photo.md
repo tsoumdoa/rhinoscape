@@ -3,6 +3,9 @@
 This is a private Windows candidate for Rhino 8. The plugin and app require
 protocol 2. The app requires native API 0.5. Update them together.
 
+See the [Windows validation report](bench/2026-12-12-photo.md) for results,
+package hashes and the outstanding Raytraced comparison.
+
 ## Render the current view
 
 1. Run `RhinoscapeOpen` in Rhino. The app follows the active viewport.

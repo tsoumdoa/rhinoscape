@@ -133,12 +133,18 @@ def capture(label):
             if not name.startswith("frame-") or not name.endswith(".txt"):
                 continue
             stem = os.path.join(folder, name[:-4])
-            with open(stem + ".txt") as f:
-                fields = f.read().split()
-            if int(fields[0]) < started:
+            try:
+                with open(stem + ".txt") as f:
+                    fields = f.read().split()
+                if int(fields[0]) < started:
+                    continue
+                with open(stem + ".json") as f:
+                    row = json.loads(f.read())
+            except IOError as ex:
+                # The rename is visible before Windows releases the handle.
+                if ex.errno != 32:
+                    raise
                 continue
-            with open(stem + ".json") as f:
-                row = json.loads(f.read())
             executable = Process.GetProcessById(row["Id"]).MainModule.FileName
             if os.path.normcase(executable) != os.path.normcase(env("RHINOSCAPE_APP_PATH")):
                 raise Exception("unexpected renderer executable")
