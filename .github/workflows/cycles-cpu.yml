@@ -1,0 +1,54 @@
+# Builds the pinned Cycles (CPU device only) from public sources, links core's
+# Cycles backend against it and runs the core tests on the CPU (the HIP tests
+# skip themselves without a HIP device).
+#
+# Manual only: it pulls ~200 MB of Blender's precompiled libraries from
+# projects.blender.org (cached afterwards) and compiles Cycles, which costs
+# runner minutes on this private repository. GPU kernels need vendor SDKs
+# (HIP SDK, CUDA toolkit, OptiX SDK, oneAPI) that are not installed here;
+# see docs/devices.md for building them locally.
+name: cycles-cpu
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cycles-cpu:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      RS_DEPS_DIR: ${{ github.workspace }}\..\rhinoscape-deps
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Cycles source and library bundle
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}\..\rhinoscape-deps\cycles
+          key: cycles-src-${{ hashFiles('tools/cycles/fetch.ps1', 'tools/cycles/patches/*.patch') }}
+
+      - name: Fetch pinned Cycles + libs
+        shell: pwsh
+        run: pwsh tools/cycles/fetch.ps1
+
+      - name: Build Cycles (CPU)
+        shell: pwsh
+        run: pwsh tools/cycles/build.ps1
+
+      - name: core with the Cycles backend (CPU flavor)
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * `
+                  -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /d /c "`"$(Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat')`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($Matches[1])" $Matches[2] } }
+          cmake -S core -B core/build/ci-cycles -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=cl `
+                -DRS_WITH_CYCLES=ON -DRS_CYCLES_FLAVOR=cpu
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build core/build/ci-cycles
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir core/build/ci-cycles --output-on-failure
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

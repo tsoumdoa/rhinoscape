@@ -41,9 +41,34 @@ public sealed record MaterialData(
     float EmissionStrength = 0f,
     bool ThinWalled = false,
     string? BaseColorTexture = null,
-    string? Name = null);
+    string? Name = null,
+    // API 0.5 (rs_material_desc, see docs/materials.md).
+    float SpecularTint = 0f,
+    float Anisotropic = 0f,
+    float AnisotropicRotation = 0f,
+    float Sheen = 0f,
+    float SheenTint = 0f,
+    float Clearcoat = 0f,
+    float ClearcoatRoughness = 0f,
+    float Subsurface = 0f,
+    Rgb SubsurfaceColor = default,
+    float SubsurfaceRadius = 0f,
+    float DisplacementScale = 0f,
+    float DisplacementMidlevel = 0f,
+    uint DisplacementMethod = 0,
+    IReadOnlyList<TextureData>? Textures = null);
 
-public sealed record LayerData(Rgb Color, bool Visible = true, string? FullPath = null);
+/// <summary>One image on one material channel (rs_texture_desc). Slot, Flags and Projection use the core's values.</summary>
+public sealed record TextureData(
+    uint Slot,
+    string Path,
+    float Amount = 1f,
+    uint Flags = 0,
+    uint Projection = 0,
+    float[]? Transform = null,
+    float BoxBlend = 0f);
+
+public sealed record LayerData(Rgb Color, bool Visible = true, string? FullPath = null, bool Ghost = false);
 
 public enum Projection { Perspective, Parallel }
 
@@ -70,7 +95,10 @@ public sealed record EnvironmentData(
     float SunAngleDeg = 0.5f,
     string? HdriPath = null,
     float HdriRotationDeg = 0f,
-    bool GroundShadowCatcher = false);
+    bool GroundShadowCatcher = false,
+    uint GroundMode = 0,
+    double GroundElevation = 0,
+    Rhinoscape.Protocol.DocumentLight[]? Lights = null);
 
 public readonly record struct Vec3(double X, double Y, double Z)
 {

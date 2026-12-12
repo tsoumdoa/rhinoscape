@@ -11,12 +11,23 @@ namespace Rhinoscape.App.Rendering;
 /// </summary>
 public static class PngWriter
 {
-    public static void Write(string path, ReadOnlySpan<byte> rgbaPremultiplied, int width, int height, int stride)
+    public static void Write(string path, ReadOnlySpan<byte> rgbaPremultiplied, int width, int height, int stride,
+                             CancellationToken cancellationToken = default)
     {
-        var dir = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
-        Write(fs, rgbaPremultiplied, width, height, stride);
+        cancellationToken.ThrowIfCancellationRequested();
+        string destination = Path.GetFullPath(path);
+        string dir = Path.GetDirectoryName(destination)!;
+        Directory.CreateDirectory(dir);
+        // Only replace an existing image after the entire new PNG is closed.
+        string temp = Path.Combine(dir, $".rhinoscape-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                Write(fs, rgbaPremultiplied, width, height, stride);
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(temp, destination, overwrite: true);
+        }
+        finally { File.Delete(temp); }
     }
 
     public static void Write(Stream output, ReadOnlySpan<byte> rgbaPremultiplied, int width, int height, int stride)

@@ -79,6 +79,9 @@ internal static unsafe partial class NativeMethods
     public static partial RsStatus rs_render_cancel(nint s);
 
     [LibraryImport(LibraryName), UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial RsStatus rs_render_get_status(nint s, rs_render_status* status);
+
+    [LibraryImport(LibraryName), UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial RsStatus rs_look_set(nint s, rs_look_desc* look);
 
     // ---- frame readback ----

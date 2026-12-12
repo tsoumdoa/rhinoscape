@@ -35,7 +35,7 @@ public class ReviewRegressionTests
     // ---- 1: snapshot capture vs concurrent / older coalesced edits
 
     [Fact]
-    public void Edit_committed_during_snapshot_capture_is_not_lost()
+    public async Task Edit_committed_during_snapshot_capture_is_not_lost()
     {
         var doc = MakeDoc();
         Loopback? link = null;
@@ -50,11 +50,11 @@ public class ReviewRegressionTests
             }
         });
         using var _ = link;
-        link.Sender.SendSnapshotAsync("initial").Wait();
+        await link.Sender.SendSnapshotAsync("initial");
         link.Pump();
 
         editDuringCapture = true;
-        link.Sender.SendSnapshotAsync("resync").Wait();
+        await link.Sender.SendSnapshotAsync("resync");
         link.Pump();
 
         Assert.True(doc.ContentEquals(link.AppModel, out var diff), diff);
@@ -64,11 +64,11 @@ public class ReviewRegressionTests
     }
 
     [Fact]
-    public void Older_coalesced_edit_does_not_overwrite_newer_capture()
+    public async Task Older_coalesced_edit_does_not_overwrite_newer_capture()
     {
         var doc = MakeDoc();
         using var link = new Loopback(b => { lock (doc) doc.WriteTo(b); }, maxUnacknowledged: 0);
-        link.Sender.SendSnapshotAsync("initial").Wait();
+        await link.Sender.SendSnapshotAsync("initial");
         link.Pump();
 
         link.DeliverToPlugin = false;      // hold acks so the next edit is coalesced, not sent
@@ -81,7 +81,7 @@ public class ReviewRegressionTests
             i3.Transform = TestMeshes.Translation(7, 0, 0);
             doc.SetInstance(i3);
         }
-        link.Sender.SendSnapshotAsync("resync").Wait(); // captures x=7
+        await link.Sender.SendSnapshotAsync("resync"); // captures x=7
         Assert.False(link.Sender.HasPendingChanges);    // x=5 is contained in (superseded by) the capture
         link.DeliverToPlugin = true;
         link.Pump();
@@ -92,11 +92,11 @@ public class ReviewRegressionTests
     // ---- 3: oversized frame inside a batch
 
     [Fact]
-    public void Oversized_message_faults_the_sender_without_sending_a_partial_batch()
+    public async Task Oversized_message_faults_the_sender_without_sending_a_partial_batch()
     {
         var doc = MakeDoc();
         using var link = new Loopback(b => { lock (doc) doc.WriteTo(b); });
-        link.Sender.SendSnapshotAsync("initial").Wait();
+        await link.Sender.SendSnapshotAsync("initial");
         link.Pump();
         string? fault = null;
         link.Sender.Faulted += (r, _) => fault = r;
@@ -118,12 +118,12 @@ public class ReviewRegressionTests
     // ---- 4: snapshot build failure
 
     [Fact]
-    public void Throwing_snapshot_fill_faults_the_sender()
+    public async Task Throwing_snapshot_fill_faults_the_sender()
     {
         using var link = new Loopback(_ => throw new InvalidOperationException("document busy"));
         Exception? error = null;
         link.Sender.Faulted += (_, e) => error = e;
-        link.Sender.SendSnapshotAsync("initial").Wait();
+        await link.Sender.SendSnapshotAsync("initial");
         Wait.Until(() => error is not null, what: "Faulted event");
         Assert.Equal("document busy", error!.Message);
         Assert.True(link.Sender.IsFaulted);
@@ -224,31 +224,38 @@ public class ReviewRegressionTests
 
     private sealed class BlockingSink : ISceneSink
     {
-        public readonly ManualResetEventSlim Entered = new(), Release = new();
+        public readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly ManualResetEventSlim Release = new();
         public int Calls;
         public void Clear() { } public void SetMesh(ulong id, MeshData m) { } public void RemoveMesh(ulong id) { }
         public void SetInstance(InstanceUpsert i) { } public void RemoveInstance(ulong id) { }
         public void SetMaterial(MaterialUpsert m) { } public void RemoveMaterial(uint id) { }
-        public void SetLayer(LayerUpsert l) { Interlocked.Increment(ref Calls); Entered.Set(); Release.Wait(); }
+        public void SetLayer(LayerUpsert l) { Interlocked.Increment(ref Calls); Entered.SetResult(); Release.Wait(); }
         public void RemoveLayer(uint id) { } public void SetCamera(CameraMessage c) { } public void SetEnvironment(EnvironmentMessage e) { }
         public void Commit(ulong r) => Interlocked.Increment(ref Calls);
     }
 
     [Fact]
-    public void Receiver_dispose_waits_for_in_progress_apply_and_fences_later_calls()
+    public async Task Receiver_dispose_waits_for_in_progress_apply_and_fences_later_calls()
     {
         var sink = new BlockingSink();
         var rx = new SceneReceiver(sink, _ => { });
         rx.HandleMessage(new SnapshotBegin { Revision = 1 });
         rx.HandleMessage(new LayerUpsert { LayerId = 1 });
         var applying = Task.Run(() => rx.HandleMessage(new SnapshotEnd { Revision = 1, LayerCount = 1 }));
-        sink.Entered.Wait(5000);
-
-        var disposing = Task.Run(rx.Dispose);
-        Assert.False(disposing.Wait(200)); // blocked until the in-progress batch finishes
-        sink.Release.Set();
-        Assert.True(disposing.Wait(5000));
-        Assert.True(applying.Wait(5000));
+        var timeout = TimeSpan.FromSeconds(5);
+        Task disposing;
+        try
+        {
+            await sink.Entered.Task.WaitAsync(timeout);
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            disposing = Task.Run(() => { started.SetResult(); rx.Dispose(); });
+            await started.Task.WaitAsync(timeout);
+            await Task.Delay(200);
+            Assert.False(disposing.IsCompleted); // blocked until the in-progress batch finishes
+        }
+        finally { sink.Release.Set(); }
+        await Task.WhenAll(disposing, applying).WaitAsync(timeout);
         int calls = sink.Calls; // SetLayer + Commit
         Assert.Equal(2, calls);
 

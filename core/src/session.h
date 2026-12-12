@@ -43,6 +43,8 @@ struct rs_session {
     rs_look_desc look{};
     std::vector<uint8_t> display; // cached look output, RGBA8 tightly packed
     bool display_valid = false;
+    rs_mode frame_mode = RS_MODE_PHOTO;
+    std::shared_ptr<const rs::SceneSnapshot> line_scene;
     // Revision reported for frames of the running render. Updated by a commit
     // that changes nothing (no restart needed) as well as by restarts.
     std::atomic<uint64_t> render_revision{0};
@@ -60,7 +62,7 @@ struct rs_session {
     // (Re)starts the backend on the committed scene with the current settings.
     void restart_render(clock::time_point t0);
     void stop_render(); // blocks until the backend stopped
-    void on_frame(const rs::FrameBuffers& fb);
+    void on_frame(const rs::FrameBuffers& fb, const std::shared_ptr<const rs::SceneSnapshot>& scene);
     // Requires frame_mutex held. Recomputes the cached display image if needed.
     void ensure_display_locked();
 };

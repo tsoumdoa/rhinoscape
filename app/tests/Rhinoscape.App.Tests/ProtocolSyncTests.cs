@@ -41,6 +41,24 @@ public class ProtocolSyncTests
     private static string UniquePipe() => "rhinoscape-apptest-" + Guid.NewGuid().ToString("N")[..8];
 
     [Fact]
+    public void Pipe_smoke_with_zero_deltas_waits_for_the_initial_scene()
+    {
+        if (!CoreLibrary.TryLoad()) Assert.Skip("rhinoscape_core.dll not found: " + CoreLibrary.LastLoadError);
+        string pipe = UniquePipe();
+        using var server = new P.SceneServer(pipe, FillSnapshot, new P.SceneServerOptions { DocumentName = "tiny.3dm" });
+        server.Start();
+        var path = Path.Combine(Path.GetTempPath(), pipe + ".png");
+        try
+        {
+            var options = AppOptions.Parse(["--pipe", pipe, "--smoke", path, "--deltas", "0",
+                "--backend", "reference", "--samples", "1", "--size", "96x64", "--timeout", "10"]);
+            Assert.Equal(SmokeRunner.ExitOk, PipeSmokeRunner.Run(options, System.Diagnostics.Stopwatch.StartNew()));
+            Assert.True(new FileInfo(path).Length > 100);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task In_process_server_scene_reaches_the_core_and_renders()
     {
         if (!CoreLibrary.TryLoad()) Assert.Skip("rhinoscape_core.dll not found: " + CoreLibrary.LastLoadError);
@@ -146,7 +164,8 @@ public class ProtocolSyncTests
         public void UpsertInstance(ulong instanceId, InstanceData instance) => Calls.Add($"inst {instanceId} visible={instance.Visible}");
         public void RemoveInstance(ulong instanceId) => Calls.Add($"-inst {instanceId}");
         public void UpsertMaterial(uint materialId, MaterialData material) => Calls.Add($"mat {materialId}");
-        public void UpsertLayer(uint layerId, LayerData layer) => Calls.Add($"layer {layerId} visible={layer.Visible}");
+        public void UpsertLayer(uint layerId, LayerData layer) =>
+            Calls.Add($"layer {layerId} visible={layer.Visible}" + (layer.Ghost ? " ghost" : ""));
         public void SetCamera(CameraData camera) => Calls.Add($"camera {camera.Eye.X}");
         public void SetEnvironment(EnvironmentData environment) => Calls.Add($"env {environment.Kind}");
         public void Commit(ulong revision)
@@ -154,6 +173,121 @@ public class ProtocolSyncTests
             if (FailCommit) throw new CoreException(RsStatus.InvalidArg, "rs_scene_commit", "dangling mesh");
             Calls.Add($"commit {revision}");
         }
+    }
+
+    [Fact]
+    public void Ghost_uses_full_path_survives_snapshot_and_clears_without_touching_other_layers()
+    {
+        var core = new Recorder();
+        var sink = new ProtocolSceneSink(core);
+        string[]? paths = null;
+        sink.LayerPathsChanged += p => paths = p;
+        sink.Clear();
+        sink.SetLayer(new P.LayerUpsert { LayerId = 2, FullPath = "Site::Wall" });
+        sink.SetLayer(new P.LayerUpsert { LayerId = 3, FullPath = "Room::Wall" });
+        sink.Commit(1);
+        Assert.Equal(new[] { "Room::Wall", "Site::Wall" }, paths);
+        core.Calls.Clear();
+        sink.ApplyGhost("Site::Wall");
+        Assert.Equal("layer 2 visible=True ghost", Assert.Single(core.Calls));
+        sink.Clear();
+        sink.SetLayer(new P.LayerUpsert { LayerId = 4, FullPath = "Site::Wall" });
+        sink.Commit(2);
+        Assert.Contains("layer 4 visible=True ghost", core.Calls);
+        sink.ApplyGhost(null);
+        Assert.Equal("layer 4 visible=True", core.Calls.Last());
+        Assert.Equal(3u, CoreSceneSink.ToNative(new LayerData(default, true, "A::Glazing", true)).flags);
+    }
+
+    [Fact]
+    public void Scene_probe_ignores_allocation_order_but_detects_real_changes()
+    {
+        static SceneProbe Snapshot(uint id, bool reverse)
+        {
+            var probe = new SceneProbe(new ProtocolSceneSink(new Recorder()));
+            probe.SetLayer(new P.LayerUpsert { LayerId = id, FullPath = "Site" });
+            probe.SetMaterial(new P.MaterialUpsert { MaterialId = id, Name = "Stone" });
+            foreach (var (key, mesh) in new[] { (1u, Tri), (2u, Cube) }.OrderBy(t => reverse ? -t.Item1 : t.Item1))
+            {
+                var meshId = P.MeshHasher.Compute(mesh);
+                probe.SetMesh(meshId, mesh);
+                probe.SetInstance(new P.InstanceUpsert { InstanceId = key, MeshId = meshId,
+                    ObjectIndex = key + id, LayerId = id, MaterialId = id });
+            }
+            probe.Commit(1);
+            return probe;
+        }
+
+        var expected = Snapshot(1, false).Describe();
+        var later = Snapshot(8, true);
+        Assert.Equal(expected, later.Describe());
+        later.SetMaterial(new P.MaterialUpsert { MaterialId = 8, Name = "Stone", Transmission = 0.5f });
+        Assert.NotEqual(expected.Hash, later.Describe().Hash);
+        Assert.Equal(2, later.Describe().Transmissive);
+        later.SetMaterial(new P.MaterialUpsert { MaterialId = 8, Name = "Stone" });
+        Assert.Equal(expected, later.Describe());
+        later.RemoveInstance(1);
+        Assert.NotEqual(expected.Hash, later.Describe().Hash);
+        Assert.Equal(1, later.Describe().Meshes);
+    }
+
+    [Fact]
+    public void Following_the_sun_applies_committed_edits_and_discards_stale_or_unusable_lighting()
+    {
+        var rec = new Recorder();
+        var fallback = Presets.Default.Environment(12);
+        var sink = new ProtocolSceneSink(rec) { EnvironmentProvider = () => fallback, FollowRhinoSun = true };
+        var morning = new P.EnvironmentMessage { Kind = P.EnvironmentKind.SunSky,
+            SunDirection = new(3, 0, 4), SunStrength = 1.5f, SunAngleDeg = .53f };
+        sink.Clear();
+        sink.SetEnvironment(morning);
+        Assert.Null(sink.RemoteEnvironment);
+        sink.Commit(1);
+        Assert.Same(morning, sink.RemoteEnvironment);
+        Assert.Equal(.6, sink.AppliedEnvironment!.SunDirection.X, 6);
+        Assert.Equal(.8, sink.AppliedEnvironment.SunDirection.Z, 6);
+        Assert.Equal(1.5f, sink.AppliedEnvironment.SunStrength);
+        rec.Calls.Clear();
+        sink.SetCamera(Camera(3));
+        sink.Commit(2);
+        Assert.DoesNotContain("env SunSky", rec.Calls);
+        sink.SetEnvironment(new P.EnvironmentMessage { Kind = P.EnvironmentKind.Uniform, SunStrength = 10 });
+        sink.Commit(3);
+        Assert.Equal(EnvironmentKind.Uniform, sink.AppliedEnvironment.Kind);
+        Assert.Equal(0, sink.AppliedEnvironment.SunStrength);
+        sink.SetEnvironment(new P.EnvironmentMessage { Kind = P.EnvironmentKind.Hdri, HdriPath = "ignored.hdr" });
+        sink.Commit(4);
+        Assert.Equal(fallback, sink.AppliedEnvironment);
+        sink.SetEnvironment(new P.EnvironmentMessage { Kind = P.EnvironmentKind.SunSky, SunStrength = float.NaN });
+        sink.Commit(5);
+        Assert.Equal(fallback, sink.AppliedEnvironment);
+        sink.SetEnvironment(morning);
+        sink.Commit(6);
+        sink.Clear();
+        sink.Commit(7);
+        Assert.Null(sink.RemoteEnvironment);
+        Assert.Equal(fallback, sink.AppliedEnvironment);
+    }
+
+    [Fact]
+    public void Local_light_can_switch_to_latest_sun_without_another_rhino_edit()
+    {
+        var rec = new Recorder();
+        var local = Presets.MorningSun.Environment(8);
+        var sink = new ProtocolSceneSink(rec) { EnvironmentProvider = () => local };
+        sink.Clear();
+        sink.Commit(1);
+        var sun = new P.EnvironmentMessage { Kind = P.EnvironmentKind.SunSky, SunStrength = 4 };
+        sink.SetEnvironment(sun);
+        sink.Commit(2);
+        Assert.Equal(local, sink.AppliedEnvironment);
+        sink.FollowRhinoSun = true;
+        sink.ApplyLighting();
+        Assert.Equal(4f, sink.AppliedEnvironment!.SunStrength);
+        rec.FailCommit = true;
+        sink.SetEnvironment(new P.EnvironmentMessage { Kind = P.EnvironmentKind.Uniform });
+        Assert.Throws<CoreException>(() => sink.Commit(3));
+        Assert.Same(sun, sink.RemoteEnvironment);
     }
 
     [Fact]
@@ -181,6 +315,26 @@ public class ProtocolSyncTests
         sink.SetCamera(Camera(99));
         sink.Commit(2);
         Assert.Equal(["clear", "env SunSky", "camera 4", "commit 2"], rec.Calls);
+    }
+
+    [Fact]
+    public void Lock_accepts_the_first_camera_and_ignores_only_navigation_during_export()
+    {
+        var rec = new Recorder();
+        var sink = new ProtocolSceneSink(rec) { CameraLocked = true };
+        sink.Clear();
+        sink.SetCamera(Camera(4));
+        sink.Commit(1);
+        Assert.Contains("camera 4", rec.Calls);
+        rec.Calls.Clear();
+        sink.SetCamera(Camera(9));
+        sink.Commit(2);
+        Assert.Empty(rec.Calls);
+        Assert.NotEqual(sink.LatestRemoteCamera, sink.AppliedCamera);
+        sink.SetCamera(Camera(10));
+        sink.SetMesh(7, Tri);
+        sink.Commit(3);
+        Assert.Equal(["mesh 7", "commit 3"], rec.Calls);
     }
 
     [Fact]

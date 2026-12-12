@@ -9,7 +9,7 @@ namespace Rhinoscape.App.Tests;
 
 public class MainViewModelTests
 {
-    private sealed class FakeHost : IRenderHost
+    internal sealed class FakeHost : IRenderHost
     {
         public List<EnvironmentData> Environments { get; } = [];
         public List<LookData> Looks { get; } = [];
@@ -18,14 +18,21 @@ public class MainViewModelTests
 
         public event Action<IImage, rs_frame_info>? FrameUpdated { add { } remove { } }
         public SessionInfo? SessionInfo => new(RsBackendKind.Reference, RsDeviceKind.Cpu, "Test CPU", RsDenoiserDevice.Off);
-        public void SetEnvironment(EnvironmentData environment) => Environments.Add(environment);
+        public bool FollowSun { get; private set; }
+        public void SetEnvironment(EnvironmentData environment, bool followRhinoSun = false)
+        {
+            Environments.Add(environment);
+            FollowSun = followRhinoSun;
+        }
         public void SetLook(LookData look) => Looks.Add(look);
         public void SetRenderOptions(RenderParams options) => Options.Add(options);
-        public void SetViewportSize(double width, double height) { }
+        public List<(double Width, double Height)> ViewportSizes { get; } = [];
+        public void SetViewportSize(double width, double height) => ViewportSizes.Add((width, height));
         public void Navigate(NavigateKind kind, double dx, double dy, double viewHeight) => Navigations.Add(kind);
         public List<bool> CameraLocks { get; } = [];
         public void SetCameraLocked(bool locked) => CameraLocks.Add(locked);
-        public Task<string> ExportPngAsync(string path, ExportSize size, IProgress<string>? progress = null) => Task.FromResult(path);
+        public Task<string> ExportAsync(string path, ExportSize size, bool exr, IProgress<string>? progress = null,
+                                           CancellationToken cancellationToken = default) => Task.FromResult(path);
 
         public void Reset() { Environments.Clear(); Looks.Clear(); Options.Clear(); Navigations.Clear(); }
     }
@@ -39,6 +46,102 @@ public class MainViewModelTests
     }
 
     [Fact]
+    public void Lighting_sources_preserve_local_time_exposure_and_rotation()
+    {
+        var host = new FakeHost();
+        var vm = new MainViewModel(host, SyncStatus.Connected);
+        vm.Initialize();
+        Assert.Contains(LightingSource.Rhino, vm.LightingSources);
+        Assert.DoesNotContain(LightingSource.Rhino, Create().Vm.LightingSources);
+        Assert.DoesNotContain(vm.LightingSources, s => s.Asset != null); // reference only
+        vm.SelectedPresetItem = vm.PresetItems.Single(p => p.Preset == Presets.GoldenHour);
+        vm.TimeOfDay = 17;
+        vm.ExposureEv = 1.25;
+        vm.Lighting = LightingSource.Rhino;
+        Assert.True(host.FollowSun);
+        Assert.True(vm.ShowSun);
+        Assert.False(vm.ShowPresets);
+        vm.Lighting = LightingSource.Panoramas[0];
+        vm.Rotation = 125;
+        Assert.False(host.FollowSun);
+        Assert.True(vm.ShowRotation);
+        Assert.Equal(125f, host.Environments[^1].HdriRotationDeg);
+        vm.SelectedMode = ViewMode.Muted;
+        Assert.False(vm.ShowRotation);
+        vm.SelectedMode = ViewMode.Paper;
+        Assert.True(vm.ShowRotation);
+        vm.Lighting = LightingSource.Local;
+        Assert.True(vm.ShowPresets);
+        Assert.Equal(17, vm.TimeOfDay);
+        Assert.Equal(1.25, vm.ExposureEv);
+        Assert.Equal(Presets.GoldenHour.Environment(17), host.Environments[^1]);
+    }
+
+    [Fact]
+    public void Bundled_environments_are_available_to_cycles_and_cli()
+    {
+        Assert.Equal(6, LightingSource.Panoramas.Count);
+        foreach (var item in LightingSource.Panoramas)
+        {
+            var parsed = AppOptions.Parse(["--rotation", "90", "--lighting", item.Id]);
+            Assert.Equal(item, parsed.Lighting);
+            Assert.Equal(90, parsed.Rotation);
+            Assert.True(File.Exists(item.PathOnDisk));
+        }
+        Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--lighting", "rhino"]));
+        Assert.Equal(LightingSource.Rhino, AppOptions.Parse(["--pipe", "test"]).Lighting);
+        Assert.Equal(LightingSource.Local, AppOptions.Parse(["--pipe", "test", "--lighting", "preset"]).Lighting);
+        Assert.Equal(LightingSource.Local, AppOptions.Parse(["--pipe", "test", "--mode", "Line"]).Lighting);
+        Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--lighting", "sunset", "--rotation", "NaN"]));
+        Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--lighting", "studio", "--backend", "reference"]));
+        Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--lighting", "cloudy", "--mode", "line"]));
+    }
+
+    [Fact]
+    public void Line_keeps_layer_colours_independent_of_lighting_and_restores_the_preset()
+    {
+        var (vm, host) = Create();
+        vm.SelectedPresetItem = vm.PresetItems.Single(p => p.Preset == Presets.GoldenHour);
+        vm.SelectedMode = ViewMode.Line;
+        Assert.False(vm.UsesLighting);
+        Assert.Equal(new LookData(0, AutoExposure: false, View: RsViewTransform.Standard), host.Looks[^1]);
+        vm.SelectedMode = ViewMode.Photo;
+        Assert.True(vm.UsesLighting);
+        Assert.Equal(Presets.GoldenHour.Look, host.Looks[^1]);
+    }
+
+    [Fact]
+    public async Task Export_reports_a_mismatched_extension_or_picker_failure()
+    {
+        var (vm, _) = Create();
+        vm.Frame = new DrawingImage();
+        vm.ExportExr = true;
+        vm.PickExportPath = () => Task.FromResult<string?>("image.png");
+        await vm.ExportCommand.ExecuteAsync(null);
+        Assert.Contains(".exr", vm.StatusMessage);
+        vm.PickExportPath = () => throw new IOException("Picker unavailable");
+        await vm.ExportCommand.ExecuteAsync(null);
+        Assert.Contains("Picker unavailable", vm.StatusMessage);
+        Assert.False(vm.IsExporting);
+    }
+
+    [Fact]
+    public void Output_flags_are_independent_and_exr_always_requests_a_fresh_render()
+    {
+        var (vm, host) = Create();
+        vm.TransparentBackground = true;
+        Assert.Equal(RenderFlags.Transparent, host.Options[^1].Flags);
+        vm.Shadows = false;
+        Assert.Equal(RenderFlags.Transparent | RenderFlags.NoShadows, host.Options[^1].Flags);
+        vm.ExportExr = true;
+        Assert.DoesNotContain(vm.ExportSizes, x => x.IsCurrentFrame);
+        Assert.False(vm.SelectedExportSize.IsCurrentFrame);
+        vm.SelectedMode = ViewMode.Muted;
+        Assert.False(vm.UsesLighting);
+        Assert.Equal(0, host.Environments[^1].SunStrength);
+    }
+
+    [Fact]
     public void First_run_is_Photo_with_Overcast_soft_and_pushes_everything_once()
     {
         var (vm, host) = Create();
@@ -49,7 +152,8 @@ public class MainViewModelTests
         Assert.Single(host.Environments);
         Assert.Single(host.Looks);
         Assert.Single(host.Options);
-        Assert.Equal(EnvironmentKind.Uniform, host.Environments[0].Kind);
+        Assert.Equal(EnvironmentKind.SunSky, host.Environments[0].Kind);
+        Assert.Equal(0, host.Environments[0].SunStrength);
         Assert.Equal(ViewMode.Photo, host.Options[0].Mode);
         Assert.False(vm.IsAdvancedOpen);
         Assert.Equal("Test CPU (Cpu, Reference)", vm.RenderDevice);
@@ -128,6 +232,64 @@ public class MainViewModelTests
         host.Reset();
         vm.SelectedMode = ViewMode.Photo;
         Assert.True(Assert.Single(host.Looks).Vignette > 0);
+    }
+
+    [Fact]
+    public async Task Export_waits_for_a_fresh_preview_and_abandons_a_picker_from_a_previous_session()
+    {
+        var host = new FakeHost();
+        var vm = new MainViewModel(host, SyncStatus.Connecting);
+        vm.SetSync(SyncStatus.Connected, "house");
+        Assert.False(vm.IsLive);
+        vm.SnapshotReceived();
+        Assert.True(vm.IsLive);
+        Assert.False(vm.CanUseFrame);
+        vm.Frame = new DrawingImage();
+        Assert.True(vm.CanUseFrame);
+        vm.PickExportPath = () =>
+        {
+            vm.SetSync(SyncStatus.Disconnected);
+            Assert.False(vm.CanUseFrame);
+            Assert.Null(vm.Frame);
+            vm.SetSync(SyncStatus.Connected, "house");
+            vm.SnapshotReceived();
+            vm.Frame = new DrawingImage();
+            return Task.FromResult<string?>("old.png");
+        };
+        await vm.ExportCommand.ExecuteAsync(null);
+        Assert.DoesNotContain("Saved", vm.StatusMessage ?? "");
+        Assert.False(vm.CanNavigate);
+    }
+
+    [Fact]
+    public void Drawers_are_exclusive_and_only_demo_allows_navigation()
+    {
+        var (vm, _) = Create();
+        vm.IsAdvancedOpen = true;
+        vm.IsMaterialsOpen = true;
+        Assert.False(vm.IsAdvancedOpen);
+        vm.IsAdvancedOpen = true;
+        Assert.False(vm.IsMaterialsOpen);
+        Assert.True(vm.CanNavigate);
+        vm.CameraLocked = true;
+        Assert.False(vm.CanNavigate);
+    }
+
+    [Fact]
+    public void Resync_disables_model_actions_until_the_new_snapshot_and_preview()
+    {
+        var vm = new MainViewModel(new FakeHost(), SyncStatus.Connected);
+        vm.SnapshotReceived();
+        vm.Frame = new DrawingImage();
+        vm.IsMaterialsOpen = true;
+        vm.WaitForSnapshot("Updating");
+        Assert.False(vm.IsMaterialsOpen);
+        Assert.False(vm.IsLive);
+        Assert.False(vm.CanUseFrame);
+        vm.SnapshotReceived();
+        Assert.False(vm.CanUseFrame);
+        vm.Frame = new DrawingImage();
+        Assert.True(vm.CanUseFrame);
     }
 
     [Fact]

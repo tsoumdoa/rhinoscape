@@ -1,0 +1,96 @@
+# What CI can build without private SDKs or GPUs:
+#  - core (reference backend + device-ordering logic) on Windows/MSVC and Linux/GCC
+#  - the .NET protocol, plugin-core and app tests on Windows (reference backend)
+#  - tools/cycles/build.ps1 option/arch resolution (-DryRun; no toolchain or deps)
+# Cycles itself is in cycles-cpu.yml (manual). GPU kernels (HIP/CUDA/OptiX/oneAPI)
+# need vendor SDKs and are built locally; see docs/devices.md.
+name: ci
+
+on:
+  push:
+    branches: [main, v0-dev]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: core (MSVC, reference backend)
+        shell: pwsh
+        run: |
+          # Import the MSVC x64 environment, then use the repo's CMake presets.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * `
+                  -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          cmd /d /c "`"$vcvars`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($Matches[1])" $Matches[2] } }
+          cmake --preset windows-release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build --preset windows-release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --preset windows-release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        working-directory: core
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: .NET tests (protocol, plugin core, app)
+        shell: pwsh
+        run: |
+          # The app test project stages rhinoscape_core.dll from core/build (built above).
+          foreach ($p in 'protocol/tests/Rhinoscape.Protocol.Tests',
+                         'plugin/tests/Rhinoscape.Plugin.Core.Tests',
+                         'app/tests/Rhinoscape.App.Tests') {
+            dotnet test $p -c Release --nologo
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      - name: build.ps1 dry runs (device options, HIP arch groups, isolation guard)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $b = 'tools/cycles/build.ps1'
+          function Plan([hashtable]$a = @{}) { & ./$b -DryRun @a | ConvertFrom-Json }
+          $p = Plan; if ($p.flavor -ne 'cpu') { throw "default flavor: $($p.flavor)" }
+          $p = Plan @{ Hip = $true }; if (($p.hip_archs -join ',') -ne 'gfx1151') { throw "default HIP arch: $($p.hip_archs)" }
+          $p = Plan @{ Hip = $true; HipArch = 'shipping' }
+          if ($p.hip_archs.Count -ne 15 -or 'gfx1151' -notin $p.hip_archs -or 'gfx1201' -notin $p.hip_archs) { throw "shipping: $($p.hip_archs)" }
+          $p = Plan @{ Cuda = $true; Hip = $true }; if ($p.flavor -ne 'cuda-hip') { throw "flavor: $($p.flavor)" }
+          $p = Plan @{ KernelsOnly = $true; HipArch = 'rdna4'; KernelOutDir = (Join-Path $env:RUNNER_TEMP k) }
+          if ($p.jobs -ne 1 -or $p.build -like '*rhinoscape-deps*') { throw "kernels-only plan: $($p | ConvertTo-Json)" }
+          $refused = $false
+          try { Plan @{ KernelsOnly = $true; KernelOutDir = (Join-Path $HOME 'rhinoscape-deps/install/x') } | Out-Null } catch { $refused = $true }
+          if (-not $refused) { throw '-KernelsOnly wrote into the shared install folder' }
+          $refused = $false
+          try { Plan @{ Hip = $true; HipArch = 'gfx9999x' } | Out-Null } catch { $refused = $true }
+          if (-not $refused) { throw 'bad arch accepted' }
+          'build.ps1 dry runs OK'
+
+  linux-core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build g++
+      - name: core (GCC, reference backend)
+        run: |
+          cmake -S core -B core/build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build core/build/linux
+          ctest --test-dir core/build/linux --output-on-failure

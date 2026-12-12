@@ -1,0 +1,36 @@
+Poly Haven lighting environments
+https://polyhaven.com/license
+CC0 1.0 Universal https://creativecommons.org/publicdomain/zero/1.0/
+
+These are unmodified 1K Radiance HDR downloads. Each file is stored under
+Environments in the Windows app. The digest is SHA-256.
+
+Greg Zaal
+https://polyhaven.com/a/kloofendal_overcast_puresky
+https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/kloofendal_overcast_puresky_1k.hdr
+5f98aa01d43a49cd899299751a978b3e5559a76300198b5dd2d9c68ecc4ad130  kloofendal_overcast_puresky.hdr
+
+Greg Zaal and Jarod Guest
+https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/kloofendal_48d_partly_cloudy_puresky_1k.hdr
+fd94c84997b8a3c353b62c2125a9b44e19509956986a126e472684432a02d798  kloofendal_48d_partly_cloudy_puresky.hdr
+
+Greg Zaal
+https://polyhaven.com/a/venice_sunset
+https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/venice_sunset_1k.hdr
+92fe2b29b1957828fb8925a57633540bbba5bf380d9285ed553443e834249352  venice_sunset.hdr
+
+Greg Zaal and Jarod Guest
+https://polyhaven.com/a/qwantani_dusk_2_puresky
+https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/qwantani_dusk_2_puresky_1k.hdr
+56dc9cb681f2641c08377e20e83fa5e4865fd900bcce26a15a1883580139b5e2  qwantani_dusk_2_puresky.hdr
+
+Sergej Majboroda
+https://polyhaven.com/a/studio_small_09
+https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/studio_small_09_1k.hdr
+e7cfda5f4e98e623db12b8bfd0184e048488e4855d9c83e2751fb44a32e80c45  studio_small_09.hdr
+
+Sergej Majboroda
+https://polyhaven.com/a/empty_warehouse_01
+https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/empty_warehouse_01_1k.hdr
+9b3d611cadc32c3a0c7e084ce5611c0650293881c4a041e7fa13748fe0dc6451  empty_warehouse_01.hdr

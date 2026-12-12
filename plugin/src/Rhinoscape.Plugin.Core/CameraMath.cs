@@ -37,6 +37,11 @@ public static class CameraMath
 
         // The target must sit on the view axis; Rhino's target point usually does, but not always.
         double dist = (s.Target - s.Location).Dot(dir);
+        // Rhino can publish a new eye/target before its display pipeline has
+        // refitted the near/far planes (especially on a scripted view change).
+        // Keep the projection, but don't clip the entire shot to a stale range.
+        // The core treats far = 0 as unlimited. Section planes are separate.
+        bool staleDepth = dist > 1e-9 && (dist < s.Near || (s.Far > 0 && dist > s.Far));
         if (!(dist > 1e-9)) dist = s.Near > 1e-9 ? s.Near : 1.0;
         var target = s.Location + dir * dist;
 
@@ -53,8 +58,8 @@ public static class CameraMath
             Up = up,
             LensShiftX = (s.Right + s.Left) * 0.5 / h,
             LensShiftY = (s.Top + s.Bottom) * 0.5 / h,
-            NearClip = s.Near * metresPerUnit,
-            FarClip = s.Far * metresPerUnit,
+            NearClip = staleDepth ? 0 : s.Near * metresPerUnit,
+            FarClip = staleDepth ? 0 : s.Far * metresPerUnit,
             FrustumAspect = w / h,
             ViewportName = s.ViewportName,
             NamedView = s.NamedView,

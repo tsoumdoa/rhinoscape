@@ -1,0 +1,31 @@
+{
+  "rhino": "8.36.26296.17001",
+  "driver": "32.0.32029.2010",
+  "case": "diagrams",
+  "device": "Cycles HIP: AMD Radeon(TM) 8060S Graphics",
+  "denoiser": "GPU OIDN",
+  "captures": 2,
+  "samples": [
+    1
+  ],
+  "peak_app_working_set_bytes": 660451328,
+  "fixtures": {},
+  "diagrams": {
+    "Clay": {
+      "open_ms": 13791.0,
+      "preview_hits": 342542,
+      "preview_size": "1280x720",
+      "shown_pixels_match": true,
+      "export_size": "1920x1080",
+      "export_bytes": 1458932
+    },
+    "Line": {
+      "open_ms": 7054.8,
+      "preview_hits": 342542,
+      "preview_size": "1280x720",
+      "shown_pixels_match": true,
+      "export_size": "1920x1080",
+      "export_bytes": 1181955
+    }
+  }
+}

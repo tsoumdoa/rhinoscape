@@ -1,64 +1,211 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Rhinoscape.App.App"
-             RequestedThemeVariant="Dark">
+             RequestedThemeVariant="Light">
   <Application.Resources>
-    <SolidColorBrush x:Key="RsRailBrush" Color="#1B1C1E" />
-    <SolidColorBrush x:Key="RsViewportBrush" Color="#111213" />
-    <SolidColorBrush x:Key="RsLineBrush" Color="#2A2B2E" />
-    <SolidColorBrush x:Key="RsMutedTextBrush" Color="#8A8D93" />
-    <SolidColorBrush x:Key="RsAccentBrush" Color="#C9B48A" />
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="RsPaper" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="RsDesk" Color="#EAEAE7" />
+          <SolidColorBrush x:Key="RsWash" Color="#F1F1EE" />
+          <SolidColorBrush x:Key="RsLine" Color="#DADAD5" />
+          <SolidColorBrush x:Key="RsControl" Color="#B9BAB4" />
+          <SolidColorBrush x:Key="RsInk" Color="#151614" />
+          <SolidColorBrush x:Key="RsMuted" Color="#62645F" />
+          <SolidColorBrush x:Key="RsRule" Color="#353632" />
+          <SolidColorBrush x:Key="RsAccent" Color="#306445" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="RsPaper" Color="#202120" />
+          <SolidColorBrush x:Key="RsDesk" Color="#141514" />
+          <SolidColorBrush x:Key="RsWash" Color="#303230" />
+          <SolidColorBrush x:Key="RsLine" Color="#3E403E" />
+          <SolidColorBrush x:Key="RsControl" Color="#595C58" />
+          <SolidColorBrush x:Key="RsInk" Color="#F1F1EB" />
+          <SolidColorBrush x:Key="RsMuted" Color="#AFB2AA" />
+          <SolidColorBrush x:Key="RsRule" Color="#82857E" />
+          <SolidColorBrush x:Key="RsAccent" Color="#A2D2AE" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+      <FontFamily x:Key="RsMono">Consolas, Cascadia Mono, monospace</FontFamily>
+      <CornerRadius x:Key="ControlCornerRadius">0</CornerRadius>
+      <CornerRadius x:Key="OverlayCornerRadius">0</CornerRadius>
+    </ResourceDictionary>
   </Application.Resources>
 
   <Application.Styles>
-    <FluentTheme />
+    <FluentTheme DensityStyle="Compact">
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Light" Accent="#252623" />
+        <ColorPaletteResources x:Key="Dark" Accent="#E1E3DC" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
 
-    <Style Selector="TextBlock.caption">
-      <Setter Property="FontSize" Value="11" />
-      <Setter Property="Foreground" Value="{StaticResource RsMutedTextBrush}" />
-      <Setter Property="Margin" Value="0,14,0,6" />
-    </Style>
-    <Style Selector="TextBlock.value">
-      <Setter Property="FontSize" Value="11" />
-      <Setter Property="Foreground" Value="{StaticResource RsMutedTextBrush}" />
-      <Setter Property="HorizontalAlignment" Value="Right" />
-    </Style>
-
-    <!-- Mode pills -->
-    <Style Selector="ListBox.pills">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Padding" Value="0" />
-    </Style>
-    <Style Selector="ListBox.pills ListBoxItem">
-      <Setter Property="Padding" Value="9,4" />
-      <Setter Property="Margin" Value="0,0,4,4" />
-      <Setter Property="MinHeight" Value="0" />
-      <Setter Property="CornerRadius" Value="12" />
+    <Style Selector="Window">
       <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource RsInk}" />
     </Style>
-    <Style Selector="ListBox.pills ListBoxItem:selected /template/ ContentPresenter">
-      <Setter Property="Background" Value="#3A3B3F" />
-    </Style>
-
-    <!-- Preset tiles -->
-    <Style Selector="ListBox.tiles">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Padding" Value="0" />
-    </Style>
-    <Style Selector="ListBox.tiles ListBoxItem">
-      <Setter Property="Padding" Value="3" />
-      <Setter Property="Margin" Value="0" />
-      <Setter Property="CornerRadius" Value="6" />
-    </Style>
-    <Style Selector="ListBox.tiles ListBoxItem:selected /template/ ContentPresenter">
-      <Setter Property="Background" Value="#34353A" />
-    </Style>
-
-    <Style Selector="Button.flat, ToggleButton.flat">
-      <Setter Property="Background" Value="Transparent" />
+    <Style Selector="TextBlock.label, TextBlock.data">
+      <Setter Property="FontFamily" Value="{StaticResource RsMono}" />
       <Setter Property="FontSize" Value="12" />
-      <Setter Property="Padding" Value="10,4" />
       <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="LetterSpacing" Value="0.75" />
+      <Setter Property="Foreground" Value="{DynamicResource RsMuted}" />
+    </Style>
+    <Style Selector="TextBlock.hint">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="LineHeight" Value="17" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="Foreground" Value="{DynamicResource RsMuted}" />
+    </Style>
+    <Style Selector="TextBlock.strong">
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.group">
+      <Setter Property="BorderBrush" Value="{DynamicResource RsLine}" />
+      <Setter Property="BorderThickness" Value="0,0,0,1" />
+      <Setter Property="Padding" Value="12,10" />
+    </Style>
+    <Style Selector="Border.sheet">
+      <Setter Property="Background" Value="{DynamicResource RsPaper}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RsRule}" />
+    </Style>
+
+    <Style Selector="ComboBox, NumericUpDown">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="Background" Value="{DynamicResource RsPaper}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RsControl}" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="ComboBoxItem">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinHeight" Value="30" />
+    </Style>
+    <Style Selector="Slider">
+      <Setter Property="Margin" Value="0,-10,0,-10" />
+      <Setter Property="Background" Value="{DynamicResource RsControl}" />
+      <Setter Property="Foreground" Value="{DynamicResource RsInk}" />
+    </Style>
+    <Style Selector="Slider /template/ Thumb#thumb">
+      <Setter Property="Width" Value="12" />
+      <Setter Property="Height" Value="18" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Background="Transparent">
+            <Border Background="{DynamicResource RsInk}" Width="8" Height="15" />
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="CheckBox /template/ Border#NormalRectangle">
+      <Setter Property="Width" Value="16" />
+      <Setter Property="Height" Value="16" />
+      <Setter Property="CornerRadius" Value="0" />
+    </Style>
+    <Style Selector="CheckBox:checked /template/ Border#NormalRectangle">
+      <Setter Property="Background" Value="{DynamicResource RsInk}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RsInk}" />
+    </Style>
+    <Style Selector="CheckBox:checked /template/ Path#CheckGlyph">
+      <Setter Property="Fill" Value="{DynamicResource RsPaper}" />
+    </Style>
+    <Style Selector="CheckBox">
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Padding" Value="6,0,0,0" />
+    </Style>
+    <Style Selector="Button, ToggleButton">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="Padding" Value="12,5" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="Background" Value="{DynamicResource RsPaper}" />
+      <Setter Property="Foreground" Value="{DynamicResource RsInk}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RsRule}" />
+    </Style>
+    <Style Selector="Button.tool, ToggleButton.tool">
+      <Setter Property="Height" Value="33" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RsLine}" />
+      <Setter Property="BorderThickness" Value="1,0,0,0" />
+      <Setter Property="Padding" Value="10,0" />
+    </Style>
+    <Style Selector="Button.square, ToggleButton.square">
+      <Setter Property="Width" Value="33" />
+      <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style Selector="Button.quiet">
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="6,0" />
+    </Style>
+    <Style Selector="Button:pointerover /template/ ContentPresenter, ToggleButton:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource RsWash}" />
+      <Setter Property="Foreground" Value="{DynamicResource RsInk}" />
+    </Style>
+    <Style Selector="Button.primary:not(:disabled) /template/ ContentPresenter, ToggleButton.tool:checked /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource RsInk}" />
+      <Setter Property="Foreground" Value="{DynamicResource RsPaper}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RsInk}" />
+    </Style>
+    <Style Selector="Button.primary:not(:disabled):pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource RsMuted}" />
+      <Setter Property="Foreground" Value="{DynamicResource RsPaper}" />
+    </Style>
+    <Style Selector="PathIcon">
+      <Setter Property="Width" Value="15" />
+      <Setter Property="Height" Value="15" />
+    </Style>
+
+    <!-- Use the same keyboard-selectable rows for modes, looks and material samples. -->
+    <Style Selector="ListBox">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="ListBoxItem">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Padding" Value="8,4" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource RsInk}" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <ContentPresenter Foreground="{TemplateBinding Foreground}" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                            Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                            Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="ListBoxItem:pointerover">
+      <Setter Property="Background" Value="{DynamicResource RsWash}" />
+    </Style>
+    <Style Selector="ListBoxItem:selected">
+      <Setter Property="Background" Value="{DynamicResource RsInk}" />
+      <Setter Property="Foreground" Value="{DynamicResource RsPaper}" />
+    </Style>
+    <Style Selector="ListBox.modes ListBoxItem">
+      <Setter Property="Padding" Value="4,0" />
+      <Setter Property="Height" Value="33" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RsLine}" />
+      <Setter Property="BorderThickness" Value="0,0,1,0" />
+    </Style>
+    <Style Selector="ListBox.swatches ListBoxItem">
+      <Setter Property="Padding" Value="4" />
+      <Setter Property="Margin" Value="1" />
     </Style>
   </Application.Styles>
 </Application>

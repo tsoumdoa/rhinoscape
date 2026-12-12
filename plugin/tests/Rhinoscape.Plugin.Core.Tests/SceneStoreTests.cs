@@ -116,6 +116,30 @@ public class SceneStoreTests
     }
 
     [Fact]
+    public void Direct_material_reassignment_and_undo_reuse_queue_ids_without_affecting_block_leaves()
+    {
+        var store = NewStore();
+        store.SetMesh(Chair, 0, Tri());
+        store.UpsertInstance(1, Inst(Chair));
+        store.UpsertInstance(2, Inst(Chair, 5, BlockA));
+        var sink = new ModelSink();
+        Assert.True(store.Commit(sink));
+        var original = Assert.Single(sink.Materials).Key;
+        var oak = store.ResolveMaterialKey(42, new MaterialSource { Kind = MaterialKind.Plaster, Name = "oak" });
+        Assert.NotEqual(42u, oak);
+        store.RefreshObjectMaterials(new Dictionary<Guid, uint> { [Chair] = oak });
+        Assert.True(store.Commit(sink));
+        Assert.Single(sink.Instances.Values, i => i.MaterialId == original);
+        Assert.Single(sink.Instances.Values, i => i.MaterialId != original);
+        var wall = store.ResolveMaterialKey(999, new MaterialSource { Kind = MaterialKind.Plaster, Name = "wall" });
+        Assert.Equal(42u, wall);
+        store.RefreshObjectMaterials(new Dictionary<Guid, uint> { [Chair] = wall });
+        Assert.True(store.Commit(sink));
+        Assert.All(sink.Instances.Values, i => Assert.Equal(original, i.MaterialId));
+        Assert.Single(sink.Meshes);
+    }
+
+    [Fact]
     public void First_commit_defines_meshes_before_instances_and_shares_block_meshes()
     {
         var store = NewStore();
@@ -266,6 +290,38 @@ public class SceneStoreTests
     }
 
     [Fact]
+    public void Parent_layer_hide_and_undo_work_without_queue_removals()
+    {
+        var store = NewStore();
+        var sink = new ModelSink();
+        void SetVisible(bool visible)
+        {
+            store.SetLayers(new[] {
+                new LayerSource { Id = Layer0, Visible = visible },
+                new LayerSource { Id = Layer1, ParentId = Layer0 }
+            });
+            store.Commit(sink);
+            var fresh = new ModelSink();
+            store.WriteCommittedSnapshot(fresh);
+            ModelSink.AssertSameScene(sink, fresh);
+        }
+
+        store.SetMesh(Box, 0, Tri());
+        store.UpsertInstance(1, Inst(Box) with { LayerId = Layer1 });
+        SetVisible(false);
+        Assert.Empty(sink.Instances);
+        Assert.Equal(0, store.Stats.PendingInstances);
+        SetVisible(true);
+        var box = Assert.Single(sink.Instances.Values);
+        Assert.Equal("wall", sink.Materials[box.MaterialId].Name);
+        SetVisible(false);
+        Assert.Empty(sink.Instances);
+        Assert.Empty(sink.Meshes);
+        SetVisible(true);
+        Assert.Equal(box, Assert.Single(sink.Instances.Values));
+    }
+
+    [Fact]
     public void Purged_layers_are_removed_once_unused_and_leave_snapshots()
     {
         var store = NewStore();
@@ -351,8 +407,12 @@ public class SceneStoreTests
         Step(() => { store.SetMesh(Box, 0, Tri()); store.UpsertInstance(4, Inst(Box)); }); // undo
         Step(() => store.SetMesh(Chair, 0, Tri(5)));                                       // block edit
         Step(() => { store.RemoveInstance(2); store.RemoveInstance(3); });                 // hide layer: queue drops them
+        Assert.Single(live.Instances);
+        Assert.Single(live.Meshes);
         Step(() => store.SetLayers(new[] { new LayerSource { Id = Layer0, Visible = false } }));
-
+        Assert.Empty(live.Instances);
+        Assert.Empty(live.Meshes);
+        Step(() => store.SetLayers(new[] { new LayerSource { Id = Layer0, Visible = true } }));
         Assert.Single(live.Instances);
         Assert.Single(live.Meshes);
     }
@@ -415,7 +475,7 @@ public class AppLocatorTests : IDisposable
     {
         var plugin = Path.Combine(_root, "somewhere");
         Directory.CreateDirectory(plugin);
-        var r = AppLocator.Resolve(Path.Combine(_root, "missing.exe"), plugin);
+        var r = AppLocator.Resolve(Path.Combine(_root, "missing.exe"), plugin, localAppData: null);
         Assert.False(r.Found);
         Assert.Equal("none", r.Source);
         Assert.True(r.Tried.Count >= 3);

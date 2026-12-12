@@ -125,8 +125,40 @@ public unsafe struct rs_material_desc
     public float emission_strength;
     public int thin_walled;
     public byte* base_color_texture;  // const char*, UTF-8, nullable
+    // API 0.5
+    public float specular_tint;
+    public float anisotropic;
+    public float anisotropic_rotation;
+    public float sheen;
+    public float sheen_tint;
+    public float clearcoat;
+    public float clearcoat_roughness;
+    public float subsurface;
+    public fixed float subsurface_color[3];
+    public float subsurface_radius;
+    public float displacement_scale;
+    public float displacement_midlevel;
+    public uint displacement_method;
+    public uint texture_count;
+    public rs_texture_desc* textures; // const rs_texture_desc*, stride = struct_size
 
     public static rs_material_desc Create() => new() { struct_size = (uint)sizeof(rs_material_desc) };
+}
+
+/// <summary>API 0.5: one image on one material channel.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct rs_texture_desc
+{
+    public uint struct_size;
+    public uint slot;                 // rs_texture_slot
+    public byte* path;                // const char*, UTF-8
+    public float amount;
+    public uint flags;                // RS_TEXF_*
+    public uint projection;           // rs_texture_projection
+    public fixed float transform[12]; // row-major 3x4, all zero = identity
+    public float box_blend;
+
+    public static rs_texture_desc Create() => new() { struct_size = (uint)sizeof(rs_texture_desc) };
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -135,6 +167,7 @@ public unsafe struct rs_layer_desc
     public uint struct_size;
     public fixed float color[3];
     public int visible;
+    public uint flags;
 
     public static rs_layer_desc Create() => new() { struct_size = (uint)sizeof(rs_layer_desc) };
 }
@@ -157,6 +190,30 @@ public unsafe struct rs_camera_desc
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public unsafe struct rs_light_desc
+{
+    public uint kind;
+    public fixed float color[3];
+    public fixed double location[3], direction[3], u[3], v[3];
+    public float power, spot_angle, smooth;
+    public int cast_shadows;
+
+    public static rs_light_desc From(Rhinoscape.Protocol.DocumentLight l)
+    {
+        var r = new rs_light_desc { kind = (uint)l.Kind, power = l.Power, spot_angle = l.Angle,
+            smooth = l.Smooth, cast_shadows = l.CastShadows ? 1 : 0 };
+        r.color[0] = l.Color.R; r.color[1] = l.Color.G; r.color[2] = l.Color.B;
+        Copy(r.location, l.Location); Copy(r.direction, l.Direction); Copy(r.u, l.U); Copy(r.v, l.V);
+        return r;
+    }
+
+    private static void Copy(double* p, Rhinoscape.Protocol.Vector3d value)
+    {
+        p[0] = value.X; p[1] = value.Y; p[2] = value.Z;
+    }
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public unsafe struct rs_environment_desc
 {
     public uint struct_size;
@@ -169,12 +226,15 @@ public unsafe struct rs_environment_desc
     public byte* hdri_path;           // const char*, UTF-8, nullable
     public float hdri_rotation_deg;
     public int ground_shadow_catcher;
+    public rs_light_desc* lights;
+    public uint light_count, ground_mode;
+    public double ground_elevation;
 
     public static rs_environment_desc Create() => new() { struct_size = (uint)sizeof(rs_environment_desc) };
 }
 
 [StructLayout(LayoutKind.Sequential)]
-public struct rs_look_desc
+public unsafe struct rs_look_desc
 {
     public uint struct_size;
     public RsViewTransform view;
@@ -185,9 +245,17 @@ public struct rs_look_desc
     public float saturation;
     public float grain;
     public float vignette;
+    // API 0.5
+    public float haze;
+    public float haze_distance;
+    public fixed float haze_color[3];
+    public float glare;
 
     public static unsafe rs_look_desc Create() => new() { struct_size = (uint)sizeof(rs_look_desc) };
 }
+
+[Flags]
+public enum RenderFlags : uint { None = 0, Transparent = 1, NoShadows = 2, NoLamps = 4, NoPortals = 8, Ground = 16 }
 
 [StructLayout(LayoutKind.Sequential)]
 public struct rs_render_settings
@@ -199,8 +267,27 @@ public struct rs_render_settings
     public uint max_samples;
     public float preview_scale;
     public float ao_distance;
+    public RenderFlags flags;
 
     public static unsafe rs_render_settings Create() => new() { struct_size = (uint)sizeof(rs_render_settings) };
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct rs_render_status
+{
+    public uint struct_size;
+    public int failed;
+    public fixed byte message[512];
+
+    public static rs_render_status Create() => new() { struct_size = (uint)sizeof(rs_render_status) };
+    public string? Error
+    {
+        get
+        {
+            if (failed == 0) return null;
+            fixed (byte* p = message) return message[0] == 0 ? "Unknown render failure" : NativeString.FromFixed(p, 512);
+        }
+    }
 }
 
 [StructLayout(LayoutKind.Sequential)]

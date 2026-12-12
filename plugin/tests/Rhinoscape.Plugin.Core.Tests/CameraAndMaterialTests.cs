@@ -40,6 +40,20 @@ public class CameraMathTests
     }
 
     [Fact]
+    public void Stale_clip_planes_cannot_hide_a_new_camera_target()
+    {
+        // Rhino 8 sent a 143–149 mm display range for a camera 13 m from the target.
+        var s = LookAlongY(34.32, 143) with { Far = 149, Location = new Vec3(0, -13000, 2) };
+        var c = CameraMath.ToCamera(s, 0.001);
+        Assert.Equal(0, c.NearClip);
+        Assert.Equal(0, c.FarClip);
+        Assert.Equal(2 * Math.Atan(0.24) * 180 / Math.PI, c.FovYDeg, 9);
+        var closer = CameraMath.ToCamera(s with { Location = new Vec3(0, -50, 2), IsParallel = true }, 0.001);
+        Assert.Equal(0, closer.NearClip);
+        Assert.Equal(0.06864, closer.OrthoHeight, 9);
+    }
+
+    [Fact]
     public void Parallel_uses_frustum_height_in_metres()
     {
         var c = CameraMath.ToCamera(LookAlongY(2500, 1, parallel: true), 0.001); // 5000 mm tall view

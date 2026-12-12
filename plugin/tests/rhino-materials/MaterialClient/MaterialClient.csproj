@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Stand-in for the rhinoscape app in the live material library check (run-materials.ps1).
+    RhinoscapeOpen launches it with the pipe argument (via RHINOSCAPE_APP_PATH). The plugin reads
+    the library from the Materials folder next to the app, so the repo's assets/materials is
+    copied there exactly as the app build does.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Rhinoscape.MaterialClient</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\protocol\src\Rhinoscape.Protocol\Rhinoscape.Protocol.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\..\..\assets\materials\library.json" Link="Materials\library.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\..\assets\materials\**\*.jpg;..\..\..\..\assets\materials\**\*.png" Link="Materials\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

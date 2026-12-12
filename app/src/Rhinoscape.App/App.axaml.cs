@@ -19,7 +19,11 @@ public partial class App : Application
     private RenderController? _renderer;
     private SceneClient? _client;
 
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+        RequestedThemeVariant = ThemePreference.Local.Read();
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {
@@ -61,12 +65,12 @@ public partial class App : Application
             if (connected)
             {
                 _renderer = RenderController.CreateConnected(session);
-                session.SetLook(Presets.ComposeLook(preset, ViewMode.Photo, 0).ToNative());
+                session.SetLook(Presets.ComposeLook(preset, o.Mode, 0).ToNative());
             }
             else if (o.Demo)
             {
                 _renderer = RenderController.CreateDemo(session, preset.Environment(preset.DefaultHour),
-                    Presets.ComposeLook(preset, ViewMode.Photo, 0));
+                    Presets.ComposeLook(preset, o.Mode, 0));
             }
             else
             {
@@ -75,11 +79,40 @@ public partial class App : Application
 
             var vm = new MainViewModel(_renderer,
                 connected ? SyncStatus.Connecting : o.Demo ? SyncStatus.Demo : SyncStatus.Disconnected,
-                connected ? $"Connecting to {o.Pipe}…" : o.Demo ? null : "Not connected to Rhino. Run RhinoscapeOpen in Rhino, or start with --demo.");
+                connected ? "Connecting to Rhino…" : o.Demo ? null : "Not connected to Rhino. Run RhinoscapeOpen in Rhino, or start with --demo.");
             _renderer.Error += msg => vm.StatusMessage = msg;
+            string? lastRenderError = null;
+            _renderer.RenderErrorChanged += error =>
+            {
+                if (error != null) vm.StatusMessage = lastRenderError = "Render stopped: " + error;
+                else if (vm.StatusMessage == lastRenderError) vm.StatusMessage = null;
+            };
+            vm.SelectedMode = o.Mode;
+            if (vm.LightingSources.Contains(o.Lighting)) vm.Lighting = o.Lighting;
+            else vm.StatusMessage = "Requested lighting is unavailable. Using preset lighting.";
+            vm.Rotation = o.Rotation;
+            vm.Shadows = !o.Flags.HasFlag(RenderFlags.NoShadows);
+            vm.TransparentBackground = o.Flags.HasFlag(RenderFlags.Transparent);
+            var diagram = Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM");
+            if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null &&
+                Environment.GetEnvironmentVariable("RS_SMOKE_SUN") == "1")
+                vm.Lighting = LightingSource.Rhino;
+            if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null && diagram is "Clay" or "Line" or "Paper" or "Muted" or "Photo")
+            {
+                vm.SelectedMode = Enum.Parse<ViewMode>(diagram);
+                vm.Lighting = LightingSource.Local;
+                vm.MaxSamples = diagram == "Photo" ? 64 : 16;
+                if (diagram == "Photo")
+                    vm.SelectedPresetItem = vm.PresetItems.Single(item =>
+                        item.Preset.Id == Environment.GetEnvironmentVariable("RS_SMOKE_PRESET"));
+            }
             vm.Initialize();
-
-            if (connected) StartClient(o.Pipe!, vm);
+            // F8: the curated material library (read from the Materials folder next to the app).
+            if (connected)
+            {
+                vm.MaterialLibrary = new MaterialLibraryViewModel(Library.LoadedLibrary.Load());
+                StartClient(o.Pipe!, vm);
+            }
             return vm;
         }
         catch (CoreException ex)
@@ -92,13 +125,20 @@ public partial class App : Application
 
     private void StartClient(string pipe, MainViewModel vm)
     {
-        var client = new SceneClient(pipe, _renderer!.Remote!, new SceneClientOptions
+        ISceneSink sink = _renderer!.Remote!;
+        if (Environment.GetEnvironmentVariable("RS_SMOKE_RENDER_DIR") is { Length: > 0 } dir)
+            sink = Smoke.LiveFrameProbe.Attach(_renderer, dir);
+        var layerDirectory = new Library.LayerDirectorySink(sink); // F8: session layer ids for material targets
+        sink = layerDirectory;
+        var client = new SceneClient(pipe, sink, new SceneClientOptions
         {
             AppVersion = typeof(App).Assembly.GetName().Version?.ToString() ?? "0.0.1",
             Log = s => System.Diagnostics.Trace.WriteLine("protocol: " + s),
         });
         // Client events arrive on pipe threads; the view model lives on the UI thread.
         void Ui(Action a) => Dispatcher.UIThread.Post(a);
+        _renderer.Remote!.LayerPathsChanged += paths => Ui(() => vm.RefreshLayers(paths));
+        vm.GhostChanged += _renderer.SetGhost;
         client.StateChanged += s => Ui(() =>
         {
             switch (s)
@@ -107,15 +147,37 @@ public partial class App : Application
                     if (vm.SyncStatus != SyncStatus.Disconnected) vm.SetSync(SyncStatus.Connecting);
                     break;
                 case ClientState.Disconnected or ClientState.Stopped:
-                    vm.SetSync(SyncStatus.Disconnected);
+                    if (vm.SyncStatus != SyncStatus.Disconnected) vm.SetSync(SyncStatus.Disconnected);
                     break;
             }
         });
         client.Connected += w => Ui(() => vm.SetSync(SyncStatus.Connected, w.DocumentName));
-        client.Disconnected += info => Ui(() => { vm.SetSync(SyncStatus.Disconnected); vm.StatusMessage = "Disconnected from Rhino; reconnecting…"; });
-        client.SnapshotRequested += (reason, _) => Ui(() => vm.StatusMessage = "Resyncing: " + reason);
-        client.ErrorReceived += e => Ui(() => vm.StatusMessage = $"Rhino: {e.Code} {e.Message}");
-        client.Committed += (_, snapshot) => { if (snapshot) Ui(() => vm.StatusMessage = null); };
+        client.Disconnected += info => Ui(() =>
+        {
+            vm.SetSync(SyncStatus.Disconnected);
+            if (info.Clean)
+            {
+                // An intentional Close or document shutdown ends this window. A broken
+                // connection still retries and gets a fresh snapshot.
+                (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
+                return;
+            }
+            vm.StatusMessage = "Connection lost. Reconnecting to Rhino…";
+        });
+        client.SnapshotRequested += (_, _) => Ui(() => vm.WaitForSnapshot("Updating the scene from Rhino…"));
+        client.ErrorReceived += e => Ui(() =>
+        {
+            if (e.Code == ErrorCode.VersionMismatch)
+            {
+                vm.SetSync(SyncStatus.Disconnected);
+                vm.StatusMessage = "Update the Rhino plugin and app together, then reopen Rhinoscape.";
+                _ = client.StopAsync("version mismatch");
+            }
+            else vm.StatusMessage = $"Rhino: {e.Message}";
+        });
+        client.Committed += (_, snapshot) => { if (snapshot) Ui(vm.SnapshotReceived); };
+        Sync.NamedViewLink.Attach(client, vm, Ui); // F10: settings per Rhino named view
+        if (vm.MaterialLibrary is { } library) Sync.MaterialLibrarySession.Attach(client, library, layerDirectory, Ui); // F8
         _client = client;
         client.Start();
     }

@@ -19,6 +19,8 @@
 //
 // Only Cycles (Apache-2.0) APIs are used; nothing is taken from Blender.
 #include "cycles_backend.h"
+#include "cycles_materials.h"
+#include "cycles_devices.h"
 
 #include "device/device.h"
 // Include order matters: scene/background.h declares NODE_SOCKET_API(Shader *, shader)
@@ -41,6 +43,7 @@
 #include "session/output_driver.h"
 #include "integrator/path_trace.h"
 #include "session/session.h"
+#include "util/boundbox.h"
 #include "util/colorspace.h"
 #include "util/hash.h"
 #include "util/log.h"
@@ -62,6 +65,7 @@
 #include <set>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace rs::cycles {
 namespace {
@@ -127,27 +131,15 @@ void init_once() {
     });
 }
 
-const std::vector<ccl::DeviceInfo>& device_list() {
+// All devices compiled into this Cycles build, probed once (cycles_devices.cpp).
+const std::vector<ProbedDevice>& device_list() {
     static std::once_flag once;
-    static std::vector<ccl::DeviceInfo> devices;
+    static std::vector<ProbedDevice> devices;
     std::call_once(once, [] {
         init_once();
-        // HIP first (when compiled in and a usable GPU/driver exists), then CPU.
-        for (const auto& d : ccl::Device::available_devices(ccl::DEVICE_MASK_HIP)) devices.push_back(d);
-        for (const auto& d : ccl::Device::available_devices(ccl::DEVICE_MASK_CPU)) devices.push_back(d);
+        devices = probe_devices();
     });
     return devices;
-}
-
-rs_device_kind kind_of(const ccl::DeviceInfo& d) {
-    switch (d.type) {
-    case ccl::DEVICE_HIP: return RS_DEVICE_HIP;
-    case ccl::DEVICE_CUDA: return RS_DEVICE_CUDA;
-    case ccl::DEVICE_OPTIX: return RS_DEVICE_OPTIX;
-    case ccl::DEVICE_ONEAPI: return RS_DEVICE_ONEAPI;
-    case ccl::DEVICE_METAL: return RS_DEVICE_METAL;
-    default: return RS_DEVICE_CPU;
-    }
 }
 
 // ---- small math helpers ----------------------------------------------------
@@ -159,17 +151,9 @@ float smoothstep(float a, float b, float x) {
     return t * t * (3 - 2 * t);
 }
 
-bool same(const Material& a, const Material& b) {
-    return a.base_color == b.base_color && a.metallic == b.metallic && a.roughness == b.roughness &&
-           a.specular == b.specular && a.transmission == b.transmission && a.ior == b.ior && a.alpha == b.alpha &&
-           a.emission_color == b.emission_color && a.emission_strength == b.emission_strength &&
-           a.thin_walled == b.thin_walled && a.base_color_texture == b.base_color_texture;
-}
+bool same(const Material& a, const Material& b) { return a == b; }
 bool same(const Environment& a, const Environment& b) {
-    return a.kind == b.kind && a.sky_color == b.sky_color && a.strength == b.strength &&
-           a.sun_direction == b.sun_direction && a.sun_strength == b.sun_strength &&
-           a.sun_angle_deg == b.sun_angle_deg && a.hdri_path == b.hdri_path &&
-           a.hdri_rotation_deg == b.hdri_rotation_deg && a.ground_shadow_catcher == b.ground_shadow_catcher;
+    return a == b;
 }
 
 // Row-major 4x4 (column vectors) -> Cycles 3x4 affine. Returns false if not finite.
@@ -320,9 +304,10 @@ private:
     void sync(const SceneSnapshot& scene, const RenderSettings& st, bool geo, bool mat, bool env);
     void sync_camera(const Camera& c, uint32_t w, uint32_t h);
     void sync_environment(const Environment& e, ModeClass mode);
+    void sync_room(const SceneSnapshot& scene, const RenderSettings& st);
     void sync_integrator(ModeClass mode, const RenderSettings& st);
     void sync_material_shaders(const SceneSnapshot& scene, std::set<ccl::Shader*>& removed);
-    void sync_objects(const SceneSnapshot& scene, ModeClass mode);
+    void sync_objects(const SceneSnapshot& scene, ModeClass mode, bool shadows);
     ccl::Mesh* build_mesh(const Mesh& src, ccl::Shader* shader);
 
     std::unique_ptr<ccl::ShaderGraph> material_graph(const Material& m) const;
@@ -371,8 +356,15 @@ private:
     bool running_ = false;
     bool synced_once_ = false;
     ModeClass synced_mode_ = ModeClass::Photo;
+    bool synced_shadows_ = true, synced_transparent_ = false;
     float synced_ao_ = -1;
     Environment synced_env_;
+    RenderSettings room_settings_;
+    uint32_t portal_count_ = 0;
+    bool visible_ground_ = false;
+    std::set<ccl::Object*> room_objects_;
+    std::set<ccl::Geometry*> room_geometry_;
+    ccl::Shader* ghost_shader_ = nullptr;
     std::vector<uint32_t> pass_index_; // built by sync_objects
     ccl::Shader* default_material_ = nullptr; // unknown material ids
     ccl::Shader* clay_shader_ = nullptr;
@@ -384,8 +376,14 @@ private:
     struct MatShader {
         Material mat;
         ccl::Shader* shader;
+        ccl::Shader* thin = nullptr; // thin-walled variant for open meshes (transmissive only), lazy
     };
     std::unordered_map<uint32_t, MatShader> material_shaders_;
+    ccl::Shader* new_material_shader(uint32_t id, const Material& m, bool thin);
+    void set_material_graph(ccl::Shader* s, const Material& m, bool thin);
+    // Whether a mesh is closed (cached; holds the mesh so its address stays unique).
+    bool mesh_closed(const std::shared_ptr<const Mesh>& mesh);
+    std::unordered_map<const Mesh*, std::pair<std::shared_ptr<const Mesh>, bool>> closed_cache_;
     struct MeshEntry {
         std::shared_ptr<const Mesh> src; // keeps the key pointer alive
         ccl::Mesh* mesh;
@@ -472,11 +470,15 @@ bool CyclesBackend::create_session(std::string* error) {
     synced_ao_ = -1;
     pass_index_.clear();
     material_shaders_.clear();
+    closed_cache_.clear();
     meshes_.clear();
     objects_.clear();
     default_material_ = clay_shader_ = line_shader_ = background_shader_ = sun_shader_ = nullptr;
     sun_ = nullptr;
     sun_object_ = nullptr;
+    room_objects_.clear();
+    room_geometry_.clear();
+    ghost_shader_ = nullptr;
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
         session_failed_ = false;
@@ -652,6 +654,7 @@ void CyclesBackend::start_render(std::function<void(const FrameBuffers&)> on_fra
         stats_.last_sync_ms = ms_since(t0);
         stats_.objects = uint32_t(objects_.size());
         stats_.meshes = uint32_t(meshes_.size());
+        stats_.portals = portal_count_;
     }
 
     ccl::SessionParams sp = session_params_;
@@ -675,6 +678,7 @@ void CyclesBackend::start_render(std::function<void(const FrameBuffers&)> on_fra
         frame_h_ = H;
         frame_denoise_ = denoise_request_ != RS_DENOISE_OFF;
         publish_pass_index_ = pass_index_;
+        if (visible_ground_) publish_pass_index_.push_back(0);
     }
     session_->progress.reset();
     session_->reset(sp, bp);
@@ -849,34 +853,29 @@ ccl::Shader* CyclesBackend::new_shader(const char* name, std::unique_ptr<ccl::Sh
     return s;
 }
 
+// Principled BSDF with textures, bump and displacement: cycles_materials.cpp.
 std::unique_ptr<ccl::ShaderGraph> CyclesBackend::material_graph(const Material& m) const {
-    auto g = std::make_unique<ccl::ShaderGraph>();
-    auto* p = g->create_node<ccl::PrincipledBsdfNode>();
-    p->set_base_color(f3(m.base_color));
-    p->set_metallic(std::clamp(m.metallic, 0.0f, 1.0f));
-    p->set_roughness(std::clamp(m.roughness, 0.0f, 1.0f));
-    p->set_specular_ior_level(std::clamp(m.specular, 0.0f, 1.0f)); // 0.5 = IOR unchanged
-    p->set_ior(m.ior > 0 ? m.ior : 1.5f);
-    p->set_transmission_weight(std::clamp(m.transmission, 0.0f, 1.0f));
-    p->set_alpha(std::clamp(m.alpha, 0.0f, 1.0f));
-    p->set_emission_color(f3(m.emission_color));
-    p->set_emission_strength(std::max(0.0f, m.emission_strength));
-    p->set_thin_wall(m.thin_walled ? 1 : 0);
-    g->connect(p->output("BSDF"), g->output()->input("Surface"));
+    return build_material_graph(m, GraphOptions{kAovAlbedo, false});
+}
 
-    auto* aov = g->create_node<ccl::OutputAOVNode>();
-    aov->set_name(ccl::ustring(kAovAlbedo));
-    if (!m.base_color_texture.empty()) {
-        // Vector defaults to the mesh's UV map (ATTR_STD_UV).
-        auto* tex = g->create_node<ccl::ImageTextureNode>();
-        tex->set_filename(ccl::ustring(m.base_color_texture));
-        tex->set_colorspace(ccl::u_colorspace_srgb);
-        g->connect(tex->output("Color"), p->input("Base Color"));
-        g->connect(tex->output("Color"), aov->input("Color"));
-    } else {
-        aov->set_color(f3(m.base_color));
-    }
-    return g;
+void CyclesBackend::set_material_graph(ccl::Shader* s, const Material& m, bool thin) {
+    s->set_graph(build_material_graph(m, GraphOptions{kAovAlbedo, thin}));
+    s->set_displacement_method(m.displacement_method == RS_DISPLACE_TRUE && has_displacement(m) ? ccl::DISPLACE_BOTH
+                                                                                                : ccl::DISPLACE_BUMP);
+    s->tag_update(session_->scene.get());
+}
+
+ccl::Shader* CyclesBackend::new_material_shader(uint32_t id, const Material& m, bool thin) {
+    ccl::Shader* s = session_->scene->create_node<ccl::Shader>();
+    s->name = ccl::ustring("rs_mat_" + std::to_string(id) + (thin ? "_thin" : ""));
+    set_material_graph(s, m, thin);
+    return s;
+}
+
+bool CyclesBackend::mesh_closed(const std::shared_ptr<const Mesh>& mesh) {
+    auto it = closed_cache_.find(mesh.get());
+    if (it == closed_cache_.end()) it = closed_cache_.emplace(mesh.get(), std::make_pair(mesh, mesh_is_closed(*mesh))).first;
+    return it->second.second;
 }
 
 std::unique_ptr<ccl::ShaderGraph> CyclesBackend::clay_graph() const {
@@ -930,6 +929,13 @@ void CyclesBackend::create_static_nodes() {
 
     // Default material for unknown ids: grey 0.8, roughness 0.5 (core.h).
     default_material_ = new_shader("rs_default", material_graph(Material{}));
+    Material ghost;
+    ghost.base_color = {.68f, .84f, .94f};
+    ghost.alpha = .24f;
+    ghost.roughness = .18f;
+    ghost.transmission = .75f;
+    ghost.thin_walled = true;
+    ghost_shader_ = new_shader("rs_ghost", material_graph(ghost));
     clay_shader_ = new_shader("rs_clay", clay_graph());
     line_shader_ = new_shader("rs_line", line_graph(1.0f));
 
@@ -1062,6 +1068,11 @@ void CyclesBackend::sync_camera(const Camera& c, uint32_t W, uint32_t H) {
     }
     cam->set_nearclip(float(std::max(1e-5, c.near_clip)));
     cam->set_farclip(float(c.far_clip > c.near_clip && c.far_clip < 1e30 ? c.far_clip : 1e30));
+    // Cancellation can land after Camera::update clears its modified bits
+    // but before Scene copies the constants to the device. A second Rhino
+    // update may round to identical float sockets. Force Scene::need_update()
+    // to run even then, or the next revision can show the previous view.
+    cam->tag_modified();
     cam->need_flags_update = true;
     cam->need_device_update = true;
 
@@ -1145,6 +1156,7 @@ void CyclesBackend::sync_material_shaders(const SceneSnapshot& scene, std::set<c
     for (auto it = material_shaders_.begin(); it != material_shaders_.end();) {
         if (!scene.materials.count(it->first)) {
             removed.insert(it->second.shader);
+            if (it->second.thin) removed.insert(it->second.thin);
             it = material_shaders_.erase(it);
         } else {
             ++it;
@@ -1158,12 +1170,15 @@ void CyclesBackend::sync_material_shaders(const SceneSnapshot& scene, std::set<c
         const Material& m = scene.materials.at(id);
         auto it = material_shaders_.find(id);
         if (it == material_shaders_.end()) {
-            ccl::Shader* s = new_shader(("rs_mat_" + std::to_string(id)).c_str(), material_graph(m));
-            material_shaders_.emplace(id, MatShader{m, s});
+            material_shaders_.emplace(id, MatShader{m, new_material_shader(id, m, false)});
         } else if (!same(it->second.mat, m)) {
             it->second.mat = m;
-            it->second.shader->set_graph(material_graph(m));
-            it->second.shader->tag_update(session_->scene.get());
+            set_material_graph(it->second.shader, m, false);
+            if (it->second.thin) {
+                // Rebuilt on demand by sync_objects (which always follows a material change).
+                removed.insert(it->second.thin);
+                it->second.thin = nullptr;
+            }
         }
     }
 }
@@ -1210,7 +1225,7 @@ ccl::Mesh* CyclesBackend::build_mesh(const Mesh& src, ccl::Shader* shader) {
     return m;
 }
 
-void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode) {
+void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, bool shadows) {
     ccl::Scene* cs = session_->scene.get();
     if (!objects_.empty()) {
         cs->delete_nodes(std::set<ccl::Object*>(objects_.begin(), objects_.end()));
@@ -1245,8 +1260,18 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode) {
         ccl::Shader* shader = default_material_;
         if (mode == ModeClass::Clay) shader = clay_shader_;
         else if (mode == ModeClass::Line) shader = line_shader_;
-        else if (auto ms = material_shaders_.find(it.inst->material_id); ms != material_shaders_.end())
+        else if (auto ms = material_shaders_.find(it.inst->material_id); ms != material_shaders_.end()) {
             shader = ms->second.shader;
+            // Single-surface glass (an open mesh) renders thin-walled: a pane
+            // modelled as one surface would otherwise refract like a solid block.
+            if (wants_thin_variant(ms->second.mat) && !mesh_closed(it.mesh)) {
+                if (!ms->second.thin) ms->second.thin = new_material_shader(ms->first, ms->second.mat, true);
+                shader = ms->second.thin;
+            }
+        }
+        const auto layer = scene.layers.find(it.inst->layer_id);
+        if (layer != scene.layers.end() && layer->second.ghost && mode != ModeClass::Line)
+            shader = ghost_shader_;
         const MeshKey key{it.mesh.get(), shader};
         ccl::Mesh* mesh = nullptr;
         if (auto n = next.find(key); n != next.end()) {
@@ -1273,7 +1298,7 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode) {
         ob->set_color(lit == scene.layers.end() ? ccl::make_float3(0.8f, 0.8f, 0.8f) : f3(lit->second.color));
         ob->set_random_id(ccl::hash_uint2(uint32_t(it.id), uint32_t(it.id >> 32)));
         uint32_t vis = ccl::PATH_RAY_VISIBILITY_ALL;
-        if (!it.inst->cast_shadows) vis &= ~uint32_t(ccl::PATH_RAY_VISIBILITY_SHADOW);
+        if (!shadows || !it.inst->cast_shadows) vis &= ~uint32_t(ccl::PATH_RAY_VISIBILITY_SHADOW);
         ob->set_visibility(vis);
         objects_.push_back(ob);
     }
@@ -1284,8 +1309,182 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode) {
         cs->delete_nodes(dead);
     }
     meshes_ = std::move(next);
+    // Forget closedness of meshes that left the scene.
+    if (!closed_cache_.empty()) {
+        std::unordered_set<const Mesh*> live;
+        for (const Item& it : visible) live.insert(it.mesh.get());
+        std::erase_if(closed_cache_, [&](const auto& kv) { return !live.count(kv.first); });
+    }
     std::lock_guard<std::mutex> lock(pending_mutex_);
     stats_.mesh_builds += built;
+}
+
+// Room lights and guide geometry are private to the render, outside the
+// document's ID and mesh caches. Camera-only updates leave these nodes intact.
+void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& st) {
+    auto* cs = session_->scene.get();
+    if (!room_objects_.empty()) cs->delete_nodes(room_objects_);
+    if (!room_geometry_.empty()) cs->delete_nodes(room_geometry_);
+    room_objects_.clear();
+    room_geometry_.clear();
+    cs->film->set_use_approximate_shadow_catcher(false);
+    portal_count_ = 0;
+    visible_ground_ = false;
+    if (st.mode == RS_MODE_LINE || st.mode == RS_MODE_MUTED) return;
+
+    using ccl::float3;
+    const auto up = ccl::make_float3(0, 0, 1);
+    auto place = [&](ccl::Geometry* g, ccl::Transform t) {
+        room_geometry_.insert(g);
+        auto* ob = cs->create_node<ccl::Object>();
+        room_objects_.insert(ob);
+        ob->set_geometry(g);
+        ob->set_tfm(t);
+        return ob;
+    };
+    auto light = [&](ccl::Light* l, float3 p, ccl::Transform t, float3 energy, bool shadows) {
+        ccl::array<ccl::Node*> used;
+        used.push_back_slow(sun_shader_);
+        l->set_used_shaders(used);
+        l->set_strength(energy);
+        l->set_normalize(true);
+        l->set_cast_shadow(st.shadows && shadows);
+        l->set_use_mis(true);
+        t.x.w = p.x;
+        t.y.w = p.y;
+        t.z.w = p.z;
+        place(l, t)->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
+    };
+    auto axes = [](float3 x, float3 z) {
+        const auto y = ccl::normalize(ccl::cross(z, x));
+        x = ccl::cross(y, z);
+        ccl::Transform t;
+        t.x = ccl::make_float4(x.x, y.x, z.x, 0);
+        t.y = ccl::make_float4(x.y, y.y, z.y, 0);
+        t.z = ccl::make_float4(x.z, y.z, z.z, 0);
+        return t;
+    };
+    const auto& env = scene.environment;
+    if (st.lamps) for (const auto& lamp : env.lights) {
+        if (lamp.power <= 0) continue;
+        float3 z = -f3(lamp.direction);
+        z = ccl::len(z) > 1e-7f ? ccl::normalize(z) : up;
+        auto t = frame_z(z);
+        ccl::Light* l;
+        if (lamp.kind == 1) {
+            auto* spot = cs->create_node<ccl::SpotLight>();
+            spot->set_angle(lamp.angle);
+            spot->set_smooth(lamp.smooth);
+            l = spot;
+        } else if (lamp.kind == 2 || lamp.kind == 3) {
+            const auto u = f3(lamp.u), v = f3(lamp.v);
+            if (ccl::len(u) < 1e-6f) continue;
+            const auto x = ccl::normalize(u);
+            if (lamp.kind == 2) {
+                const auto n = ccl::cross(x, v);
+                if (ccl::len(n) < 1e-6f) continue;
+                z = ccl::normalize(n) * (ccl::dot(n, z) < 0 ? -1.0f : 1.0f);
+            } else {
+                // Model a linear source as a 20 mm wide strip.
+                if (std::abs(ccl::dot(x, z)) > .999f)
+                    z = std::abs(x.z) < .99f ? up : ccl::make_float3(1, 0, 0);
+                z = ccl::normalize(z - x * ccl::dot(z, x));
+            }
+            t = axes(x, z);
+            auto* area = cs->create_node<ccl::AreaLight>();
+            area->set_sizeu(ccl::len(u));
+            area->set_sizev(lamp.kind == 3 ? .02f : ccl::len(v));
+            l = area;
+        } else if (lamp.kind == 4) {
+            auto* sun = cs->create_node<ccl::SunLight>();
+            sun->set_angle(.009f);
+            l = sun;
+        } else {
+            l = cs->create_node<ccl::PointLight>();
+        }
+        light(l, f3(lamp.location), t, f3(lamp.color) * lamp.power, lamp.shadows);
+    }
+
+    const bool ground = st.ground && env.ground_mode != 0;
+    if (st.mode != RS_MODE_PHOTO || (!ground && !st.portals)) return;
+    struct Window {
+        uint64_t id;
+        float3 p, x, z;
+        float w, h;
+    };
+    std::vector<Window> windows;
+    ccl::BoundBox bounds = ccl::BoundBox::empty;
+    for (const auto& [id, inst] : scene.instances) {
+        const auto layer = scene.layers.find(inst.layer_id);
+        if (!inst.visible || (layer != scene.layers.end() && !layer->second.visible)) continue;
+        const auto material = scene.materials.find(inst.material_id);
+        const bool glass = st.portals && ((layer != scene.layers.end() && layer->second.glazing) ||
+            (material != scene.materials.end() && material->second.transmission >= .4f));
+        if (!glass && !ground) continue;
+        const auto it = scene.meshes.find(inst.mesh_id);
+        ccl::Transform t;
+        if (it == scene.meshes.end() || !it->second || !to_transform(inst.transform, t)) continue;
+        const Mesh& mesh = *it->second;
+        auto point = [&](size_t i) {
+            const auto* p = &mesh.positions[i * 3];
+            return ccl::transform_point(&t, ccl::make_float3(p[0], p[1], p[2]));
+        };
+        if (ground) for (size_t i = 0; i < mesh.positions.size()/3; ++i) bounds.grow(point(i));
+        if (!glass) continue;
+        // Use the largest triangle's normal, independent of mesh winding.
+        auto normal = ccl::zero_float3();
+        float area = 0;
+        for (size_t k = 0; k + 2 < mesh.indices.size(); k += 3) {
+            const auto p = point(mesh.indices[k]);
+            const auto n = ccl::cross(point(mesh.indices[k+1])-p, point(mesh.indices[k+2])-p);
+            if (ccl::len(n) > area) { area = ccl::len(n); normal = n; }
+        }
+        if (area < 1e-6f || std::abs(normal.z) > .35f * area) continue;
+        const auto z = normal / area;
+        const auto x = ccl::normalize(ccl::cross(up, z)), y = ccl::cross(z, x);
+        ccl::BoundBox b = ccl::BoundBox::empty;
+        for (size_t i = 0; i < mesh.positions.size()/3; ++i) {
+            const auto p = point(i);
+            b.grow(ccl::make_float3(ccl::dot(p,x), ccl::dot(p,y), ccl::dot(p,z)));
+        }
+        const auto size = b.size(), c = b.center();
+        if (size.z > .16f || size.x < .25f || size.y < .25f || size.x > 12 || size.y > 8) continue;
+        windows.push_back({id, x*c.x + y*c.y + z*c.z, x, z, size.x, size.y});
+    }
+    std::sort(windows.begin(), windows.end(), [](const Window& a, const Window& b) {
+        return a.w*a.h != b.w*b.h ? a.w*a.h > b.w*b.h : a.id < b.id;
+    });
+    std::vector<float3> centers;
+    for (const auto& w : windows) {
+        if (centers.size() == 24) break;
+        if (std::any_of(centers.begin(), centers.end(), [&](float3 p){ return ccl::len(p-w.p) < .12f; })) continue;
+        centers.push_back(w.p);
+        // Each face is sampled only from one side. Pair them to handle
+        // reversed glazing and cameras moving between adjacent rooms.
+        for (float sign : {-1.0f, 1.0f}) {
+            auto* portal = cs->create_node<ccl::AreaLight>();
+            portal->set_is_portal(true);
+            portal->set_sizeu(w.w);
+            portal->set_sizev(w.h);
+            light(portal, w.p, axes(w.x, w.z*sign), ccl::zero_float3(), false);
+        }
+    }
+    portal_count_ = uint32_t(centers.size());
+    if (ground && bounds.valid()) {
+        const auto c = bounds.center(), size = bounds.size();
+        const float z = env.ground_mode == 2 ? bounds.min.z - .0001f : float(env.ground_elevation);
+        const float r = 8 * std::max({size.x, size.y, size.z, 1.0f});
+        Mesh floor;
+        floor.positions = {c.x-r,c.y-r,z, c.x+r,c.y-r,z, c.x+r,c.y+r,z, c.x-r,c.y+r,z};
+        floor.indices = {0,1,2, 0,2,3};
+        auto* ob = place(build_mesh(floor, default_material_), ccl::transform_identity());
+        const bool catcher = env.ground_shadow_catcher || st.transparent;
+        // Keep floor depth and normals in the export without assigning a Rhino object.
+        visible_ground_ = !catcher;
+        if (visible_ground_) ob->set_pass_id(int(pass_index_.size()) + 1);
+        ob->set_is_shadow_catcher(catcher);
+        cs->film->set_use_approximate_shadow_catcher(catcher);
+    }
 }
 
 void CyclesBackend::sync(const SceneSnapshot& scene, const RenderSettings& st, bool geo, bool mat, bool env) {
@@ -1300,16 +1499,27 @@ void CyclesBackend::sync(const SceneSnapshot& scene, const RenderSettings& st, b
     }
     std::set<ccl::Shader*> removed_shaders;
     if (first || mat) sync_material_shaders(scene, removed_shaders);
-    if (first || geo || mat || mode_changed) sync_objects(scene, mode);
+    if (first || geo || mat || mode_changed || st.shadows != synced_shadows_)
+        sync_objects(scene, mode, st.shadows);
     if (!removed_shaders.empty()) {
         // No mesh uses them any more (sync_objects re-keyed every mesh).
         for (ccl::Shader* s : removed_shaders) session_->scene->delete_node(s);
     }
     const bool line_changed = first || ((mode == ModeClass::Line) != (synced_mode_ == ModeClass::Line));
-    if (first || env || line_changed || !same(scene.environment, synced_env_)) {
-        sync_environment(scene.environment, mode);
-        synced_env_ = scene.environment;
+    const auto light = st.mode == RS_MODE_MUTED ? muted_sky() : scene.environment;
+    if (first || geo || mat || !same(light, synced_env_) || st.mode != room_settings_.mode ||
+        st.lamps != room_settings_.lamps || st.portals != room_settings_.portals ||
+        st.ground != room_settings_.ground || st.shadows != synced_shadows_ || st.transparent != synced_transparent_) {
+        sync_room(scene, st);
+        room_settings_ = st;
     }
+    if (first || env || line_changed || !same(light, synced_env_) || st.transparent != synced_transparent_) {
+        session_->scene->background->set_transparent(st.transparent);
+        sync_environment(light, mode);
+        synced_env_ = light;
+    }
+    synced_transparent_ = st.transparent;
+    synced_shadows_ = st.shadows;
     sync_integrator(mode, st);
     synced_mode_ = mode;
     synced_once_ = true;
@@ -1336,11 +1546,14 @@ namespace rs {
 std::vector<rs_device_info> cycles_devices() {
     std::vector<rs_device_info> out;
     try {
-        for (const auto& d : cycles::device_list()) {
+        for (const auto& p : cycles::device_list()) {
+            const auto& d = p.info;
             rs_device_info i{};
             i.struct_size = sizeof(rs_device_info);
-            i.kind = cycles::kind_of(d);
-            const std::string name = d.description;
+            i.kind = p.candidate.kind;
+            // Devices that cannot render here stay listed, with the reason, so the
+            // UI can explain why selecting them ends up on another device.
+            const std::string name = p.note.empty() ? d.description : d.description + " (" + p.note + ")";
             std::memcpy(i.name, name.data(), std::min(name.size(), sizeof(i.name) - 1));
             std::memcpy(i.id, d.id.data(), std::min(d.id.size(), sizeof(i.id) - 1));
             i.memory_bytes = d.type == ccl::DEVICE_CPU ? uint64_t(ccl::system_physical_ram()) : 0;
@@ -1354,32 +1567,32 @@ std::vector<rs_device_info> cycles_devices() {
 std::unique_ptr<Backend> create_cycles_backend(const BackendCreateInfo& info, std::string* error) {
     try {
         const auto& devices = cycles::device_list();
+        std::vector<DeviceCandidate> candidates;
         const ccl::DeviceInfo* cpu = nullptr;
-        const ccl::DeviceInfo* gpu = nullptr;
-        const ccl::DeviceInfo* by_id = nullptr;
-        for (const auto& d : devices) {
-            if (d.type == ccl::DEVICE_CPU && !cpu) cpu = &d;
-            if (d.type == ccl::DEVICE_HIP && !gpu) gpu = &d;
-            if (!info.device_id.empty() && d.id == info.device_id) by_id = &d;
+        for (const auto& p : devices) {
+            candidates.push_back(p.candidate);
+            if (p.info.type == ccl::DEVICE_CPU && !cpu) cpu = &p.info;
         }
         if (!cpu) {
             if (error) *error = "Cycles reports no CPU device";
             return nullptr;
         }
-        // Preferred device; anything unavailable falls back to the CPU (core.h).
-        const ccl::DeviceInfo* pick = cpu;
-        if (by_id) pick = by_id;
-        else if (info.device == RS_DEVICE_AUTO || info.device == RS_DEVICE_HIP || info.device == RS_DEVICE_HIPRT)
-            pick = gpu ? gpu : cpu; // HIPRT: not compiled in (docs/m0.md: BVH2 for interactive)
-        std::string err;
-        if (pick != cpu) {
-            auto b = std::make_unique<cycles::CyclesBackend>(*pick, *cpu, info);
-            if (b->init(&err)) return b;
-            // GPU unusable (driver, kernels): fall back to the CPU.
+        // Preferred device(s) first; anything unavailable or failing its warm-up
+        // render falls through to the next one and finally to the CPU (core.h,
+        // docs/devices.md). HIPRT is HIP here: HIP RT is not compiled in.
+        std::string errors;
+        for (const size_t idx : order_devices(candidates, info.device, info.device_id)) {
+            const ccl::DeviceInfo& d = devices[idx].info;
+            auto b = std::make_unique<cycles::CyclesBackend>(d, *cpu, info);
+            std::string err;
+            if (b->init(&err)) {
+                if (!errors.empty())
+                    std::fprintf(stderr, "rhinoscape: using %s after: %s\n", b->device_name().c_str(), errors.c_str());
+                return b;
+            }
+            errors += (errors.empty() ? "" : "; ") + err;
         }
-        auto b = std::make_unique<cycles::CyclesBackend>(*cpu, *cpu, info);
-        if (b->init(error)) return b;
-        if (error && !err.empty()) *error = err + "; " + *error;
+        if (error) *error = errors.empty() ? "no Cycles device to try" : errors;
         return nullptr;
     } catch (const std::exception& e) {
         if (error) *error = e.what();

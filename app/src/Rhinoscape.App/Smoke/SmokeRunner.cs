@@ -10,12 +10,34 @@ namespace Rhinoscape.App.Smoke;
 /// <summary>
 /// Headless end-to-end check: load the core, build the demo scene through the
 /// same sink the UI uses, render to N samples, read the display frame the UI
-/// would show, write a PNG and print timings. Exit codes: 0 ok, 1 failure,
+/// would show, write the export and print timings. Exit codes: 0 ok, 1 failure,
 /// 2 core DLL not found, 3 timeout.
 /// </summary>
 public static class SmokeRunner
 {
     public const int ExitOk = 0, ExitFailure = 1, ExitNoCore = 2, ExitTimeout = 3;
+
+    internal static bool WaitFor(CoreSession session, Task completion, TimeSpan timeout)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!completion.IsCompleted)
+        {
+            if (session.GetRenderError() is { } error) throw new InvalidOperationException(error);
+            var left = timeout - clock.Elapsed;
+            if (left <= TimeSpan.Zero) return false;
+            completion.Wait(TimeSpan.FromMilliseconds(Math.Min(100, left.TotalMilliseconds)));
+        }
+        return true;
+    }
+
+    internal static void WriteOutput(string path, CoreSession session, rs_frame_info shown, byte[] buffer, int stride)
+    {
+        if (path.EndsWith(".exr", StringComparison.OrdinalIgnoreCase))
+            ExrWriter.Write(path, (int)shown.width, (int)shown.height,
+                ExrCapture.Read(session, shown, CancellationToken.None));
+        else
+            PngWriter.Write(path, buffer, (int)shown.width, (int)shown.height, stride);
+    }
 
     public static int Run(AppOptions o, Stopwatch sinceProcessStart)
     {
@@ -52,8 +74,10 @@ public static class SmokeRunner
             var tScene = Stopwatch.StartNew();
             var preset = Presets.Default;
             var sink = new CoreSceneSink(session);
-            DemoScene.Build(sink, new OrbitCamera().ToCameraData(), preset.Environment(preset.DefaultHour));
-            session.SetLook(Presets.ComposeLook(preset, ViewMode.Photo, 0).ToNative());
+            if (o.Lighting.Asset != null && info.Backend != RsBackendKind.Cycles)
+                throw new InvalidOperationException("Panoramas require Cycles.");
+            DemoScene.Build(sink, new OrbitCamera().ToCameraData(), o.Lighting.Resolve(preset, preset.DefaultHour, o.Rotation));
+            session.SetLook(Presets.ComposeLook(preset, o.Mode, 0).ToNative());
             sink.Commit(revision);
             double sceneMs = tScene.Elapsed.TotalMilliseconds;
             Console.WriteLine($"smoke: demo scene {DemoScene.InstanceCount} instances staged+committed in {Ms(sceneMs)}");
@@ -61,7 +85,8 @@ public static class SmokeRunner
             var settings = rs_render_settings.Create();
             settings.width = o.Width;
             settings.height = o.Height;
-            settings.mode = RsMode.Photo;
+            settings.mode = (RsMode)o.Mode;
+            settings.flags = o.Flags;
             settings.max_samples = o.Samples;
             settings.preview_scale = 1f;
             settings.ao_distance = 1f;
@@ -69,7 +94,7 @@ public static class SmokeRunner
             session.StartRender(settings);
 
             var timeout = TimeSpan.FromSeconds(o.TimeoutSeconds);
-            if (!done.Task.Wait(timeout))
+            if (!WaitFor(session, done.Task, timeout))
             {
                 var last = session.LatestFrame;
                 Console.Error.WriteLine($"smoke: TIMEOUT after {o.TimeoutSeconds}s; first frame: {(firstFrame.Task.IsCompleted ? Ms(firstFrame.Task.Result.Ms) : "never")}, last samples {last.samples}");
@@ -90,7 +115,7 @@ public static class SmokeRunner
                 return ExitFailure;
             }
             var stats = FrameStats.Compute(buffer, (int)shown.width, (int)shown.height, stride);
-            PngWriter.Write(o.SmokeOutput!, buffer, (int)shown.width, (int)shown.height, stride);
+            WriteOutput(o.SmokeOutput!, session, shown, buffer!, stride);
             var outPath = Path.GetFullPath(o.SmokeOutput!);
 
             Console.WriteLine($"smoke: first frame {Ms(firstMs)} after render start ({first.samples} spp, {first.width}x{first.height}, core elapsed {Ms(first.elapsed_ms)})");

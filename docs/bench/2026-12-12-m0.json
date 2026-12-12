@@ -1,0 +1,222 @@
+{
+  "rhino": "8.36.26296.17001",
+  "driver": "32.0.32029.2010",
+  "case": "all",
+  "device": "Cycles HIP: AMD Radeon(TM) 8060S Graphics",
+  "denoiser": "GPU OIDN",
+  "captures": 75,
+  "samples": [
+    1
+  ],
+  "peak_app_working_set_bytes": 714227712,
+  "fixtures": {
+    "interior": {
+      "open_ms": 5660.41,
+      "edits_ms": [
+        218.9,
+        226.18,
+        236.68,
+        242.45,
+        227.52,
+        217.71,
+        178.47,
+        186.34,
+        162.27,
+        234.42,
+        223.58,
+        256.11,
+        175.92,
+        194.6,
+        236.26,
+        217.39,
+        188.58,
+        167.54,
+        239.11,
+        235.21
+      ],
+      "p95_ms": 242.45,
+      "first_frame_hits": 921600,
+      "peak_app_working_set_bytes": 714227712,
+      "scene": {
+        "Meshes": 632,
+        "Transmissive": 24,
+        "Triangles": 49940,
+        "Mapped": 14,
+        "Instances": 2249
+      }
+    },
+    "exterior": {
+      "open_ms": 2466.87,
+      "edits_ms": [
+        179.42,
+        216.45,
+        255.68,
+        143.45,
+        136.12,
+        155.09,
+        125.41,
+        137.24,
+        187.35,
+        161.87,
+        148.69,
+        116.1,
+        135.34,
+        149.39,
+        132.61,
+        244.67,
+        146.78,
+        152.95,
+        138.61,
+        135.27
+      ],
+      "p95_ms": 244.67,
+      "first_frame_hits": 315110,
+      "peak_app_working_set_bytes": 675512320,
+      "scene": {
+        "Meshes": 12,
+        "Transmissive": 141,
+        "Triangles": 76,
+        "Mapped": 0,
+        "Instances": 348
+      }
+    },
+    "section": {
+      "open_ms": 3372.82,
+      "edits_ms": [
+        127.14,
+        137.07,
+        148.17,
+        149.7,
+        130.89,
+        120.04,
+        127.94,
+        150.57,
+        161.98,
+        144.52,
+        137.82,
+        152.54,
+        148.58,
+        147.89,
+        139.83,
+        143.21,
+        210.25,
+        141.21,
+        140.11,
+        129.1
+      ],
+      "p95_ms": 161.98,
+      "first_frame_hits": 342542,
+      "peak_app_working_set_bytes": 691347456,
+      "scene": {
+        "Meshes": 201,
+        "Transmissive": 24,
+        "Triangles": 20525,
+        "Mapped": 0,
+        "Instances": 857
+      }
+    }
+  },
+  "section_instances_after_removing_plane": 2249,
+  "matches": [
+    [
+      "baseline",
+      "undo"
+    ],
+    [
+      "baseline",
+      "restored"
+    ],
+    [
+      "move",
+      "fresh-move"
+    ],
+    [
+      "hide",
+      "fresh-hide"
+    ],
+    [
+      "block",
+      "reconnect"
+    ],
+    [
+      "block",
+      "fresh-block"
+    ],
+    [
+      "interior",
+      "switched"
+    ],
+    [
+      "exterior",
+      "baseline"
+    ]
+  ],
+  "sync": {
+    "baseline": {
+      "ms": 2611.03,
+      "instances": 348,
+      "hits": 315110,
+      "hash": "6D83F39DF0FB6670F6757D517F0879E332D285E398DAFEFF7D4241EAA1A38746"
+    },
+    "move": {
+      "ms": 171.32,
+      "instances": 348,
+      "hits": 329617,
+      "hash": "0768B44B781378EBAF06603A56803092B0AF982C1E036A36C66AD92AF77D8328"
+    },
+    "undo": {
+      "ms": 164.74,
+      "instances": 348,
+      "hits": 315110,
+      "hash": "6D83F39DF0FB6670F6757D517F0879E332D285E398DAFEFF7D4241EAA1A38746"
+    },
+    "hide": {
+      "ms": 279.6,
+      "instances": 207,
+      "hits": 292595,
+      "hash": "4C77937B66A71FE68CAA3AD805AD1E1844ADAD335156A87EDFCA9225E0739B14"
+    },
+    "block": {
+      "ms": 153.44,
+      "instances": 207,
+      "hits": 292531,
+      "hash": "A959691742B814EC12913D059B71E6556310441B6790E1E451D882AC2444E69F"
+    },
+    "reconnect": {
+      "ms": 1867.3,
+      "instances": 207,
+      "hits": 292531,
+      "hash": "A959691742B814EC12913D059B71E6556310441B6790E1E451D882AC2444E69F"
+    },
+    "switched": {
+      "ms": 3563.63,
+      "instances": 2249,
+      "hits": 921600,
+      "hash": "C1B13B205D371A61F8E71B045D74FBBD507D0D2AB0AE1F500CACDDE1F4CD6AB3"
+    },
+    "restored": {
+      "ms": 2970.43,
+      "instances": 348,
+      "hits": 315110,
+      "hash": "6D83F39DF0FB6670F6757D517F0879E332D285E398DAFEFF7D4241EAA1A38746"
+    },
+    "fresh-move": {
+      "ms": 2557.18,
+      "instances": 348,
+      "hits": 329617,
+      "hash": "0768B44B781378EBAF06603A56803092B0AF982C1E036A36C66AD92AF77D8328"
+    },
+    "fresh-hide": {
+      "ms": 2654.34,
+      "instances": 207,
+      "hits": 292595,
+      "hash": "4C77937B66A71FE68CAA3AD805AD1E1844ADAD335156A87EDFCA9225E0739B14"
+    },
+    "fresh-block": {
+      "ms": 2571.56,
+      "instances": 207,
+      "hits": 292531,
+      "hash": "A959691742B814EC12913D059B71E6556310441B6790E1E451D882AC2444E69F"
+    }
+  }
+}

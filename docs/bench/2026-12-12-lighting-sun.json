@@ -1,0 +1,56 @@
+{
+  "rhino": "8.36.26296.17001",
+  "driver": "32.0.32029.2010",
+  "case": "sun",
+  "device": "Cycles HIP: AMD Radeon(TM) 8060S Graphics",
+  "denoiser": "GPU OIDN",
+  "captures": 5,
+  "samples": [
+    1
+  ],
+  "peak_app_working_set_bytes": 716288000,
+  "fixtures": {},
+  "sun": {
+    "morning": {
+      "strength": 3,
+      "ms": 10609.97,
+      "direction": {
+        "Y": 5.015859645267624e-17,
+        "X": 0.8191520442889918,
+        "Z": 0.573576436351046
+      }
+    },
+    "evening": {
+      "strength": 3,
+      "ms": 177.34,
+      "direction": {
+        "Y": -1.504757893580287e-16,
+        "X": -0.8191520442889918,
+        "Z": 0.573576436351046
+      }
+    },
+    "dim": {
+      "strength": 0.75,
+      "ms": 474.56,
+      "direction": {
+        "Y": -1.504757893580287e-16,
+        "X": -0.8191520442889918,
+        "Z": 0.573576436351046
+      }
+    },
+    "disabled": {
+      "strength": 0,
+      "ms": 219.06,
+      "direction": null
+    },
+    "restored": {
+      "strength": 3,
+      "ms": 953.59,
+      "direction": {
+        "Y": 5.015859645267624e-17,
+        "X": 0.8191520442889918,
+        "Z": 0.573576436351046
+      }
+    }
+  }
+}

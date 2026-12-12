@@ -95,6 +95,97 @@ double id_agreement(const Frame& a, const Frame& b) {
 
 } // namespace
 
+TEST_CASE("cycles: document lamps light a dark scene and render switches remove them") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    rs_environment_desc env{};
+    env.struct_size = sizeof env;
+    env.kind = RS_ENV_UNIFORM;
+    env.ground_mode = 2;
+    rs_light_desc lamp{};
+    lamp.color[0] = lamp.color[1] = lamp.color[2] = 1;
+    lamp.location[2] = 4;
+    lamp.direction[2] = -1;
+    lamp.u[0] = lamp.v[1] = 1;
+    lamp.spot_angle = 2;
+    lamp.cast_shadows = 1;
+    env.lights = &lamp;
+    env.light_count = 1;
+    for (unsigned kind = 0; kind <= 4; ++kind) {
+        CAPTURE(kind);
+        lamp.kind = kind;
+        lamp.power = kind == 4 ? 4.0f : 400.0f;
+        REQUIRE(rs_environment_set(s, &env) == RS_OK);
+        REQUIRE(rs_scene_commit(s, kind + 1) == RS_OK);
+        const Frame lit = render(s, w, kind + 1, 64, 48, RS_MODE_PHOTO, 4);
+        CHECK(lit.mean_luminance() > .001);
+    }
+    auto opts = settings(64, 48, RS_MODE_PHOTO, 2);
+    opts.flags = RS_RENDER_NO_LAMPS | RS_RENDER_GROUND;
+    w.reset();
+    REQUIRE(rs_render_start(s, &opts) == RS_OK);
+    REQUIRE(w.wait_converged(5, 20000));
+    CHECK(read_frame(s, 64, 48).mean_luminance() < .0001);
+    rs_session_destroy(s);
+}
+
+TEST_CASE("cycles: deduplicate glazing portals, toggle ground and ghost without duplicating instances") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    REQUIRE(rs_instance_remove(s, 1) == RS_OK);
+    MeshData glass;
+    glass.add_box(-1, -.01f, 0, 1, .01f, 2);
+    auto pane = glass.desc();
+    REQUIRE(rs_mesh_set(s, 3, &pane) == RS_OK);
+    auto l = layer(.7f, .8f, .9f);
+    l.flags = 1;
+    REQUIRE(rs_layer_set(s, 2, &l) == RS_OK);
+    for (unsigned i = 0; i < 2; ++i) {
+        auto inst = instance(3, 0, 2 + i*.04f, 0, 1, 2, 3+i);
+        REQUIRE(rs_instance_set(s, 3+i, &inst) == RS_OK);
+    }
+    auto env = sun_sky();
+    env.ground_mode = 2;
+    REQUIRE(rs_environment_set(s, &env) == RS_OK);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    auto first = render(s, w, 1, 64, 48, RS_MODE_PHOTO, 4);
+    rs::cycles::CyclesStats stats;
+    REQUIRE(rs::cycles::stats(s->backend.get(), &stats));
+    CHECK(stats.portals == 1);
+    CHECK(stats.objects == 3);
+    auto opts = settings(64, 48, RS_MODE_PHOTO, 4);
+    opts.flags = RS_RENDER_NO_PORTALS | RS_RENDER_GROUND;
+    w.reset();
+    REQUIRE(rs_render_start(s, &opts) == RS_OK);
+    REQUIRE(w.wait_converged(1));
+    REQUIRE(rs::cycles::stats(s->backend.get(), &stats));
+    CHECK(stats.portals == 0);
+    auto floor = read_frame(s, 64, 48);
+    CHECK(std::count(floor.id.begin(), floor.id.end(), 0.0f) > 100);
+    opts.flags |= RS_RENDER_TRANSPARENT;
+    w.reset();
+    REQUIRE(rs_render_start(s, &opts) == RS_OK);
+    REQUIRE(w.wait_converged(1));
+    auto transparent = read_frame(s, 64, 48);
+    CHECK(transparent.color[3] < .01f);
+    auto wall = layer(.5f, .5f, .5f);
+    wall.flags = 2;
+    REQUIRE(rs_layer_set(s, 1, &wall) == RS_OK);
+    REQUIRE(rs_scene_commit(s, 2) == RS_OK);
+    auto ghost = render(s, w, 2, 64, 48, RS_MODE_PHOTO, 4);
+    CHECK(first.color != ghost.color);
+    REQUIRE(rs::cycles::stats(s->backend.get(), &stats));
+    CHECK(stats.portals == 1);
+    CHECK(stats.objects == 3);
+    rs_session_destroy(s);
+}
+
 TEST_CASE("cycles: backend is compiled in and lists a CPU device") {
     CHECK(rs_backend_available(RS_BACKEND_CYCLES) == 1);
     uint32_t n = 0;
@@ -322,6 +413,68 @@ TEST_CASE("cycles: a scene edit and commit re-renders with the change") {
     rs::cycles::CyclesStats st;
     REQUIRE(rs::cycles::stats(s->backend.get(), &st));
     CHECK(st.objects == 2);
+    rs_session_destroy(s);
+}
+
+TEST_CASE("cycles: back-to-back camera commits render the last view even when float sockets match") {
+    rs_session* s = cycles_session(have_hip() ? RS_DEVICE_HIP : RS_DEVICE_CPU);
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    constexpr uint32_t W = 96, H = 64;
+    Frame previous = render(s, w, 1, W, H, RS_MODE_PHOTO, 1);
+    for (int i = 0; i < 12; ++i) {
+        w.reset();
+        const uint64_t rev = 2 + 2 * i;
+        // Alternate between the box and an empty patch of sky. Simulate
+        // Rhino's second update during scene upload with sub-float jitter.
+        auto cam = perspective({6, -8, 5}, {0, 0, i % 2 ? 1.0 : 30.0}, 40);
+        REQUIRE(rs_camera_set(s, &cam) == RS_OK);
+        REQUIRE(rs_scene_commit(s, rev) == RS_OK);
+        std::this_thread::sleep_for(std::chrono::microseconds(150 * (i % 6)));
+        cam.eye[0] += 1e-9;
+        REQUIRE(rs_camera_set(s, &cam) == RS_OK);
+        REQUIRE(rs_scene_commit(s, rev + 1) == RS_OK);
+        REQUIRE(w.wait_converged(rev + 1));
+        Frame current = read_frame(s, W, H);
+        CHECK(id_agreement(previous, current) < 0.95);
+        previous = std::move(current);
+    }
+    rs_session_destroy(s);
+}
+
+TEST_CASE("cycles: transparency and shadow flags survive switching modes and reset for old clients") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    auto st = settings(96, 64, RS_MODE_CLAY, 4);
+    st.flags = RS_RENDER_TRANSPARENT | RS_RENDER_NO_SHADOWS;
+    for (auto mode : {RS_MODE_CLAY, RS_MODE_LINE, RS_MODE_PAPER, RS_MODE_MUTED, RS_MODE_PHOTO}) {
+        w.reset();
+        st.mode = mode;
+        REQUIRE(rs_render_start(s, &st) == RS_OK);
+        REQUIRE(w.wait_converged(1));
+        auto f = read_frame(s, 96, 64);
+        int sky = 0, solid = 0, shaded = 0;
+        for (size_t i = 0; i < f.id.size(); ++i) {
+            sky += f.color[4*i+3] < 0.01f;
+            solid += f.color[4*i+3] > 0.99f;
+            shaded += f.ao[i] < 1.f;
+        }
+        CHECK(sky > 20);
+        CHECK(solid > 20);
+        CHECK(shaded == 0);
+    }
+    w.reset();
+    st.struct_size = offsetof(rs_render_settings, flags);
+    REQUIRE(rs_render_start(s, &st) == RS_OK);
+    REQUIRE(w.wait_converged(1));
+    CHECK(read_frame(s,96,64).color[3] == doctest::Approx(1.f));
     rs_session_destroy(s);
 }
 

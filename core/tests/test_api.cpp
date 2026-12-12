@@ -133,6 +133,21 @@ TEST_CASE("session lifecycle and bad input never crash") {
     CHECK(rs_environment_set(s, &env) == (info.backend == RS_BACKEND_REFERENCE ? RS_ERR_UNSUPPORTED : RS_OK));
     env = sun_sky(0, 0, 0);
     CHECK(rs_environment_set(s, &env) == RS_ERR_INVALID_ARG);
+    env = sun_sky();
+    env.light_count = 1;
+    CHECK(rs_environment_set(s, &env) == RS_ERR_INVALID_ARG);
+    rs_light_desc lamp{};
+    env.lights = &lamp;
+    lamp.kind = 5;
+    CHECK(rs_environment_set(s, &env) == RS_ERR_INVALID_ARG);
+    lamp.kind = 0;
+    lamp.power = -1;
+    CHECK(rs_environment_set(s, &env) == RS_ERR_INVALID_ARG);
+    env.struct_size = offsetof(rs_environment_desc, lights);
+    CHECK(rs_environment_set(s, &env) == RS_OK);
+    auto legacy = layer(1, 1, 1);
+    legacy.struct_size = offsetof(rs_layer_desc, flags);
+    CHECK(rs_layer_set(s, 1, &legacy) == RS_OK);
 
     // Bad render settings and look.
     rs_render_settings rset = settings(0, 10, RS_MODE_CLAY, 1);

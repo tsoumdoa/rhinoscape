@@ -43,7 +43,7 @@ public sealed record SceneStats(int Instances, int Meshes, long Triangles, long 
 /// <see cref="WriteCommittedSnapshot"/> may run on any thread (the protocol builds snapshots on
 /// the thread pool); it only reads committed state, under the same lock Commit applies it with.
 /// </summary>
-public sealed class SceneStore
+public sealed partial class SceneStore
 {
     private readonly record struct MeshKey(Guid ObjectId, int Index);
 
@@ -62,6 +62,11 @@ public sealed class SceneStore
     private readonly Dictionary<Guid, ResolvedLayer> _layerSources = new();
     private CameraRecord? _camera;
     private EnvironmentRecord? _environment;
+    private SectionPlane? _section;                                              // model units
+
+    // ---- section clipping caches ----
+    private readonly Dictionary<ulong, MeshBounds> _meshBounds = new();          // source MeshId -> local bounds
+    private readonly Dictionary<ulong, MeshRecord> _clippedMeshes = new();       // built during one commit
 
     // ---- dirty tracking ----
     private readonly HashSet<ulong> _dirtyInstances = new();
@@ -178,6 +183,34 @@ public sealed class SceneStore
 
     public bool HasMaterial(uint materialKey) => _materialSources.ContainsKey(materialKey);
 
+    /// <summary>Reuse the queue's key after undo even when RenderHash differs from the queue CRC.</summary>
+    public uint ResolveMaterialKey(uint renderHash, MaterialSource material)
+    {
+        if (_materialSources.TryGetValue(renderHash, out var current) && current == material)
+            return renderHash;
+        foreach (var existing in _materialSources)
+            if (existing.Value == material) return existing.Key;
+        // A pre-existing queue material with the same hash can still be in use.
+        while (_materialSources.ContainsKey(renderHash)) renderHash = unchecked(renderHash + 1);
+        SetMaterial(renderHash, material);
+        return renderHash;
+    }
+
+    /// <summary>Rhino can change object materials without sending an instance delta.
+    /// Resolve only affected top-level objects, keeping the queue authoritative for block leaves.</summary>
+    public void RefreshObjectMaterials(IReadOnlyDictionary<Guid, uint> materials)
+    {
+        if (materials.Count == 0) return;
+        var changes = new List<(uint Id, uint Key)>();
+        foreach (var pair in _sources)
+        {
+            var src = pair.Value;
+            if (src.InstancePath.Count == 0 && materials.TryGetValue(src.ObjectId, out var key) &&
+                src.MaterialKey != key) changes.Add((pair.Key, key));
+        }
+        foreach (var change in changes) SetInstanceMaterial(change.Id, change.Key);
+    }
+
     public void SetMaterial(uint materialKey, MaterialSource source)
     {
         if (_materialSources.TryGetValue(materialKey, out var old) && old == source) return;
@@ -190,10 +223,12 @@ public sealed class SceneStore
     {
         var resolved = LayerResolver.Resolve(layers);
         var seen = new HashSet<Guid>();
+        var visibilityChanged = new HashSet<Guid>();
         foreach (var l in resolved)
         {
             seen.Add(l.Id);
             if (_layerSources.TryGetValue(l.Id, out var old) && old == l) continue;
+            if ((old?.EffectiveVisible ?? true) != l.EffectiveVisible) visibilityChanged.Add(l.Id);
             _layerSources[l.Id] = l;
             _dirtyLayers.Add(l.Id);
         }
@@ -205,10 +240,50 @@ public sealed class SceneStore
             _purgedLayers.Add(id);
         }
         _purgedLayers.ExceptWith(seen); // purged and back (undo)
+
+        // Rhino 8 can send just a layer event, without removing the affected
+        // instances from the ChangeQueue. Keep sources for a later show/undo.
+        if (visibilityChanged.Count > 0)
+            foreach (var pair in _sources)
+                if (visibilityChanged.Contains(pair.Value.LayerId)) _dirtyInstances.Add(_cqToStable[pair.Key]);
     }
 
     public void SetCamera(CameraRecord camera) => _camera = camera;
+
+    /// <summary>The active section plane (model space, model units), or null for none.</summary>
+    public SectionPlane? Section => _section;
+
+    /// <summary>
+    /// Sets the single global section plane, in model space and model units (the store applies
+    /// the metre scale afterwards, like for every transform). Null or an invalid plane clears it.
+    /// Every instance is re-evaluated on the next commit: meshes wholly on the kept side stay
+    /// shared, meshes wholly on the removed side drop their instance, cut meshes get a clipped
+    /// per-instance mesh in the same local frame.
+    /// </summary>
+    public void SetSection(SectionPlane? plane)
+    {
+        if (plane is { IsValid: false }) plane = null;
+        if (Equals(plane, _section)) return;
+        _section = plane;
+        foreach (var stable in _cqByStable.Keys) _dirtyInstances.Add(stable);
+    }
+
     public void SetEnvironment(EnvironmentRecord environment) => _environment = environment;
+
+    // The ChangeQueue reports sun independently of the document's other lights.
+    public void SetSun(EnvironmentRecord sun) => _environment = _environment == null ? sun : sun with
+    {
+        Lights = _environment.Lights, GroundMode = _environment.GroundMode,
+        GroundElevation = _environment.GroundElevation, GroundShadowCatcher = _environment.GroundShadowCatcher
+    };
+
+    public void SetLighting(Rhinoscape.Protocol.DocumentLight[] lights, uint mode, double z, bool shadowOnly)
+    {
+        var current = _environment ?? new EnvironmentRecord { SunStrength = 0 };
+        if (mode == current.GroundMode && z == current.GroundElevation &&
+            shadowOnly == current.GroundShadowCatcher && current.Lights.SequenceEqual(lights)) return;
+        _environment = current with { Lights = lights, GroundMode = mode, GroundElevation = z, GroundShadowCatcher = shadowOnly };
+    }
 
     public bool HasPendingChanges =>
         _dirtyInstances.Count > 0 || _dirtyMaterials.Count > 0 || _dirtyLayers.Count > 0 || _purgedLayers.Count > 0 ||
@@ -222,7 +297,11 @@ public sealed class SceneStore
             {
             long tris = 0, bytes = 0;
             foreach (var m in _meshes.Values) { tris += m.TriangleCount; bytes += m.ByteLength; }
-            int pending = _cqByStable.Keys.Count(s => !_instances.ContainsKey(s));
+            int pending = _cqByStable.Values.Count(ids =>
+            {
+                var src = _sources[ids[ids.Count - 1]];
+                return !_meshByKey.ContainsKey(new MeshKey(src.EffectiveMeshSourceId, src.MeshIndex));
+            });
             return new SceneStats(_instances.Count, _meshes.Count, tris, bytes, _materials.Count, _layers.Count, pending, _batches);
             }
         }
@@ -238,7 +317,23 @@ public sealed class SceneStore
     public bool Commit(ISceneSink? sink)
     {
         if (!HasPendingChanges) return false;
-        lock (_gate) return CommitLocked(sink);
+        lock (_gate)
+        {
+            try { return CommitLocked(sink); }
+            finally { TrimClipCaches(); }
+        }
+    }
+
+    /// <summary>
+    /// Clipped meshes are only needed until the commit has defined them (afterwards the committed
+    /// map holds them); bounds are kept for meshes Rhino still holds.
+    /// </summary>
+    private void TrimClipCaches()
+    {
+        _clippedMeshes.Clear();
+        if (_meshBounds.Count <= 2 * _meshByKey.Count + 64) return;
+        var live = new HashSet<ulong>(_meshByKey.Values.Select(m => m.MeshId));
+        foreach (var id in _meshBounds.Keys.Where(k => !live.Contains(k)).ToList()) _meshBounds.Remove(id);
     }
 
     private bool CommitLocked(ISceneSink? sink)
@@ -397,12 +492,28 @@ public sealed class SceneStore
     {
         if (!_cqByStable.TryGetValue(stable, out var cqs) || cqs.Count == 0) return null;
         var src = _sources[cqs[cqs.Count - 1]];
+        if (_layerSources.TryGetValue(src.LayerId, out var layer) && !layer.EffectiveVisible) return null;
         var key = new MeshKey(src.EffectiveMeshSourceId, src.MeshIndex);
         if (!_meshByKey.TryGetValue(key, out var mesh)) return null; // mesh not (yet) known
         var transform = _meshOrigins.TryGetValue(key, out var o) && o != default
             ? Matrix.Multiply(src.Transform, Matrix.Translation(o)) // world = T * (origin + local)
             : src.Transform;
+        if (_section is { } section)
+        {
+            if (!_meshBounds.TryGetValue(mesh.MeshId, out var bounds)) _meshBounds[mesh.MeshId] = bounds = MeshBounds.Of(mesh);
+            var clip = SectionClipper.Clip(mesh, transform, section, bounds);
+            if (clip.Kind == SectionClipKind.Drop) return null;
+            if (clip.Kind == SectionClipKind.Clipped)
+            {
+                mesh = clip.Mesh!;
+                _clippedMeshes[mesh.MeshId] = mesh;
+            }
+        }
         var root = src.InstancePath.Count > 0 ? src.InstancePath[0] : src.ObjectId;
+        // A mesh or layer may have held this instance back when its material
+        // first arrived. Translate the stored material on first use as well.
+        if (!_materialIds.TryGet(src.MaterialKey, out _) && _materialSources.ContainsKey(src.MaterialKey))
+            _dirtyMaterials.Add(src.MaterialKey);
         return new InstanceRecord
         {
             InstanceId = stable,
@@ -411,8 +522,6 @@ public sealed class SceneStore
             MaterialId = _materialIds.GetOrAdd(src.MaterialKey),
             LayerId = _layerIds.GetOrAdd(src.LayerId),
             ObjectIndex = _objectIndices.GetOrAdd(root),
-            // The ChangeQueue already drops objects that are hidden or on hidden layers
-            // (including block parts on hidden layers), so anything it reports is visible.
             Visible = true,
             CastShadows = src.CastShadows,
         };
@@ -438,6 +547,7 @@ public sealed class SceneStore
 
     private MeshRecord FindMesh(ulong meshId, ref Dictionary<ulong, MeshRecord>? pool)
     {
+        if (_clippedMeshes.TryGetValue(meshId, out var clipped)) return clipped;
         if (pool == null)
         {
             pool = new Dictionary<ulong, MeshRecord>();

@@ -9,6 +9,7 @@
     <Project Path="plugin/src/Rhinoscape.Plugin/Rhinoscape.Plugin.csproj" />
   </Folder>
   <Folder Name="/plugin/tests/">
+    <Project Path="plugin/tests/rhino-materials/MaterialClient/MaterialClient.csproj" />
     <Project Path="plugin/tests/rhino-smoke/SmokeClient/SmokeClient.csproj" />
     <Project Path="plugin/tests/Rhinoscape.Plugin.Core.Tests/Rhinoscape.Plugin.Core.Tests.csproj" />
   </Folder>

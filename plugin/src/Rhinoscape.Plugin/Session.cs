@@ -36,6 +36,10 @@ internal sealed class Session : IDisposable
     private bool _cameraDirty = true;
     private bool _inFlush;
     private bool _disposed;
+    private NamedViewSync? _namedViews;
+    private MaterialLibraryLink? _materials;
+    private readonly HashSet<Guid> _materialEdits = new();
+    private readonly HashSet<Guid> _materialLayers = new();
     private int _consecutiveRebuilds;
     private long _rebuilds;
     private double _lastCameraMs = double.NegativeInfinity;
@@ -47,7 +51,8 @@ internal sealed class Session : IDisposable
         _pluginId = pluginId;
         DocSerial = doc.RuntimeSerialNumber;
         DocName = string.IsNullOrEmpty(doc.Name) ? "(untitled)" : doc.Name;
-        DocumentId = GetOrCreateDocumentId(doc);
+        // Respect legacy ids without marking a clean document modified just by opening the renderer.
+        DocumentId = DocumentIds.Resolve(doc.Strings.GetValue(DocStringSection, DocStringDocumentId), doc.Path);
         PipeName = $"rhinoscape-{Process.GetCurrentProcess().Id}-{doc.RuntimeSerialNumber}";
     }
 
@@ -77,19 +82,6 @@ internal sealed class Session : IDisposable
     }
 
     /// <summary>
-    /// The .3dm's stable id: stored in the document's string table (saved with the file); for a
-    /// saved but untagged file it is derived from the path, so reopening without saving keeps it.
-    /// </summary>
-    private static Guid GetOrCreateDocumentId(RhinoDoc doc)
-    {
-        var stored = doc.Strings.GetValue(DocStringSection, DocStringDocumentId);
-        var id = DocumentIds.Resolve(stored, doc.Path);
-        if (!Guid.TryParse(stored, out var s) || s != id)
-            doc.Strings.SetString(DocStringSection, DocStringDocumentId, id.ToString("D"));
-        return id;
-    }
-
-    /// <summary>
     /// Creates store + ChangeQueue, translates the whole document, commits it, and only then
     /// starts the pipe server, so the first snapshot an app can receive is complete.
     /// </summary>
@@ -114,8 +106,10 @@ internal sealed class Session : IDisposable
             throw new InvalidOperationException("translating the document failed: " + queue.FailureReason);
         }
         store.SetLayers(RhinoConvert.Layers(doc));
+        DocumentLights.Refresh(doc, store);
         var vp = doc.Views.ActiveView?.ActiveViewport;
         if (vp != null) store.SetCamera(CameraMath.ToCamera(RhinoConvert.Camera(vp), store.MetresPerUnit));
+        store.SetSection(vp != null ? queue.SectionFor(vp.Id) : null);
         store.Commit(_log); // complete scene, before any app can connect
 
         var bridge = new ProtocolBridge(store, PipeName, new SceneServerOptions
@@ -130,6 +124,9 @@ internal sealed class Session : IDisposable
         bridge.Server.SessionStarted += id => OnUi($"app connected (session {id:N})");
         bridge.Server.SessionEnded += (id, info) => OnUi($"app disconnected (session {id:N}): {info}");
         bridge.Faulted += (id, why, e) => OnUi($"session {id:N} faulted ({why}); the app reconnects into a fresh snapshot");
+        (_namedViews ??= new NamedViewSync(DocSerial)).Attach(bridge.Server); // F10, before Start so the first session is seen
+        (_materials ??= new MaterialLibraryLink(DocSerial, () => _store, () => _bridge?.Server,
+            () => (App ?? RhinoscapePlugIn.Instance?.LocateApp())?.Path)).Attach(bridge.Server); // F8, before Start
 
         (_store, _queue, _throttle, _bridge) = (store, queue, throttle, bridge);
         _layersDirty = false;
@@ -169,6 +166,7 @@ internal sealed class Session : IDisposable
     {
         RhinoApp.Idle += OnIdle;
         RhinoDoc.LayerTableEvent += OnLayerTable;
+        RhinoDoc.ModifyObjectAttributes += OnObjectAttributes;
         RhinoDoc.CloseDocument += OnCloseDocument;
         RhinoView.Modified += OnViewModified;
         RhinoView.SetActive += OnViewModified;
@@ -184,11 +182,6 @@ internal sealed class Session : IDisposable
         {
             Focus(_app);
             Log.Info($"app already running (pid {_app.Id}); focused");
-            return;
-        }
-        if (!app.Found)
-        {
-            Log.Info($"app not found; tried: {string.Join("; ", app.Tried)}. Start it yourself with --pipe {PipeName}");
             return;
         }
         var psi = new ProcessStartInfo(app.Path!, $"--pipe {PipeName}")
@@ -225,6 +218,7 @@ internal sealed class Session : IDisposable
         _disposed = true;
         RhinoApp.Idle -= OnIdle;
         RhinoDoc.LayerTableEvent -= OnLayerTable;
+        RhinoDoc.ModifyObjectAttributes -= OnObjectAttributes;
         RhinoDoc.CloseDocument -= OnCloseDocument;
         RhinoView.Modified -= OnViewModified;
         RhinoView.SetActive -= OnViewModified;
@@ -243,6 +237,8 @@ internal sealed class Session : IDisposable
         _bridge = null;
         _queue?.Dispose();
         _queue = null;
+        _namedViews?.Dispose();
+        _materials?.Dispose();
         Sessions.Remove(DocSerial);
         Log.Info($"session closed for '{DocName}' (doc {DocSerial}): {reason}");
     }
@@ -258,7 +254,48 @@ internal sealed class Session : IDisposable
 
     private void OnLayerTable(object? sender, LayerTableEventArgs e)
     {
-        if (e.Document?.RuntimeSerialNumber == DocSerial) _layersDirty = true;
+        if (e.Document?.RuntimeSerialNumber != DocSerial) return;
+        _layersDirty = true;
+        if (e.NewState is { } layer && e.OldState is { } old &&
+            (old.RenderMaterialIndex != layer.RenderMaterialIndex || old.RenderMaterial?.Id != layer.RenderMaterial?.Id))
+            _materialLayers.Add(layer.Id);
+    }
+
+    private void OnObjectAttributes(object? sender, RhinoModifyObjectAttributesEventArgs e)
+    {
+        if (e.Document?.RuntimeSerialNumber == DocSerial && e.RhinoObject is { } obj)
+            _materialEdits.Add(obj.Id);
+    }
+
+    private void RefreshMaterialEdits(RhinoDoc doc)
+    {
+        foreach (var id in _materialLayers)
+        {
+            var layer = doc.Layers.FindId(id);
+            if (layer == null || layer.IsDeleted) continue;
+            foreach (var obj in doc.Objects.FindByLayer(layer) ?? Array.Empty<RhinoObject>())
+                if (obj.Attributes.MaterialSource == ObjectMaterialSource.MaterialFromLayer)
+                    _materialEdits.Add(obj.Id);
+        }
+        _materialLayers.Clear();
+        if (_materialEdits.Count == 0) return;
+        var bindings = new Dictionary<Guid, uint>();
+        var translated = new Dictionary<Guid, uint>();
+        foreach (var id in _materialEdits)
+        {
+            var obj = doc.Objects.FindId(id);
+            if (obj == null || obj.IsDeleted) continue;
+            var material = obj.GetRenderMaterial(true);
+            var materialId = material?.Id ?? Guid.Empty;
+            if (!translated.TryGetValue(materialId, out var key))
+            {
+                key = _store.ResolveMaterialKey(material?.RenderHash ?? 0, RhinoConvert.Material(material, _store.MetresPerUnit));
+                translated[materialId] = key;
+            }
+            bindings[id] = key;
+        }
+        _materialEdits.Clear();
+        _store.RefreshObjectMaterials(bindings);
     }
 
     private void OnViewModified(object? sender, ViewEventArgs e)
@@ -310,6 +347,8 @@ internal sealed class Session : IDisposable
                     return;
                 }
                 if (_queue.ViewChanged) { _cameraDirty = true; _queue.ViewChanged = false; }
+                DocumentLights.Refresh(doc, _store);
+                RefreshMaterialEdits(doc);
             }
             if (_layersDirty)
             {
@@ -325,8 +364,12 @@ internal sealed class Session : IDisposable
                 _cameraDirty = false;
                 _lastCameraMs = now;
             }
+            // Section follows the active viewport (cheap; SetSection ignores an unchanged plane).
+            var activeVp = doc.Views.ActiveView?.ActiveViewport;
+            _store.SetSection(activeVp != null ? _queue.SectionFor(activeVp.Id) : null);
             _bridge.Commit();
             _consecutiveRebuilds = 0;
+            _namedViews?.Tick(now);
         }
         catch (Exception ex)
         {
@@ -358,6 +401,7 @@ internal sealed class Session : IDisposable
             : $"pipe \\\\.\\pipe\\{PipeName}: session {sender.SessionId:N}, revision {sender.Revision}, acked {sender.LastAcknowledged}, snapshots {sender.SnapshotsSent}, deltas {sender.DeltasSent}, live mesh maps {sender.LiveMeshMapCount}";
         yield return _app == null ? "app process: not launched" : _app.HasExited ? $"app process: exited ({_app.ExitCode})" : $"app process: pid {_app.Id}";
         yield return App is { Found: true } ? $"app: {App.Path} ({App.Source})" : "app: not found (tried " + string.Join("; ", App?.Tried ?? Array.Empty<string>()) + ")";
+        if (_materials != null) yield return _materials.LibraryStatus();
         yield return "log: " + Log.FilePath;
     }
 }

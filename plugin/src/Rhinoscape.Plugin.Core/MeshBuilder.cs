@@ -54,7 +54,7 @@ public static class MeshBuilder
         return idx == null ? null : new RebasedMesh(Build(local, normals, uvs, idx), origin);
     }
 
-    private static MeshRecord Build(float[] positions, float[]? normals, float[]? uvs, uint[] indices)
+    internal static MeshRecord Build(float[] positions, float[]? normals, float[]? uvs, uint[] indices)
     {
         int vc = positions.Length / 3;
         if (normals != null && normals.Length != vc * 3) normals = null;

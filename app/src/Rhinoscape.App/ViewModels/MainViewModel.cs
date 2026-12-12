@@ -8,6 +8,7 @@ using Rhinoscape.App.Rendering;
 
 namespace Rhinoscape.App.ViewModels;
 
+public enum WorkspacePanel { None, Look, Materials, Advanced }
 public enum SyncStatus { Demo, Connecting, Connected, Disconnected }
 
 public sealed class PresetItem(Preset preset)
@@ -48,18 +49,62 @@ public partial class MainViewModel : ObservableObject
         _timeOfDay = Presets.Default.DefaultHour;
 
         var info = host?.SessionInfo;
+        LightingSources = LightingSource.Available(syncStatus is SyncStatus.Connecting or SyncStatus.Connected,
+            info?.Backend == RsBackendKind.Cycles).ToArray();
         RenderDevice = info is null ? "No core loaded" : $"{info.DeviceName} ({info.Device}, {info.Backend})";
         DenoiseDevice = info is null ? "–" : info.Denoiser.ToString();
 
         if (host is not null) host.FrameUpdated += OnFrameUpdated;
     }
 
-    // ---- left rail ----
+    // ---- render mode and look ----
 
     public IReadOnlyList<ViewMode> Modes { get; } = Enum.GetValues<ViewMode>();
     public IReadOnlyList<PresetItem> PresetItems { get; }
 
     [ObservableProperty] private ViewMode _selectedMode = ViewMode.Photo;
+    public bool UsesLighting => SelectedMode is not (ViewMode.Line or ViewMode.Muted);
+    public IReadOnlyList<LightingSource> LightingSources { get; }
+    [ObservableProperty] private LightingSource _lighting = LightingSource.Local;
+    [ObservableProperty] private double _rotation;
+    public string RotationText => $"{Rotation:0}°";
+    public bool ShowLightingPicker => UsesLighting && LightingSources.Count > 1;
+    public bool ShowPresets => UsesLighting && Lighting == LightingSource.Local;
+    public bool ShowSun => UsesLighting && Lighting == LightingSource.Rhino;
+    public bool ShowRotation => UsesLighting && Lighting.Asset != null;
+    public bool IsLine => SelectedMode == ViewMode.Line;
+    public bool IsMuted => SelectedMode == ViewMode.Muted;
+    [ObservableProperty] private bool _transparentBackground;
+    [ObservableProperty] private bool _shadows = true;
+    [ObservableProperty] private bool _documentLights = true;
+    [ObservableProperty] private bool _windowPortals = true;
+    [ObservableProperty] private bool _documentGround;
+    public sealed record GhostChoice(string? Path)
+    {
+        public override string ToString() => Path ?? "No override";
+    }
+    [ObservableProperty] private GhostChoice[] _ghostChoices = [new(null)];
+    [ObservableProperty] private GhostChoice? _ghostLayer = new(null);
+    public event Action<string?>? GhostChanged;
+    private bool _refreshingLayers;
+    public void RefreshLayers(string[] paths)
+    {
+        var previous = GhostLayer?.Path;
+        _refreshingLayers = true;
+        try
+        {
+            GhostChoices = [new(null), .. paths.Select(p => new GhostChoice(p))];
+            GhostLayer = GhostChoices.FirstOrDefault(c => c.Path == previous) ?? GhostChoices[0];
+        }
+        finally { _refreshingLayers = false; }
+        if (previous != GhostLayer?.Path) GhostChanged?.Invoke(GhostLayer?.Path);
+    }
+    partial void OnGhostLayerChanged(GhostChoice? value)
+    {
+        if (!_refreshingLayers) GhostChanged?.Invoke(value?.Path);
+    }
+    public bool CanUseDocumentLighting => LightingSources.Contains(LightingSource.Rhino) &&
+        _host?.SessionInfo?.Backend == RsBackendKind.Cycles;
     [ObservableProperty] private PresetItem _selectedPresetItem;
     [ObservableProperty] private double _timeOfDay;
     [ObservableProperty] private double _exposureEv;
@@ -82,14 +127,53 @@ public partial class MainViewModel : ObservableObject
     // ---- bottom bar ----
 
     [ObservableProperty] private SyncStatus _syncStatus;
-    [ObservableProperty] private bool _cameraLocked;
-    [ObservableProperty] private string? _statusMessage;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate))] private bool _cameraLocked;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasNotice))] private string? _statusMessage;
+    public bool HasNotice => Frame != null && !string.IsNullOrWhiteSpace(StatusMessage);
     [ObservableProperty] private string _sampleText = "";
-    [ObservableProperty] private IImage? _frame;
+    [ObservableProperty] private string _sampleCount = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanUseFrame), nameof(HasNotice))] private IImage? _frame;
+    private const string WaitingForPreview = "Rendering the first preview…";
+    private bool _hasSnapshot;
+    private long _syncGeneration;
+    public bool IsDemo => SyncStatus == SyncStatus.Demo;
+    public bool IsLive => SyncStatus == SyncStatus.Connected && _hasSnapshot;
+    public bool CanUseFrame => HasCore && Frame != null && (IsDemo || IsLive);
+    public bool CanNavigate => IsDemo && !CameraLocked && !IsExporting;
+    public bool ShowRhinoLights => CanUseDocumentLighting && UsesLighting;
+    public bool ShowPhotoOptions => CanUseDocumentLighting && SelectedMode == ViewMode.Photo;
+    public bool ShowGhost => CanUseDocumentLighting && !IsLine;
+
+    public void WaitForSnapshot(string message)
+    {
+        _hasSnapshot = false;
+        IsMaterialsOpen = false;
+        _syncGeneration++;
+        ExportCommand.Cancel();
+        Frame = null;
+        SampleCount = SampleText = "";
+        StatusMessage = message;
+        NotifySession();
+    }
+
+    public void SnapshotReceived()
+    {
+        _hasSnapshot = true;
+        StatusMessage = WaitingForPreview;
+        NotifySession();
+    }
+
+    private void NotifySession()
+    {
+        OnPropertyChanged(nameof(IsLive));
+        OnPropertyChanged(nameof(CanUseFrame));
+        OnPropertyChanged(nameof(SyncText));
+    }
 
     [ObservableProperty] private string? _documentName;
 
-    public string SyncText => SyncStatus == SyncStatus.Connected && !string.IsNullOrEmpty(DocumentName)
+    public string SyncText => SyncStatus == SyncStatus.Connected && !_hasSnapshot ? "Syncing…"
+        : SyncStatus == SyncStatus.Connected && !string.IsNullOrEmpty(DocumentName)
         ? $"Connected · {DocumentName}"
         : SyncStatus.ToString();
 
@@ -98,20 +182,57 @@ public partial class MainViewModel : ObservableObject
     {
         if (documentName is not null) DocumentName = documentName;
         SyncStatus = status;
-        OnPropertyChanged(nameof(SyncText));
-        if (status == SyncStatus.Connected && StatusMessage is { } m && m.StartsWith("Not connected", StringComparison.Ordinal))
-            StatusMessage = null;
+        if (status == SyncStatus.Disconnected)
+        {
+            WaitForSnapshot("Waiting for Rhino…");
+        }
+        else NotifySession();
     }
-    public IReadOnlyList<ExportSize> ExportSizes { get; } = ExportSize.Standard;
-    [ObservableProperty] private ExportSize _selectedExportSize = ExportSize.Standard[0];
-    [ObservableProperty] private bool _isExporting;
 
-    /// <summary>Set by the view: asks the user for a .png path (null = cancelled).</summary>
+    private static readonly IReadOnlyList<ExportSize> FreshSizes = ExportSize.Standard.Skip(1).ToArray();
+    public IReadOnlyList<ExportSize> ExportSizes => ExportExr ? FreshSizes : ExportSize.Standard;
+    [ObservableProperty] private bool _exportExr;
+    public string ExportLabel => ExportExr ? "Save EXR…" : "Save PNG…";
+    partial void OnExportExrChanged(bool value)
+    {
+        var size = SelectedExportSize;
+        OnPropertyChanged(nameof(ExportSizes));
+        OnPropertyChanged(nameof(ExportLabel));
+        SelectedExportSize = value && size.IsCurrentFrame ? FreshSizes[0] : size;
+    }
+    [ObservableProperty] private ExportSize _selectedExportSize = ExportSize.Standard[0];
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate))] private bool _isExporting;
+
+    /// <summary>Set by the view. A null path means the picker was cancelled.</summary>
     public Func<Task<string?>>? PickExportPath { get; set; }
 
-    // ---- right drawer (Advanced) ----
+    // Only one inspector can occupy the edge of the canvas.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLookOpen), nameof(IsMaterialsOpen), nameof(IsAdvancedOpen), nameof(IsPanelOpen))]
+    private WorkspacePanel _activePanel;
+    public bool IsPanelOpen => ActivePanel != WorkspacePanel.None;
+    public bool IsLookOpen
+    {
+        get => ActivePanel == WorkspacePanel.Look;
+        set => SetPanel(WorkspacePanel.Look, value);
+    }
+    public bool IsMaterialsOpen
+    {
+        get => ActivePanel == WorkspacePanel.Materials;
+        set => SetPanel(WorkspacePanel.Materials, value);
+    }
+    public bool IsAdvancedOpen
+    {
+        get => ActivePanel == WorkspacePanel.Advanced;
+        set => SetPanel(WorkspacePanel.Advanced, value);
+    }
 
-    [ObservableProperty] private bool _isAdvancedOpen;
+    private void SetPanel(WorkspacePanel panel, bool open)
+    {
+        if (open) ActivePanel = panel;
+        else if (ActivePanel == panel) ActivePanel = WorkspacePanel.None;
+    }
+
     [ObservableProperty] private decimal? _maxSamples = 256; // decimal? to match NumericUpDown.Value
     [ObservableProperty] private double _resolutionScale = 1.0;
     public string RenderDevice { get; }
@@ -159,8 +280,36 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnSelectedModeChanged(ViewMode value)
     {
+        OnPropertyChanged(nameof(UsesLighting));
+        NotifyLighting();
+        OnPropertyChanged(nameof(IsLine));
+        OnPropertyChanged(nameof(IsMuted));
+        OnPropertyChanged(nameof(ShowRhinoLights));
+        OnPropertyChanged(nameof(ShowPhotoOptions));
+        OnPropertyChanged(nameof(ShowGhost));
         PushRenderOptions();
         PushLook();
+    }
+
+    private void NotifyLighting()
+    {
+        OnPropertyChanged(nameof(ShowLightingPicker));
+        OnPropertyChanged(nameof(ShowPresets));
+        OnPropertyChanged(nameof(ShowSun));
+        OnPropertyChanged(nameof(ShowRotation));
+    }
+
+    partial void OnLightingChanged(LightingSource value)
+    {
+        NotifyLighting();
+        PushEnvironment();
+        PushLook();
+    }
+
+    partial void OnRotationChanged(double value)
+    {
+        OnPropertyChanged(nameof(RotationText));
+        if (Lighting.Asset != null) PushEnvironment();
     }
 
     partial void OnMaxSamplesChanged(decimal? value) => PushRenderOptions();
@@ -171,33 +320,53 @@ public partial class MainViewModel : ObservableObject
         PushRenderOptions();
     }
 
-    partial void OnSyncStatusChanged(SyncStatus value) => OnPropertyChanged(nameof(SyncText));
+    partial void OnSyncStatusChanged(SyncStatus value)
+    {
+        OnPropertyChanged(nameof(IsDemo));
+        OnPropertyChanged(nameof(CanNavigate));
+    }
 
     partial void OnCameraLockedChanged(bool value) => _host?.SetCameraLocked(value);
 
-    public RenderParams CurrentRenderOptions => new(SelectedMode, (uint)Math.Clamp(Math.Round(MaxSamples ?? 0), 0, 1_000_000), Math.Clamp(ResolutionScale, 0.1, 4));
+    partial void OnTransparentBackgroundChanged(bool value) => PushRenderOptions();
+    partial void OnShadowsChanged(bool value) => PushRenderOptions();
+    partial void OnDocumentLightsChanged(bool value) => PushRenderOptions();
+    partial void OnWindowPortalsChanged(bool value) => PushRenderOptions();
+    partial void OnDocumentGroundChanged(bool value) => PushRenderOptions();
+    public RenderParams CurrentRenderOptions => new(SelectedMode, (uint)Math.Clamp(Math.Round(MaxSamples ?? 0), 0, 1_000_000),
+        Math.Clamp(ResolutionScale, 0.1, 4), (TransparentBackground ? RenderFlags.Transparent : 0) |
+        (Shadows ? 0 : RenderFlags.NoShadows) | (DocumentLights ? 0 : RenderFlags.NoLamps) |
+        (WindowPortals ? 0 : RenderFlags.NoPortals) | (DocumentGround ? RenderFlags.Ground : 0));
 
-    private void PushEnvironment() => _host?.SetEnvironment(SelectedPreset.Environment(TimeOfDay));
-    private void PushLook() => _host?.SetLook(Presets.ComposeLook(SelectedPreset, SelectedMode, ExposureEv));
+    private void PushEnvironment() => _host?.SetEnvironment(Lighting.Resolve(SelectedPreset, TimeOfDay, Rotation),
+        Lighting == LightingSource.Rhino);
+    private void PushLook() => _host?.SetLook(Presets.ComposeLook(
+        Lighting == LightingSource.Local ? SelectedPreset : Presets.Default, SelectedMode, ExposureEv));
     private void PushRenderOptions() => _host?.SetRenderOptions(CurrentRenderOptions);
 
     // ---- commands ----
 
-    [RelayCommand]
-    private void ToggleAdvanced() => IsAdvancedOpen = !IsAdvancedOpen;
-
-    [RelayCommand]
-    private async Task ExportAsync()
+    [RelayCommand(IncludeCancelCommand = true)]
+    private async Task ExportAsync(CancellationToken cancellationToken)
     {
-        if (_host is null || IsExporting) return;
-        var path = PickExportPath is null ? null : await PickExportPath();
-        if (string.IsNullOrEmpty(path)) return;
-        IsExporting = true;
+        if (_host is null || IsExporting || !CanUseFrame) return;
+        long generation = _syncGeneration;
         try
         {
-            var progress = new Progress<string>(s => StatusMessage = s);
-            await _host.ExportPngAsync(path, SelectedExportSize, progress);
-            StatusMessage = $"Saved {Path.GetFileName(path)}";
+            var path = PickExportPath is null ? null : await PickExportPath();
+            if (string.IsNullOrEmpty(path) || generation != _syncGeneration || !CanUseFrame) return;
+            string extension = ExportExr ? ".exr" : ".png";
+            if (!Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException($"Choose a filename ending in {extension}.");
+            IsExporting = true;
+            StatusMessage = ExportExr ? "Preparing EXR…" : "Preparing PNG…";
+            var progress = new Progress<string>(s => { if (IsExporting && generation == _syncGeneration) StatusMessage = s; });
+            await _host.ExportAsync(path, SelectedExportSize, ExportExr, progress, cancellationToken);
+            if (generation == _syncGeneration) StatusMessage = $"Saved {Path.GetFileName(path)}";
+        }
+        catch (OperationCanceledException ex)
+        {
+            if (generation == _syncGeneration) StatusMessage = cancellationToken.IsCancellationRequested ? "Export cancelled" : ex.Message;
         }
         catch (Exception ex)
         {
@@ -210,7 +379,7 @@ public partial class MainViewModel : ObservableObject
 
     public void Navigate(NavigateKind kind, double dx, double dy, double viewHeight)
     {
-        if (CameraLocked || _host is null) return;
+        if (!CanNavigate || _host is null) return;
         _host.Navigate(kind, dx, dy, viewHeight);
     }
 
@@ -218,9 +387,12 @@ public partial class MainViewModel : ObservableObject
 
     private void OnFrameUpdated(IImage image, rs_frame_info info)
     {
+        if (!IsDemo && !_hasSnapshot) return;
+        if (StatusMessage == WaitingForPreview) StatusMessage = null;
         Frame = image;
         uint max = CurrentRenderOptions.MaxSamples;
         string samples = max > 0 ? $"{info.samples} / {max}" : $"{info.samples}";
+        SampleCount = $"{info.samples} spp";
         SampleText = $"{samples} spp" + (info.denoised != 0 ? " · denoised" : "") + $" · {info.width}×{info.height}";
     }
 }

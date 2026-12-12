@@ -23,12 +23,12 @@ public sealed record SessionOptions(
     uint Threads = 0);
 
 /// <summary>
-/// Safe owner of one rs_session. Every call except frame reads is serialised by
+/// Safe owner of one rs_session. Every call except frame and status reads is serialised by
 /// an internal lock (core.h requires callers to serialise per session); frame
 /// reads are concurrency-safe in the core and, per core.h, must NOT be made under
 /// that lock (blocking calls wait for an in-flight frame callback). Every non-OK
 /// status becomes a <see cref="CoreException"/> carrying rs_last_error().
-/// Requires core API 0.2+ (capacity-checked *_into reads).
+/// Requires core API 0.5+ for document lights, materials and the look pipeline.
 /// The frame callback is a static UnmanagedCallersOnly function; the session is
 /// rooted with a GCHandle passed as the callback's user pointer until Dispose.
 /// <see cref="FrameAvailable"/> is raised on the core's render thread and must
@@ -82,8 +82,8 @@ public sealed unsafe class CoreSession : IDisposable
         return list;
     }
 
-    /// <summary>Oldest core API this wrapper binds against (it uses the 0.2 *_into reads).</summary>
-    public static readonly (int Major, int Minor) MinimumApi = (0, 2);
+    /// <summary>Older cores silently ignore the new material, lighting and look fields.</summary>
+    public static readonly (int Major, int Minor) MinimumApi = (0, 5);
 
     public static CoreSession Create(SessionOptions? options = null)
     {
@@ -163,13 +163,38 @@ public sealed unsafe class CoreSession : IDisposable
     public void RemoveInstance(ulong instanceId) { lock (_gate) Check(NativeMethods.rs_instance_remove(Handle, instanceId), "rs_instance_remove"); }
 
     /// <param name="baseColorTexture">UTF-8 path or null; overrides desc.base_color_texture.</param>
-    public void SetMaterial(uint materialId, in rs_material_desc desc, string? baseColorTexture = null)
+    /// <param name="textures">API 0.5 texture records (their path is ignored); overrides desc.textures.</param>
+    /// <param name="texturePaths">Path of each texture record, same length as <paramref name="textures"/>.</param>
+    public void SetMaterial(uint materialId, in rs_material_desc desc, string? baseColorTexture = null,
+                            rs_texture_desc[]? textures = null, string?[]? texturePaths = null)
     {
+        int n = textures?.Length ?? 0;
+        if (n != (texturePaths?.Length ?? 0)) throw new ArgumentException("textures and texturePaths differ in length");
         var copy = desc;
         copy.struct_size = (uint)sizeof(rs_material_desc);
         using var tex = new Utf8(baseColorTexture);
         copy.base_color_texture = tex.Pointer;
-        lock (_gate) Check(NativeMethods.rs_material_set(Handle, materialId, &copy), "rs_material_set");
+        var native = n == 0 ? null : (rs_texture_desc[])textures!.Clone();
+        var paths = new Utf8[n];
+        try
+        {
+            for (int i = 0; i < n; i++)
+            {
+                paths[i] = new Utf8(texturePaths![i]);
+                native![i].struct_size = (uint)sizeof(rs_texture_desc);
+                native[i].path = paths[i].Pointer;
+            }
+            fixed (rs_texture_desc* p = native)
+            {
+                copy.textures = p;
+                copy.texture_count = (uint)n;
+                lock (_gate) Check(NativeMethods.rs_material_set(Handle, materialId, &copy), "rs_material_set");
+            }
+        }
+        finally
+        {
+            foreach (var p in paths) p.Dispose();
+        }
     }
 
     public void SetLayer(uint layerId, in rs_layer_desc desc)
@@ -187,13 +212,20 @@ public sealed unsafe class CoreSession : IDisposable
     }
 
     /// <param name="hdriPath">UTF-8 path or null; overrides desc.hdri_path.</param>
-    public void SetEnvironment(in rs_environment_desc desc, string? hdriPath = null)
+    public void SetEnvironment(in rs_environment_desc desc, string? hdriPath = null,
+                               Rhinoscape.Protocol.DocumentLight[]? lights = null)
     {
         var copy = desc;
         copy.struct_size = (uint)sizeof(rs_environment_desc);
         using var hdri = new Utf8(hdriPath);
         copy.hdri_path = hdri.Pointer;
-        lock (_gate) Check(NativeMethods.rs_environment_set(Handle, &copy), "rs_environment_set");
+        var native = lights?.Select(rs_light_desc.From).ToArray();
+        fixed (rs_light_desc* ptr = native)
+        {
+            copy.lights = ptr;
+            copy.light_count = (uint)(native?.Length ?? 0);
+            lock (_gate) Check(NativeMethods.rs_environment_set(Handle, &copy), "rs_environment_set");
+        }
     }
 
     public void Commit(ulong revision) { lock (_gate) Check(NativeMethods.rs_scene_commit(Handle, revision), "rs_scene_commit"); }
@@ -211,6 +243,20 @@ public sealed unsafe class CoreSession : IDisposable
     }
 
     public void CancelRender() { lock (_gate) Check(NativeMethods.rs_render_cancel(Handle), "rs_render_cancel"); }
+
+    /// <summary>Read failures that happen after StartRender returns.</summary>
+    public string? GetRenderError()
+    {
+        _readers.EnterReadLock();
+        try
+        {
+            var handle = Handle;
+            var status = rs_render_status.Create();
+            Check(NativeMethods.rs_render_get_status(handle, &status), "rs_render_get_status");
+            return status.Error;
+        }
+        finally { _readers.ExitReadLock(); }
+    }
 
     public void SetLook(in rs_look_desc desc)
     {
@@ -304,10 +350,12 @@ public sealed unsafe class CoreSession : IDisposable
             for (int attempt = 0; attempt < MaxReadAttempts; attempt++)
             {
                 if (!QuerySize(out uint w, out uint h)) return false;
-                strideBytes = (int)w * 16; // room for 4 channels; single-channel passes use less of each row
-                int needed = checked((int)w * 4 * (int)h);
+                int components = pass is RsPass.Depth or RsPass.Ao or RsPass.ObjectId ? 1 : 4;
+                int rowFloats = checked((int)w * components);
+                strideBytes = rowFloats * sizeof(float);
+                int needed = checked(rowFloats * (int)h);
                 if (buffer is null || buffer.Length < needed) buffer = new float[needed];
-                uint capH = (uint)(buffer.Length / ((int)w * 4));
+                uint capH = (uint)(buffer.Length / rowFloats);
                 var fi = rs_frame_info.Create();
                 uint ch;
                 RsStatus st;

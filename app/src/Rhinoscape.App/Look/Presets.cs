@@ -5,7 +5,13 @@ namespace Rhinoscape.App.Look;
 
 public enum ViewMode { Photo = 0, Clay = 1, Line = 2, Paper = 3, Muted = 4 }
 
-/// <summary>Look stage parameters (mirrors rs_look_desc). Changing these never restarts rendering.</summary>
+/// <summary>
+/// Look stage parameters (mirrors rs_look_desc). Changing these never restarts rendering.
+/// Haze: 0..1 depth-based aerial haze (share of the haze colour at the horizon);
+/// HazeDistance 0 = scaled to the frame's depth range, else world units (metres);
+/// HazeColor is a tint whose brightness follows the visible sky, black = the sky's own colour.
+/// Glare: 0..1 soft glow around highlights. See docs/look.md.
+/// </summary>
 public sealed record LookData(
     float ExposureEv,
     float WhiteBalanceK = 6500f,
@@ -14,9 +20,13 @@ public sealed record LookData(
     float Grain = 0f,
     float Vignette = 0f,
     bool AutoExposure = true,
-    RsViewTransform View = RsViewTransform.AgX)
+    RsViewTransform View = RsViewTransform.AgX,
+    float Haze = 0f,
+    float HazeDistance = 0f,
+    Rgb HazeColor = default,
+    float Glare = 0f)
 {
-    public rs_look_desc ToNative()
+    public unsafe rs_look_desc ToNative()
     {
         var d = rs_look_desc.Create();
         d.view = View;
@@ -27,14 +37,24 @@ public sealed record LookData(
         d.saturation = Saturation;
         d.grain = Grain;
         d.vignette = Vignette;
+        d.haze = Haze;
+        d.haze_distance = HazeDistance;
+        d.haze_color[0] = HazeColor.R;
+        d.haze_color[1] = HazeColor.G;
+        d.haze_color[2] = HazeColor.B;
+        d.glare = Glare;
         return d;
     }
+
+    /// <summary>The same look without the photographic effects (diagram modes).</summary>
+    public LookData WithoutEffects() => this with { Grain = 0f, Vignette = 0f, Haze = 0f, Glare = 0f };
 }
 
 /// <summary>
 /// A preset sets light and look together (design doc, "Look pipeline and
-/// presets"); the user then only adjusts time of day and exposure. No HDRIs
-/// ship yet, so the HDRI-based presets use a uniform sky as a stand-in.
+/// presets"); the user then only adjusts time of day and exposure.
+/// Overcast uses the physical sky without direct sunlight so
+/// untextured faces have shading even in a model without a ground plane.
 /// White balance: the K value of the light being neutralised, so values above
 /// 6500 warm the image (Lightroom convention) — to be confirmed with the core.
 /// </summary>
@@ -62,10 +82,11 @@ public static class Presets
         Id = "overcast-soft",
         Name = "Overcast soft",
         DefaultHour = 12,
-        Kind = EnvironmentKind.Uniform,
-        Environment = h => new EnvironmentData(EnvironmentKind.Uniform, new Rgb(0.82f, 0.85f, 0.9f),
+        Kind = EnvironmentKind.SunSky,
+        Environment = h => new EnvironmentData(EnvironmentKind.SunSky, new Rgb(0.82f, 0.85f, 0.9f),
             Strength: 0.35f + 0.75f * (float)Sun.Daylight(h), Sun.Direction(h), SunStrength: 0f),
-        Look = new LookData(0f, WhiteBalanceK: 6500f, Contrast: 0.9f, Saturation: 0.95f, Vignette: 0.08f),
+        Look = new LookData(0f, WhiteBalanceK: 6500f, Contrast: 0.9f, Saturation: 0.95f, Vignette: 0.08f,
+            Haze: 0.12f),
         Swatch = ("#C9CED6", "#8E949C"),
     };
 
@@ -77,7 +98,8 @@ public static class Presets
         Kind = EnvironmentKind.SunSky,
         Environment = h => new EnvironmentData(EnvironmentKind.SunSky, new Rgb(0.6f, 0.75f, 1f),
             Strength: 1f, Sun.Direction(h), SunStrength: 3f, SunAngleDeg: 0.6f),
-        Look = new LookData(0f, WhiteBalanceK: 6900f, Contrast: 1.0f, Saturation: 1.0f, Vignette: 0.1f),
+        Look = new LookData(0f, WhiteBalanceK: 6900f, Contrast: 1.0f, Saturation: 1.0f, Vignette: 0.1f,
+            Haze: 0.1f, Glare: 0.15f),
         Swatch = ("#9CC3EA", "#E9D9B8"),
     };
 
@@ -89,7 +111,8 @@ public static class Presets
         Kind = EnvironmentKind.SunSky,
         Environment = h => new EnvironmentData(EnvironmentKind.SunSky, new Rgb(0.9f, 0.7f, 0.5f),
             Strength: 0.9f, Sun.Direction(h), SunStrength: 2.5f, SunAngleDeg: 1.2f),
-        Look = new LookData(0.2f, WhiteBalanceK: 7800f, Contrast: 1.1f, Saturation: 1.1f, Grain: 0.05f, Vignette: 0.2f),
+        Look = new LookData(0.2f, WhiteBalanceK: 7800f, Contrast: 1.1f, Saturation: 1.1f, Grain: 0.05f, Vignette: 0.2f,
+            Haze: 0.35f, HazeColor: new Rgb(1f, 0.78f, 0.55f), Glare: 0.45f),
         Swatch = ("#F2B36B", "#7A4E3A"),
     };
 
@@ -113,7 +136,8 @@ public static class Presets
         Kind = EnvironmentKind.SunSky,
         Environment = h => new EnvironmentData(EnvironmentKind.SunSky, new Rgb(0.35f, 0.45f, 0.8f),
             Strength: 0.6f, Sun.Direction(h), SunStrength: 0.4f, SunAngleDeg: 2f),
-        Look = new LookData(0.7f, WhiteBalanceK: 7200f, Contrast: 1.05f, Saturation: 1.05f, Vignette: 0.15f),
+        Look = new LookData(0.7f, WhiteBalanceK: 7200f, Contrast: 1.05f, Saturation: 1.05f, Vignette: 0.15f,
+            Glare: 0.35f),
         Swatch = ("#3D4E86", "#E0A35E"),
     };
 
@@ -122,14 +146,21 @@ public static class Presets
     public static Preset Default => OvercastSoft;
 
     /// <summary>
-    /// The look for a preset, mode and user exposure offset. Grain and vignette
-    /// are off in the diagram modes (Clay, Line, Paper).
+    /// The look for a preset, mode and user exposure offset. Grain, vignette,
+    /// haze and glare are off in the diagram modes (Clay, Line, Paper) and in
+    /// Muted, which use flat light.
     /// </summary>
     public static LookData ComposeLook(Preset preset, ViewMode mode, double userExposureEv)
     {
+        // Line uses unlit layer colours. Framing more white paper should never
+        // make the layer swatches darker or add a time-of-day colour cast.
+        if (mode == ViewMode.Line)
+            return new LookData((float)userExposureEv, AutoExposure: false, View: RsViewTransform.Standard);
+        if (mode == ViewMode.Muted)
+            return new LookData((float)userExposureEv + 0.35f, Contrast: 0.9f);
         var look = preset.Look with { ExposureEv = preset.Look.ExposureEv + (float)userExposureEv };
-        if (mode is ViewMode.Clay or ViewMode.Line or ViewMode.Paper)
-            look = look with { Grain = 0f, Vignette = 0f };
+        if (mode is ViewMode.Clay or ViewMode.Paper)
+            look = look.WithoutEffects();
         return look;
     }
 }

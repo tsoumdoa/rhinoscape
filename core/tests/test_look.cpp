@@ -143,3 +143,202 @@ TEST_CASE("sRGB encode, contrast curve, full look application") {
     apply(img.data(), 4, 4, rs::default_look(), out.data(), 4 * 4);
     CHECK(out[3] == 255);
 }
+
+// ---- F5: Blender-matched AgX, aerial haze, highlight glare -----------------
+
+namespace {
+// Blender 5.2, view "AgX", display "sRGB": scene-linear Rec.709 in,
+// display-encoded sRGB out. Regenerate with core/tests/agx_blender_reference.py.
+struct AgxRef {
+    std::array<float, 3> in, out;
+};
+const AgxRef kBlenderAgx[] = {
+    {{0.000703125f, 0.000703125f, 0.000703125f}, {0.001653f, 0.001653f, 0.001654f}},
+    {{0.01125f, 0.01125f, 0.01125f}, {0.080501f, 0.080500f, 0.080512f}},
+    {{0.045f, 0.045f, 0.045f}, {0.212620f, 0.212619f, 0.212641f}},
+    {{0.09f, 0.09f, 0.09f}, {0.320416f, 0.320415f, 0.320445f}},
+    {{0.18f, 0.18f, 0.18f}, {0.461320f, 0.461318f, 0.461355f}},
+    {{0.36f, 0.36f, 0.36f}, {0.605467f, 0.605466f, 0.605497f}},
+    {{0.72f, 0.72f, 0.72f}, {0.724224f, 0.724223f, 0.724248f}},
+    {{2.88f, 2.88f, 2.88f}, {0.886314f, 0.886313f, 0.886328f}},
+    {{11.52f, 11.52f, 11.52f}, {0.982425f, 0.982425f, 0.982434f}},
+    {{0.5f, 0.1f, 0.05f}, {0.697241f, 0.351794f, 0.241613f}},
+    {{0.05f, 0.2f, 0.6f}, {0.290768f, 0.507406f, 0.717304f}},
+    {{0.3f, 0.3f, 0.05f}, {0.575307f, 0.552713f, 0.250636f}},
+    {{2.0f, 1.0f, 0.3f}, {0.871293f, 0.756147f, 0.642516f}},
+    {{0.02f, 0.15f, 0.03f}, {0.113315f, 0.400087f, 0.162910f}},
+    {{5.0f, 0.5f, 0.5f}, {0.980636f, 0.741942f, 0.726211f}},
+    {{0.8f, 0.02f, 0.6f}, {0.775583f, 0.388040f, 0.707282f}},
+    {{12.0f, 9.0f, 4.0f}, {0.986326f, 0.964958f, 0.925185f}},
+};
+
+rs_look_desc fixed_look() {
+    rs_look_desc l = rs::default_look();
+    l.auto_exposure = 0;
+    return l;
+}
+
+// A frame that is geometry with a depth ramp left (near) to right (far),
+// with sky (depth +inf) in the top row.
+struct DepthScene {
+    uint32_t w = 32, h = 8;
+    std::vector<float> rgba, depth;
+    DepthScene() : rgba(size_t(w) * h * 4), depth(size_t(w) * h) {
+        for (uint32_t y = 0; y < h; ++y)
+            for (uint32_t x = 0; x < w; ++x) {
+                const size_t i = size_t(y) * w + x;
+                const bool sky = y == 0;
+                const float c[3] = {sky ? 0.5f : 0.05f, sky ? 0.6f : 0.05f, sky ? 0.9f : 0.05f};
+                for (int k = 0; k < 3; ++k) rgba[i * 4 + k] = c[k];
+                rgba[i * 4 + 3] = 1;
+                depth[i] = sky ? INFINITY : 10.0f + 10.0f * float(x);
+            }
+    }
+};
+} // namespace
+
+TEST_CASE("AgX matches Blender's AgX view within 1/255") {
+    for (const auto& r : kBlenderAgx) {
+        const auto lut = agx(r.in);
+        const auto exact = agx_formation(r.in);
+        for (int i = 0; i < 3; ++i) {
+            INFO("input " << r.in[0] << ", " << r.in[1] << ", " << r.in[2] << " channel " << i);
+            CHECK(std::fabs(srgb_encode(lut[i]) - r.out[i]) < 1.0f / 255.0f);
+            // The analytic formation is what the LUT samples: close, apart from
+            // the LUT's own interpolation.
+            CHECK(std::fabs(srgb_encode(exact[i]) - srgb_encode(lut[i])) < 0.05f); // dark channels of saturated colours differ most
+        }
+    }
+    // Middle grey stays middle grey, and the full look reproduces it in 8 bits.
+    CHECK(agx({0.18f, 0.18f, 0.18f})[1] == doctest::Approx(0.18f).epsilon(0.01));
+    rs_look_desc look = fixed_look();
+    auto img = flat_image(4, 4, 0.18f, 0.18f, 0.18f);
+    std::vector<uint8_t> out(4 * 4 * 4);
+    apply(img.data(), 4, 4, look, out.data(), 4 * 4);
+    CHECK(int(out[0]) == int(0.461320f * 255 + 0.5f));
+}
+
+TEST_CASE("haze: daylight through a bright window respects interior exposure and distance") {
+    DepthScene sc;
+    for (unsigned x = 0; x < sc.w; ++x)
+        for (int k = 0; k < 3; ++k) sc.rgba[x*4+k] = 10000;
+    for (auto& d : sc.depth) if (std::isfinite(d)) d /= 50;
+    auto look = fixed_look();
+    look.haze = .12f;
+    auto hz = resolve_haze(look, sc.rgba.data(), sc.depth.data(), sc.w, sc.h, false, .01f);
+    REQUIRE(hz.active);
+    CHECK(hz.color[0] <= .081f);
+    CHECK(hz.factor(6) < .03f);
+}
+
+TEST_CASE("haze lightens distant geometry towards the sky colour and keeps alpha") {
+    DepthScene sc;
+    rs_look_desc look = fixed_look();
+    std::vector<uint8_t> clear(sc.w * sc.h * 4), hazy(sc.w * sc.h * 4);
+    apply(sc.rgba.data(), sc.w, sc.h, look, clear.data(), sc.w * 4, 0, false, sc.depth.data());
+    look.haze = 0.5f;
+    apply(sc.rgba.data(), sc.w, sc.h, look, hazy.data(), sc.w * 4, 0, false, sc.depth.data());
+    auto px = [&](const std::vector<uint8_t>& im, uint32_t x, uint32_t y, int c) { return int(im[(y * sc.w + x) * 4 + c]); };
+    // The nearest geometry stays clear; far geometry is lighter and bluer.
+    CHECK(std::abs(px(hazy, 0, 4, 1) - px(clear, 0, 4, 1)) <= 2);
+    CHECK(px(hazy, 31, 4, 1) > px(clear, 31, 4, 1) + 20);
+    CHECK(px(hazy, 31, 4, 2) > px(hazy, 31, 4, 0));
+    // Monotonic with distance.
+    for (uint32_t x = 1; x < sc.w; ++x) CHECK(px(hazy, x, 4, 1) >= px(hazy, x - 1, 4, 1));
+    for (size_t i = 3; i < hazy.size(); i += 4) CHECK(hazy[i] == 255);
+    // No depth pass, or haze 0: identical to the clear image.
+    std::vector<uint8_t> nodepth(hazy.size());
+    apply(sc.rgba.data(), sc.w, sc.h, look, nodepth.data(), sc.w * 4, 0, false, nullptr);
+    CHECK(nodepth == clear);
+
+    // Explicit distance: 63% of the haze strength one distance away.
+    Haze hz = resolve_haze(look, sc.rgba.data(), sc.depth.data(), sc.w, sc.h, false, 0.1f);
+    REQUIRE(hz.active);
+    CHECK(hz.factor(INFINITY) == doctest::Approx(0.5f));
+    CHECK(hz.factor(hz.near) == doctest::Approx(0.0f));
+    look.haze_distance = 100;
+    hz = resolve_haze(look, sc.rgba.data(), sc.depth.data(), sc.w, sc.h, false, 0.1f);
+    CHECK(hz.factor(100) == doctest::Approx(0.5f * (1 - std::exp(-1.0f))).epsilon(1e-4));
+    // A tint keeps the sky's brightness but sets the hue.
+    look.haze_color[0] = 1, look.haze_color[1] = 0.5f, look.haze_color[2] = 0.2f;
+    hz = resolve_haze(look, sc.rgba.data(), sc.depth.data(), sc.w, sc.h, false, 0.1f);
+    CHECK(hz.color[0] > hz.color[2]);
+    CHECK(0.2126f * hz.color[0] + 0.7152f * hz.color[1] + 0.0722f * hz.color[2] ==
+          doctest::Approx(0.2126f * 0.5f + 0.7152f * 0.6f + 0.0722f * 0.9f).epsilon(1e-3));
+
+    // Transparent background (alpha 0) stays fully transparent and black.
+    for (uint32_t x = 0; x < sc.w; ++x)
+        for (int k = 0; k < 4; ++k) sc.rgba[x * 4 + k] = 0;
+    look = fixed_look();
+    look.haze = 1;
+    apply(sc.rgba.data(), sc.w, sc.h, look, hazy.data(), sc.w * 4, 0, true, sc.depth.data());
+    for (uint32_t x = 0; x < sc.w; ++x)
+        for (int k = 0; k < 4; ++k) CHECK(hazy[x * 4 + k] == 0);
+}
+
+TEST_CASE("glare spreads only highlights, keeps alpha and is deterministic") {
+    const uint32_t w = 64, h = 48;
+    auto img = flat_image(w, h, 0.05f, 0.05f, 0.05f);
+    rs_look_desc look = fixed_look();
+    std::vector<uint8_t> base(w * h * 4), glow(w * h * 4), again(w * h * 4);
+    // No highlights: glare changes nothing.
+    apply(img.data(), w, h, look, base.data(), w * 4);
+    look.glare = 1;
+    apply(img.data(), w, h, look, glow.data(), w * 4);
+    CHECK(glow == base);
+    // One very bright pixel lights up its surroundings, falling off with distance.
+    const uint32_t cx = 32, cy = 24;
+    for (int k = 0; k < 3; ++k) img[(cy * w + cx) * 4 + k] = 2000.0f;
+    look.glare = 0;
+    apply(img.data(), w, h, look, base.data(), w * 4);
+    look.glare = 1;
+    apply(img.data(), w, h, look, glow.data(), w * 4);
+    apply(img.data(), w, h, look, again.data(), w * 4);
+    CHECK(glow == again);
+    auto g = [&](const std::vector<uint8_t>& im, uint32_t x, uint32_t y) { return int(im[(y * w + x) * 4 + 1]); };
+    CHECK(g(glow, cx + 3, cy) > g(base, cx + 3, cy) + 5);
+    CHECK(g(glow, cx + 3, cy) >= g(glow, cx + 12, cy));
+    CHECK(g(glow, cx + 12, cy) >= g(glow, 2, 2));
+    for (size_t i = 3; i < glow.size(); i += 4) CHECK(glow[i] == 255);
+    // Glare never adds light to transparent pixels.
+    for (size_t i = 0; i < img.size(); i += 4)
+        if (i / 4 % w < 16) img[i] = img[i + 1] = img[i + 2] = img[i + 3] = 0;
+    apply(img.data(), w, h, look, glow.data(), w * 4, 0, true);
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < 16; ++x) CHECK(glow[(y * w + x) * 4 + 1] == 0);
+}
+
+TEST_CASE("rs_look_set accepts the API 0.4 struct and validates haze and glare") {
+    rs_session_desc sd{};
+    sd.struct_size = sizeof sd;
+    sd.backend = RS_BACKEND_REFERENCE;
+    rs_session* s = nullptr;
+    REQUIRE(rs_session_create(&sd, &s) == RS_OK);
+    rs_look_desc look = rs::default_look();
+    look.haze = 0.7f;
+    look.glare = 0.4f;
+    look.struct_size = 36; // API 0.4: haze and glare are not read
+    CHECK(rs_look_set(s, &look) == RS_OK);
+    CHECK(s->look.haze == 0.0f);
+    CHECK(s->look.glare == 0.0f);
+    CHECK(s->look.struct_size == sizeof(rs_look_desc));
+    look.struct_size = sizeof(rs_look_desc);
+    CHECK(rs_look_set(s, &look) == RS_OK);
+    CHECK(s->look.haze == 0.7f);
+    CHECK(s->look.glare == 0.4f);
+    look.glare = 3; // clamped
+    CHECK(rs_look_set(s, &look) == RS_OK);
+    CHECK(s->look.glare == 1.0f);
+    look.struct_size = 20;
+    CHECK(rs_look_set(s, &look) == RS_ERR_INVALID_ARG);
+    look.struct_size = sizeof(rs_look_desc);
+    look.haze_distance = -1;
+    CHECK(rs_look_set(s, &look) == RS_ERR_INVALID_ARG);
+    look.haze_distance = 0;
+    look.haze_color[1] = std::nanf("");
+    CHECK(rs_look_set(s, &look) == RS_ERR_INVALID_ARG);
+    look.haze_color[1] = 0;
+    look.glare = INFINITY;
+    CHECK(rs_look_set(s, &look) == RS_ERR_INVALID_ARG);
+    rs_session_destroy(s);
+}

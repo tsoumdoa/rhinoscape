@@ -21,7 +21,7 @@ public sealed class SceneServerOptions
 /// connection, creates a <see cref="SceneSender"/> and sends the initial snapshot. When the
 /// connection drops it waits for the next one (which gets a new session and snapshot).
 /// </summary>
-public sealed class SceneServer : IDisposable
+public sealed partial class SceneServer : IDisposable
 {
     private readonly string _pipeName;
     private readonly Action<SceneBatch> _fillSnapshot;
@@ -130,6 +130,8 @@ public sealed class SceneServer : IDisposable
                 if (m is Hello h) hello.TrySetResult(h);
                 return;
             }
+            if (TryHandleViewSettings(s.SessionId, m)) return;
+            if (TryHandleMaterialLibrary(s.SessionId, m)) return;
             if (!s.HandleMessage(m) && m is ErrorMessage err) Log($"app error: {err}");
         };
         conn.DecodeFailed += (_, type, e) => Log($"undecodable frame from app (type {(ushort)type}): {e.Message}");

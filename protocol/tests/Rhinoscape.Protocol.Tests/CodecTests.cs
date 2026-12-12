@@ -25,6 +25,7 @@ public class CodecTests
         yield return new object[] { new InstanceRemove { InstanceId = 99 } };
         yield return new object[] { new MaterialUpsert { MaterialId = 3, Name = "Oak", BaseColor = new Color3(0.4f, 0.25f, 0.1f), Metallic = 0.1f, Roughness = 0.6f, Specular = 0.4f, Transmission = 0.2f, Ior = 1.45f, Alpha = 0.9f, EmissionColor = new Color3(1, 0.5f, 0), EmissionStrength = 2, ThinWalled = true, BaseColorTexture = @"C:\tex\oak.png" } };
         yield return new object[] { new MaterialUpsert { MaterialId = 4, Name = "", BaseColorTexture = null } };
+        foreach (var sample in MaterialCodecTests.Samples()) yield return sample; // F6 extension
         yield return new object[] { new LayerUpsert { LayerId = 2, FullPath = "Site::Buildings::Haus A", Color = new Color3(0.2f, 0.3f, 0.4f), Visible = false } };
         yield return new object[] { new CameraMessage { Projection = Projection.Parallel, Eye = new Vector3d(10, -20, 5), Target = new Vector3d(0, 0, 1), Up = new Vector3d(0, 0, 1), FovYDeg = 35, OrthoHeight = 12.5, LensShiftX = 0.1, LensShiftY = -0.2, NearClip = 0.05, FarClip = 5000, ViewportName = "Perspective", NamedView = "Entrance", FrustumAspect = 16.0 / 9 } };
         yield return new object[] { new MaterialRemove { MaterialId = 12 } };
@@ -33,6 +34,8 @@ public class CodecTests
         yield return new object[] { new RequestSnapshot { Reason = "gap" } };
         yield return new object[] { new Applied { Revision = 43 } };
         yield return new object[] { new MeshesReceived { MapName = @"Local\rhinoscape-x-1" } };
+        foreach (var sample in ViewSettingsCodecTests.Samples()) yield return sample; // 70-74
+        foreach (var sample in MaterialLibraryCodecTests.Samples()) yield return sample; // 60-62
     }
 
     [Theory]
@@ -47,6 +50,25 @@ public class CodecTests
         Assert.IsType(original.GetType(), decoded);
         Assert.Equivalent(original, decoded, strict: true);
         Assert.Equal(frame, MessageCodec.EncodeFrame(decoded));
+    }
+
+    [Fact]
+    public void Lamp_payload_round_trips_and_rejects_invalid_counts_ground_and_vectors()
+    {
+        var lamp = new DocumentLight(LampKind.Spot, new(.8f, .6f, .2f), new(1, 2, 3), new(0, 0, -1),
+            default, default, 60, 1.1f, .25f, true);
+        var env = new EnvironmentMessage { GroundMode = 1, GroundElevation = -3.5, Lights = [lamp] };
+        var frame = MessageCodec.EncodeFrame(env);
+        var copy = Assert.IsType<EnvironmentMessage>(MessageCodec.DecodeFrame(frame));
+        Assert.Equal(lamp, Assert.Single(copy.Lights));
+        Assert.Equal(-3.5, copy.GroundElevation);
+        BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(frame.Length - 129), uint.MaxValue);
+        Assert.Throws<ProtocolDecodeException>(() => MessageCodec.DecodeFrame(frame));
+        env.GroundElevation = double.NaN;
+        Assert.Throws<ProtocolDecodeException>(() => MessageCodec.DecodeFrame(MessageCodec.EncodeFrame(env)));
+        env.GroundElevation = 0;
+        env.Lights = [new(LampKind.Point, default, new(double.NaN, 1, 1), default, default, default, 2, 0, 0, true)];
+        Assert.Throws<ProtocolDecodeException>(() => MessageCodec.DecodeFrame(MessageCodec.EncodeFrame(env)));
     }
 
     [Fact]

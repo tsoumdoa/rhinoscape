@@ -1,0 +1,1230 @@
+{
+  "format": "rhinoscape-material-library",
+  "version": 1,
+  "units": "Colours are sRGB 0..1; size is the real-world width and height of one texture tile in metres.",
+  "materials": [
+    {
+      "key": "oak",
+      "name": "Oak",
+      "category": "Wood",
+      "baseColor": [
+        0.6328,
+        0.495,
+        0.3437
+      ],
+      "metallic": 0.0,
+      "roughness": 0.53,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.83,
+        1.83
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "b5d8b22aa6a8a63b5ea32d2efa7ef7b0a0460d30e49fed6db647a29725cedb8f",
+        "roughness.jpg": "1e070adfb12cdb39a747dcb3dd51228e720efaecdeae8cac546584f046758662",
+        "normal.jpg": "9f927d6bd9fa57211e4418d50a8e739c7261a8ea2a0e85a504d224d0be7dab12",
+        "swatch.jpg": "55099aa73d18a87856bbc7f2324a9c4a07301ceae619e83c5b4d2d8db12ded34"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "oak_veneer_01",
+        "title": "Oak Veneer 01",
+        "url": "https://polyhaven.com/a/oak_veneer_01",
+        "authors": "Jenelle van Heerden",
+        "license": "CC0-1.0"
+      },
+      "notes": "Natural oak veneer, fine straight grain, satin finish."
+    },
+    {
+      "key": "walnut",
+      "name": "Walnut",
+      "category": "Wood",
+      "baseColor": [
+        0.542,
+        0.4134,
+        0.3165
+      ],
+      "metallic": 0.0,
+      "roughness": 0.576,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.8,
+        1.8
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "a9aec6968908463364233765b2b0cb57c4bad6e3612c6f169e2130f5e8faf98a",
+        "roughness.jpg": "132fcc599e095d662b5525ae057e67c45a51885b4c6ca9a577a6e02d5c1765ab",
+        "normal.jpg": "1785f7bc19d6047e68a6c19baae1c2f2d222f711b0840ed8aa020fd13bfa1af7",
+        "swatch.jpg": "9aca96e811000e73b714bc8f444a271eab07cc9df574d300f2dca0e1470fb856"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "walnut_veneer",
+        "title": "Walnut Veneer",
+        "url": "https://polyhaven.com/a/walnut_veneer",
+        "authors": "Jenelle van Heerden",
+        "license": "CC0-1.0"
+      },
+      "notes": "Walnut veneer, dark with figured grain."
+    },
+    {
+      "key": "ash",
+      "name": "Ash",
+      "category": "Wood",
+      "baseColor": [
+        0.6743,
+        0.5813,
+        0.4897
+      ],
+      "metallic": 0.0,
+      "roughness": 0.619,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.0,
+        1.0
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "5ff35902501473c68bcfed3782ba2b46b680c506cfeebbec41f2a337554616d0",
+        "roughness.jpg": "bc0dc6ec69e8e1e5d098fe28b9c82a4dd0cd6e6d97259928e96c71b7f3c5c7af",
+        "normal.jpg": "8032c02d3a6920b99d6bb0765af23aa0a16f16a23671ec50ff09e2ba3f49cf31",
+        "swatch.jpg": "31bb20537370462cc1be8b34f69017d52ed61e2076c9e13ef8a0e18e7977a74c"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "ash_veneer",
+        "title": "Ash Veneer",
+        "url": "https://polyhaven.com/a/ash_veneer",
+        "authors": "Jenelle van Heerden",
+        "license": "CC0-1.0"
+      },
+      "notes": "Pale ash veneer."
+    },
+    {
+      "key": "timber-floorboards",
+      "name": "Timber floorboards",
+      "category": "Wood",
+      "baseColor": [
+        0.5022,
+        0.3757,
+        0.2596
+      ],
+      "metallic": 0.0,
+      "roughness": 0.471,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.7,
+        1.7
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "552a7a20c29aa671ea5bd5b01a925f8a8a697e5aaee49d1d7b1b02062c404674",
+        "roughness.jpg": "190e7d3aaf98f9f44d6c52a90e45ed5752c35b08c729609513879a6b56269e1a",
+        "normal.jpg": "4bc0fcebb0f63e7e539d957836458da2683613e59465a85c6617591ece3489fb",
+        "swatch.jpg": "09182ddcf8c8d5598a55ad9f3a74d0bccd3f046d4b2d83a8ee78a6a775be5462"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "wood_floor",
+        "title": "Wood Floor",
+        "url": "https://polyhaven.com/a/wood_floor",
+        "authors": "Dimitrios Savva",
+        "license": "CC0-1.0"
+      },
+      "notes": "Clean timber floorboards; boards run along the texture's vertical axis."
+    },
+    {
+      "key": "herringbone-parquet",
+      "name": "Herringbone parquet",
+      "category": "Wood",
+      "baseColor": [
+        0.5771,
+        0.4395,
+        0.3028
+      ],
+      "metallic": 0.0,
+      "roughness": 0.098,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        3.4,
+        3.4
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "b37214a424d9daca9e619d604baa60d26f32006269c2411f3234a4336dd93fd9",
+        "roughness.jpg": "5fdc2b936c63aed90d025269ef13647523667fe7a3d258a2cebc77015bad57da",
+        "normal.jpg": "063227f29efda1621c352777e45913ed01cbb6211af58e39e5c9bd39db09e9b8",
+        "swatch.jpg": "6e484dfb55bb05bd2bd0454eda45c8aea37fb28a6ab8a79a4c1df47ef3e9469b"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "herringbone_parquet",
+        "title": "Herringbone Parquet",
+        "url": "https://polyhaven.com/a/herringbone_parquet",
+        "authors": "Jenelle van Heerden, Sergej Majboroda",
+        "license": "CC0-1.0"
+      },
+      "notes": "Herringbone parquet floor."
+    },
+    {
+      "key": "plywood",
+      "name": "Plywood",
+      "category": "Wood",
+      "baseColor": [
+        0.4956,
+        0.3807,
+        0.2534
+      ],
+      "metallic": 0.0,
+      "roughness": 0.749,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        0.5,
+        0.5
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "40ca5fa06c26d6b28067e3d9010b59b167b96fa256b4cdf27a65981694418afd",
+        "roughness.jpg": "a80709e9b155ed48aae183abea6b3f00b7064aaaad939c60da979483865f772f",
+        "normal.jpg": "2e79459d1a89b698eef3da899a7b5d785bc8fa62b17fa1733d3012a3d2de91c2",
+        "swatch.jpg": "b1a669efe97ca8795bff5cab69e1d7150c1b00b3f2f503a83b10819857732b2b"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "plywood",
+        "title": "Plywood",
+        "url": "https://polyhaven.com/a/plywood",
+        "authors": "Rob Tuytel",
+        "license": "CC0-1.0"
+      },
+      "notes": "Sanded plywood sheet face."
+    },
+    {
+      "key": "cork",
+      "name": "Cork",
+      "category": "Wood",
+      "baseColor": [
+        0.6859,
+        0.5094,
+        0.3977
+      ],
+      "metallic": 0.0,
+      "roughness": 0.702,
+      "specular": 0.4,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        0.5,
+        0.5
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "1db54725e37e37da31e69685cb46210c2e5b4a63febf29153e5ea27bdb823b13",
+        "roughness.jpg": "f00d732f1fb01d29d1f567e96d9b040c595f2845e9be563363bf439b851dcd60",
+        "normal.jpg": "640bae7cc55edf6b43cba859ebd2fff6c96537bedb8ce6b6ef37064e974c07b9",
+        "swatch.jpg": "302f251c785574b73fe5823c76d4290b57a5e2b5dabe3003b99fc050453dc763"
+      },
+      "source": {
+        "name": "ambientCG",
+        "asset": "Cork002",
+        "title": "Cork 002",
+        "url": "https://ambientcg.com/view?id=Cork002",
+        "authors": "ambientCG (Lennart Demes)",
+        "license": "CC0-1.0",
+        "scaleNote": "ambientCG publishes no dimensions for this scan; 0.5 m estimated from the granule size."
+      },
+      "notes": "Agglomerated cork board."
+    },
+    {
+      "key": "travertine",
+      "name": "Travertine",
+      "category": "Stone",
+      "baseColor": [
+        0.8755,
+        0.7978,
+        0.6752
+      ],
+      "metallic": 0.0,
+      "roughness": 0.037,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.2,
+        1.2
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "8e895e4bcf02cf630f4d680404c7f263046841bde1621efc756e91da62d1f09a",
+        "roughness.jpg": "66754f50324706585129ef3ebfdbc6d734e4628f46a2c272b9031b0b89e70b35",
+        "normal.jpg": "75457121509646432545790a0e0fcbc8f446f89410112bce1582029dce0795cb",
+        "swatch.jpg": "e58570e5a6a722dfa9a290c5069c241651bed24e726efbe719b780da0638df85"
+      },
+      "source": {
+        "name": "ambientCG",
+        "asset": "Travertine009",
+        "title": "Travertine 009",
+        "url": "https://ambientcg.com/view?id=Travertine009",
+        "authors": "ambientCG (Lennart Demes)",
+        "license": "CC0-1.0"
+      },
+      "notes": "Honed travertine slab."
+    },
+    {
+      "key": "terrazzo",
+      "name": "Terrazzo",
+      "category": "Stone",
+      "baseColor": [
+        0.6282,
+        0.5566,
+        0.4584
+      ],
+      "metallic": 0.0,
+      "roughness": 0.276,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        0.65,
+        0.65
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "5a483b978570e197a4541fe32c19e221f375895c6d869fe2494f31e1ff388d00",
+        "roughness.jpg": "863480ae2ffca81501d5a9898eaa3b58bcb6bd8641ab2b09b6c2ca873acf5bb5",
+        "normal.jpg": "92e47415029748463fcaeb0d095998ce4d69ec0c5de5dcebddeb17f8102ae271",
+        "swatch.jpg": "ce57e4755f7aaa2949f946acbd11a819ac367f8d2c28c3bc346b57f001465a90"
+      },
+      "source": {
+        "name": "ambientCG",
+        "asset": "Terrazzo019M",
+        "title": "Terrazzo 019 M",
+        "url": "https://ambientcg.com/view?id=Terrazzo019M",
+        "authors": "ambientCG (Lennart Demes)",
+        "license": "CC0-1.0"
+      },
+      "notes": "Polished terrazzo, medium aggregate."
+    },
+    {
+      "key": "marble",
+      "name": "White marble",
+      "category": "Stone",
+      "baseColor": [
+        0.6773,
+        0.6811,
+        0.715
+      ],
+      "metallic": 0.0,
+      "roughness": 0.066,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.5,
+        1.5
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "2abb1b602ac7d91b7f268e63373477bf7d89f7273c310e17458273f29fb084a3",
+        "roughness.jpg": "14a81234c388ab75c7ce2b391b30b183c6174a8aaa916e2fd1e091ccc5d3ce4c",
+        "normal.jpg": "96f27a98a76a9782dfdedfafe36398d55179474d0cf4c285d61b02fb74381dcb",
+        "swatch.jpg": "216b3b2a8cd05d0b0817daba090f1b7a04d6e015eafc8ded5b5934cced593fb8"
+      },
+      "source": {
+        "name": "ambientCG",
+        "asset": "Marble012",
+        "title": "Marble 012",
+        "url": "https://ambientcg.com/view?id=Marble012",
+        "authors": "ambientCG (Lennart Demes)",
+        "license": "CC0-1.0",
+        "scaleNote": "ambientCG publishes no dimensions for this scan; 1.5 m estimated from the vein spacing of a slab."
+      },
+      "notes": "Polished white marble with grey veining."
+    },
+    {
+      "key": "slate",
+      "name": "Slate floor",
+      "category": "Stone",
+      "baseColor": [
+        0.1655,
+        0.1172,
+        0.1185
+      ],
+      "metallic": 0.0,
+      "roughness": 0.127,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        2.29,
+        2.29
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "458211f05eafa7be4bd4c35cbafefc3056503076bcce733c120aed6c234c1f3f",
+        "roughness.jpg": "5223d03c91a816b3805abd003f14e3cce7caa7940687c4fdc7f6df8323d7ec71",
+        "normal.jpg": "7533d32ea77bcebd8c02dc577a0a7b11f9f03d0613d4039454968dd76e9bf41e",
+        "swatch.jpg": "32e68fcf4ce27c51934ae7f04d8c2ac9f868f8608a290db1ba34fc9ce506701a"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "slate_floor",
+        "title": "Slate Floor",
+        "url": "https://polyhaven.com/a/slate_floor",
+        "authors": "Dimitrios Savva",
+        "license": "CC0-1.0"
+      },
+      "notes": "Slate floor tiles."
+    },
+    {
+      "key": "red-brick",
+      "name": "Red brick",
+      "category": "Stone",
+      "baseColor": [
+        0.5599,
+        0.4043,
+        0.3177
+      ],
+      "metallic": 0.0,
+      "roughness": 0.923,
+      "specular": 0.4,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.4,
+        1.4
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "31723db3b346a726fc40f2b94d85536887840196214c0591fb00c3b0e98ea4b8",
+        "roughness.jpg": "2c3684d1f402f5499b1a61945df01f58af8b4dc3542b79c5ae51a1c4b55dcf53",
+        "normal.jpg": "19390ee4d3d4c3b7f9de9428617f71eea3deb944c362ce147077994d6a114ee2",
+        "swatch.jpg": "92f112013811931d92a6d853ca95dd4d619a394ce8c4e36609997b64cbe5a809"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "red_brick",
+        "title": "Red Brick",
+        "url": "https://polyhaven.com/a/red_brick",
+        "authors": "Rob Tuytel",
+        "license": "CC0-1.0"
+      },
+      "notes": "Red brick in stretcher bond."
+    },
+    {
+      "key": "gravel",
+      "name": "Gravel",
+      "category": "Stone",
+      "baseColor": [
+        0.6684,
+        0.6525,
+        0.6095
+      ],
+      "metallic": 0.0,
+      "roughness": 0.473,
+      "specular": 0.4,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        2.0,
+        2.0
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "5ec3059d3024d0fd8c837e206d64a26e8112368126d417eba4facae782779687",
+        "roughness.jpg": "88e5cbcb56b1d0f0e95d56c8a9ac45b344ca99f3a0872fff3f34f33b21e532da",
+        "normal.jpg": "e7173ef4bbd6d61829388e9ec46db0b00f948a7a549649debbc07de611f29836",
+        "swatch.jpg": "b165e7a2f7bb3f379fe19bd961657fc1083ee46450a2fe1f81c8e1eb6e301da1"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "gravel_floor_02",
+        "title": "Gravel Floor 02",
+        "url": "https://polyhaven.com/a/gravel_floor_02",
+        "authors": "Dimitrios Savva, Jenelle van Heerden",
+        "license": "CC0-1.0"
+      },
+      "notes": "Loose gravel for paths and site plans."
+    },
+    {
+      "key": "board-formed-concrete",
+      "name": "Board-formed concrete",
+      "category": "Concrete",
+      "baseColor": [
+        0.4575,
+        0.4141,
+        0.3529
+      ],
+      "metallic": 0.0,
+      "roughness": 0.857,
+      "specular": 0.4,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.8,
+        1.8
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "bb6ced08156b5d5ff279138ff7bdb522823204815b6c726ee52f6475d403b787",
+        "roughness.jpg": "221671fca3c942aeee923e08d2f3a7f0a6ec6e6cdc57fab362261da800d378aa",
+        "normal.jpg": "86bc2dfd3631d53e5b7fde01a01a3908f10a2e0b6af373a71e3119c43286e849",
+        "swatch.jpg": "c4cb016675d54286f6d87784de8f0708f0b3bb838e85e93e87d8ba7b8ad01467"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "wood_textured_concrete",
+        "title": "Wood Textured Concrete",
+        "url": "https://polyhaven.com/a/wood_textured_concrete",
+        "authors": "Dimitrios Savva",
+        "license": "CC0-1.0"
+      },
+      "notes": "Concrete cast against timber boards."
+    },
+    {
+      "key": "smooth-concrete",
+      "name": "Smooth concrete",
+      "category": "Concrete",
+      "baseColor": [
+        0.5524,
+        0.5236,
+        0.4383
+      ],
+      "metallic": 0.0,
+      "roughness": 0.737,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        2.71,
+        2.71
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "f40bdb87067d7d14f737eb75ace9d73e48364cbafe0ab926d321f6d04922680d",
+        "roughness.jpg": "e8189246429528cbf2a5f251a73b1a7e56ce2bcccc523c58f1f2777c7bf00483",
+        "normal.jpg": "0c1295f6dc2abb0abd7ff2922b3cd632260ae041f39da2da7e1b3f8d3cd3796e",
+        "swatch.jpg": "1321cdbb816487d7a35bfb4b63cf7879d748ba1c87e7a5b4692dfc0d80bfbdc5"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "concrete_wall_008",
+        "title": "Concrete Wall 008",
+        "url": "https://polyhaven.com/a/concrete_wall_008",
+        "authors": "Charlotte Baglioni, Dario Barresi",
+        "license": "CC0-1.0"
+      },
+      "notes": "Pale, smooth fair-faced concrete."
+    },
+    {
+      "key": "cast-concrete",
+      "name": "Cast concrete",
+      "category": "Concrete",
+      "baseColor": [
+        0.4625,
+        0.4499,
+        0.3897
+      ],
+      "metallic": 0.0,
+      "roughness": 0.769,
+      "specular": 0.4,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        2.0,
+        2.0
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "2949d922debcdbe2e7f1fc5904f867ee21b7539a60432efcd4bdc205d5a67cb1",
+        "roughness.jpg": "82589783306308f3f14043f6da71f01727dfb030b13990a7b85a9f7352c19508",
+        "normal.jpg": "a06ffdbf89cf3eacfb927f298dc4c782466cc8d38f317824c248ca9045d3bb03",
+        "swatch.jpg": "7dcd9df0391ba69f76feb070f5232959b6fcab25350911fa5fdf8c4f4dd4a66e"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "concrete_wall_004",
+        "title": "Concrete Wall 004",
+        "url": "https://polyhaven.com/a/concrete_wall_004",
+        "authors": "Charlotte Baglioni, Dario Barresi",
+        "license": "CC0-1.0"
+      },
+      "notes": "Off-form concrete wall."
+    },
+    {
+      "key": "lime-plaster",
+      "name": "Lime plaster",
+      "category": "Plaster",
+      "baseColor": [
+        0.5565,
+        0.5314,
+        0.4809
+      ],
+      "metallic": 0.0,
+      "roughness": 0.907,
+      "specular": 0.3,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.0,
+        1.0
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "b42f344a5babb5e251cb043798b6e70a6c941e66340ed691a18cba5f5bd44a3e",
+        "roughness.jpg": "7077b11032f2d87885df421fc9408ad0283dc26e737c1344da2782c3d4b4c657",
+        "normal.jpg": "229a4e47fdadfc070cc30f87f0ca615d572849724797fbf3956abae8802d0821",
+        "swatch.jpg": "730e524f1de71f1282e3afe4f567d3a885fe71d482bae58fa2d579ea20ce2bb5"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "white_plaster_02",
+        "title": "White Plaster 02",
+        "url": "https://polyhaven.com/a/white_plaster_02",
+        "authors": "Rob Tuytel",
+        "license": "CC0-1.0"
+      },
+      "notes": "White lime plaster with a soft trowelled texture."
+    },
+    {
+      "key": "clay-plaster",
+      "name": "Clay plaster",
+      "category": "Plaster",
+      "baseColor": [
+        0.4483,
+        0.353,
+        0.2347
+      ],
+      "metallic": 0.0,
+      "roughness": 0.923,
+      "specular": 0.3,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        2.0,
+        2.0
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "296604822e1a2a6e9c9c1b2c9799bec43e60763a9e2b287fba4cc89eaa56bec5",
+        "roughness.jpg": "ff5ef73324a266ee56d01f8acb4a489e478d8ee783b340154343dda6249e6078",
+        "normal.jpg": "1cb8db194c1404344d896f9fee9ad0bcce1669e2415294c9faf16f0bb2560010",
+        "swatch.jpg": "ca15c1471700ebac756181a59f3aa1270d9a44e190a07b5e60d8ddffb41018cc"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "clay_plaster",
+        "title": "Clay Plaster",
+        "url": "https://polyhaven.com/a/clay_plaster",
+        "authors": "Amal Kumar",
+        "license": "CC0-1.0"
+      },
+      "notes": "Earthy clay plaster."
+    },
+    {
+      "key": "white-paint",
+      "name": "White paint",
+      "category": "Plaster",
+      "baseColor": [
+        0.9,
+        0.89,
+        0.87
+      ],
+      "metallic": 0.0,
+      "roughness": 0.85,
+      "specular": 0.35,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.0,
+        1.0
+      ],
+      "maps": {},
+      "swatch": "swatch.jpg",
+      "files": {
+        "swatch.jpg": "86b307def44925aea2d01ab513cd8ddad8694c549ae906cda26b43483215b34b"
+      },
+      "source": {
+        "name": "rhinoscape",
+        "license": "CC0-1.0"
+      },
+      "notes": "Matt white emulsion. No texture."
+    },
+    {
+      "key": "white-tiles",
+      "name": "White tiles",
+      "category": "Tiles",
+      "baseColor": [
+        0.8051,
+        0.7781,
+        0.7142
+      ],
+      "metallic": 0.0,
+      "roughness": 0.242,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.27,
+        1.27
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "59458b48fdb69ff8113d1099055ffe91fd83f0afb558460df3fcc3369a249f2b",
+        "roughness.jpg": "ddfb75c05b3a23e3750defdad612fbab4975ed52d700f73c8b91f152fba3f64f",
+        "normal.jpg": "4c4fd0e8cba35603b2a6e524f7031efc62233902f0a49f4603be88c8c761aee7",
+        "swatch.jpg": "370f245b5ad155f868fc921c87e1d902f841659dbac2ae47cc1ab9b74062f928"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "long_white_tiles",
+        "title": "Long White Tiles",
+        "url": "https://polyhaven.com/a/long_white_tiles",
+        "authors": "Jenelle van Heerden, Sergej Majboroda",
+        "license": "CC0-1.0"
+      },
+      "notes": "Glazed white wall tiles."
+    },
+    {
+      "key": "terracotta-tiles",
+      "name": "Terracotta tiles",
+      "category": "Tiles",
+      "baseColor": [
+        0.3024,
+        0.1523,
+        0.1014
+      ],
+      "metallic": 0.0,
+      "roughness": 0.75,
+      "specular": 0.4,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        2.08,
+        2.08
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "1fa112b4a09d6d368b08e3d140eae0be76a05765d6486114da640aef4cf67847",
+        "roughness.jpg": "0795166421973fb93e6efa95b3f2b53c10f8b1b3ee7516bb13024b7ab713d88a",
+        "normal.jpg": "21b24973998340e9ca0c8c06496ee490108b579f630b7b4875c6e39950ea9a56",
+        "swatch.jpg": "a7832d05ac146f63d2e45d2de05f4d9b4752783af99c2c29ef961239dbc3297f"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "terracotta_floor_tiles",
+        "title": "Terracotta Floor Tiles",
+        "url": "https://polyhaven.com/a/terracotta_floor_tiles",
+        "authors": "Dimitrios Savva",
+        "license": "CC0-1.0"
+      },
+      "notes": "Unglazed terracotta floor tiles."
+    },
+    {
+      "key": "linen",
+      "name": "Linen",
+      "category": "Fabric",
+      "baseColor": [
+        0.517,
+        0.5094,
+        0.4538
+      ],
+      "metallic": 0.0,
+      "roughness": 0.818,
+      "specular": 0.3,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        0.4,
+        0.4
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "5b4cc1a3bcb146eeefa1902feeb5f5840fa8d90ef60f57dd4a1c162be7a70554",
+        "roughness.jpg": "971f0c7780031d24122cabf9d041c62cad8dc0a76a6b5c587e77692006ef2dbe",
+        "normal.jpg": "0a36f0b9ce00e7f08e530e28344f13f8a0bbd1f66e2177620a5b8310b06df588",
+        "swatch.jpg": "75d579a57023a724adc5de3f232614e4326693319e9328f05c47aff4320859c4"
+      },
+      "source": {
+        "name": "ambientCG",
+        "asset": "Fabric066",
+        "title": "Fabric 066",
+        "url": "https://ambientcg.com/view?id=Fabric066",
+        "authors": "ambientCG (Lennart Demes)",
+        "license": "CC0-1.0"
+      },
+      "notes": "Undyed linen-weave fabric."
+    },
+    {
+      "key": "wool",
+      "name": "Wool herringbone",
+      "category": "Fabric",
+      "baseColor": [
+        0.4745,
+        0.46,
+        0.4425
+      ],
+      "metallic": 0.0,
+      "roughness": 0.861,
+      "specular": 0.3,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        0.2701,
+        0.2757
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "7e1b07f468f262ff6c65a2b2c0495803083aba833f95685a10040443bc3cbfa6",
+        "roughness.jpg": "f96aa58e4e817eaa8d6e31c564e3ddca0183145c81269b14d57b90dc8bc44a73",
+        "normal.jpg": "afa64dbc075e688cb386f2e354d8113dc2d52cb43e4b001a6511c25154fca381",
+        "swatch.jpg": "1d2b4bd2d0ed028328bdca684ca82fdba17079f119dcf8d4980763a5bc4a0b6e"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "poly_wool_herringbone",
+        "title": "Poly Wool Herringbone",
+        "url": "https://polyhaven.com/a/poly_wool_herringbone",
+        "authors": "Rico Cilliers, colormass",
+        "license": "CC0-1.0"
+      },
+      "notes": "Grey wool-blend herringbone upholstery."
+    },
+    {
+      "key": "velvet",
+      "name": "Velvet",
+      "category": "Fabric",
+      "baseColor": [
+        0.6808,
+        0.177,
+        0.279
+      ],
+      "metallic": 0.0,
+      "roughness": 0.726,
+      "specular": 0.3,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        0.2842,
+        0.2735
+      ],
+      "maps": {
+        "color": "color.jpg",
+        "roughness": "roughness.jpg",
+        "normal": "normal.jpg"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "color.jpg": "65605680e54646680f1edab210c883882839995b1135bf88d5eeac0a97f809c0",
+        "roughness.jpg": "083ef47312e405e95b620236c92f59c0b2fe20bd4461dcd186ae75e84eb08a4a",
+        "normal.jpg": "0c7115b5319d75a8df6ee26e42b31c755f8b340bec30a435691ef979d05b4a1d",
+        "swatch.jpg": "54cbf706839c57812e970190312d6aab436cfe8d19304c97dbf07dbfe672c68b"
+      },
+      "source": {
+        "name": "Poly Haven",
+        "asset": "velour_velvet",
+        "title": "Velour Velvet",
+        "url": "https://polyhaven.com/a/velour_velvet",
+        "authors": "Rico Cilliers, colormass",
+        "license": "CC0-1.0"
+      },
+      "notes": "Velour velvet."
+    },
+    {
+      "key": "brushed-steel",
+      "name": "Brushed steel",
+      "category": "Metal",
+      "baseColor": [
+        0.77,
+        0.78,
+        0.78
+      ],
+      "metallic": 1.0,
+      "roughness": 0.35,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.0,
+        1.0
+      ],
+      "maps": {},
+      "swatch": "swatch.jpg",
+      "files": {
+        "swatch.jpg": "419ad22d45f4ad4e9b3082b975b37af63d9c3d785c367e20c3ecef4bad19c7ec"
+      },
+      "source": {
+        "name": "rhinoscape",
+        "license": "CC0-1.0"
+      },
+      "notes": "Stainless steel, satin brushed finish."
+    },
+    {
+      "key": "brass",
+      "name": "Brass",
+      "category": "Metal",
+      "baseColor": [
+        0.957,
+        0.898,
+        0.686
+      ],
+      "metallic": 1.0,
+      "roughness": 0.3,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.0,
+        1.0
+      ],
+      "maps": {},
+      "swatch": "swatch.jpg",
+      "files": {
+        "swatch.jpg": "7320214b9dffb3c22dc956bdf8672600ae54c88c4a95aa2513e38867ccab9fc1"
+      },
+      "source": {
+        "name": "rhinoscape",
+        "license": "CC0-1.0"
+      },
+      "notes": "Satin brass."
+    },
+    {
+      "key": "aluminium",
+      "name": "Aluminium",
+      "category": "Metal",
+      "baseColor": [
+        0.96,
+        0.96,
+        0.97
+      ],
+      "metallic": 1.0,
+      "roughness": 0.4,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.0,
+        1.0
+      ],
+      "maps": {},
+      "swatch": "swatch.jpg",
+      "files": {
+        "swatch.jpg": "cc536e6a4a85b2404cd66320f0e1a6cbe6b3a98cc2ea346e2eccb692e8af6cb2"
+      },
+      "source": {
+        "name": "rhinoscape",
+        "license": "CC0-1.0"
+      },
+      "notes": "Clear anodised aluminium."
+    },
+    {
+      "key": "blackened-steel",
+      "name": "Blackened steel",
+      "category": "Metal",
+      "baseColor": [
+        0.25,
+        0.25,
+        0.26
+      ],
+      "metallic": 1.0,
+      "roughness": 0.45,
+      "specular": 0.5,
+      "opacity": 1.0,
+      "ior": 1.5,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.0,
+        1.0
+      ],
+      "maps": {},
+      "swatch": "swatch.jpg",
+      "files": {
+        "swatch.jpg": "ead6a50432b40144270a2ccce449316038538712bfc0fbb35f4006327bca6f7b"
+      },
+      "source": {
+        "name": "rhinoscape",
+        "license": "CC0-1.0"
+      },
+      "notes": "Dark oxidised steel."
+    },
+    {
+      "key": "clear-glass",
+      "name": "Clear glass",
+      "category": "Glass",
+      "baseColor": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.0,
+      "specular": 0.5,
+      "opacity": 0.0,
+      "ior": 1.52,
+      "opacityRoughness": 0.0,
+      "size": [
+        1.0,
+        1.0
+      ],
+      "maps": {},
+      "swatch": "swatch.jpg",
+      "files": {
+        "swatch.jpg": "fea93ac41ca6d4e7cf690d11439125f0daaa10b50903a95de442015cac0db715"
+      },
+      "source": {
+        "name": "rhinoscape",
+        "license": "CC0-1.0"
+      },
+      "notes": "Clear float glass."
+    },
+    {
+      "key": "frosted-glass",
+      "name": "Frosted glass",
+      "category": "Glass",
+      "baseColor": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.35,
+      "specular": 0.5,
+      "opacity": 0.0,
+      "ior": 1.52,
+      "opacityRoughness": 0.35,
+      "size": [
+        1.0,
+        1.0
+      ],
+      "maps": {},
+      "swatch": "swatch.jpg",
+      "files": {
+        "swatch.jpg": "d85e13d176e5e054152031695c157e2c7450d3f0225bb60d7b5427f2d9e88bfa"
+      },
+      "source": {
+        "name": "rhinoscape",
+        "license": "CC0-1.0"
+      },
+      "notes": "Acid-etched glass."
+    },
+    {
+      "key": "fluted-glass",
+      "name": "Fluted glass",
+      "category": "Glass",
+      "baseColor": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "metallic": 0.0,
+      "roughness": 0.05,
+      "specular": 0.5,
+      "opacity": 0.0,
+      "ior": 1.52,
+      "opacityRoughness": 0.0,
+      "size": [
+        0.16,
+        0.16
+      ],
+      "maps": {
+        "normal": "normal.png"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "normal.png": "68c853414fe2368b5926434e9052aa1a78a38b77157cc24db1a1638b594710c9",
+        "swatch.jpg": "c7a3a7c857bdbf9c23681e57ebd6a1e93a08652e0983fed90631913e79546010"
+      },
+      "source": {
+        "name": "rhinoscape",
+        "license": "CC0-1.0",
+        "generator": "tools/materials/build_library.py"
+      },
+      "notes": "Clear glass with 20 mm vertical half-round flutes (normal map)."
+    },
+    {
+      "key": "water",
+      "name": "Water",
+      "category": "Glass",
+      "baseColor": [
+        0.85,
+        0.93,
+        0.95
+      ],
+      "metallic": 0.0,
+      "roughness": 0.02,
+      "specular": 0.5,
+      "opacity": 0.0,
+      "ior": 1.333,
+      "opacityRoughness": 0.0,
+      "size": [
+        2.0,
+        2.0
+      ],
+      "maps": {
+        "normal": "normal.png"
+      },
+      "swatch": "swatch.jpg",
+      "files": {
+        "normal.png": "4c8564844f43f5d8e0c845d1b777c9d5c204bda98f134c4b30156315dabe34f1",
+        "swatch.jpg": "6704d46475f034ba2a3575bcaa276ac7a814757ed97f744bc1bcb6121db2ecc2"
+      },
+      "source": {
+        "name": "rhinoscape",
+        "license": "CC0-1.0",
+        "generator": "tools/materials/build_library.py"
+      },
+      "notes": "Still water with gentle ripples (normal map)."
+    }
+  ]
+}

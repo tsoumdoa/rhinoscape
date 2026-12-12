@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Per-user installer for the rhinoscape app (WiX 5). packaging/build.ps1 replaces the
+  @...@ tokens and the PAYLOAD comment with one component per payload folder.
+
+  Scope and uninstall rules (checked by packaging/verify.ps1):
+  - perUser: no elevation, nothing outside the user profile. Files go to the fixed folder
+    %LOCALAPPDATA%\Programs\rhinoscape; its directory id is private (lowercase), so it
+    cannot be redirected from the msiexec command line, and the Rhino plugin can rely on it.
+  - Registry: HKCU\Software\rhinoscape\Installer only (component key paths + InstallDir).
+  - No custom actions, no services, no environment or PATH changes, no file associations.
+  - Uninstall removes exactly the files and values this package installed, plus each
+    payload folder once it is empty (RemoveFolder, never RemoveFile wildcards). Files the
+    user or app added inside those folders are left alone, and so is the folder holding them.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="rhinoscape"
+           Manufacturer="rhinoscape contributors"
+           Version="@VERSION@"
+           UpgradeCode="d12d4a6d-5340-4f37-8f63-26d7193d2361"
+           Scope="perUser"
+           Language="1033"
+           Compressed="yes">
+    <SummaryInformation Description="rhinoscape @VERSION@ renderer app for Rhino 8 (per-user, x64)" />
+
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of rhinoscape is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Launch Condition="VersionNT64 AND VersionNT &gt;= 603" Message="rhinoscape requires 64-bit Windows 10 or later." />
+
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/tsoumdoa/rhinoscape" />
+    <Property Id="ARPCOMMENTS" Value="Renderer app for the rhinoscape Rhino 8 plugin" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="userProgramsDir" Name="Programs">
+        <Directory Id="appInstallDir" Name="rhinoscape">
+<!-- PAYLOAD_DIRS -->
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="App" Title="rhinoscape" Level="1">
+      <ComponentRef Id="appRegistration" />
+      <ComponentRef Id="appShortcut" />
+<!-- PAYLOAD_REFS -->
+    </Feature>
+
+    <Component Id="appRegistration" Directory="appInstallDir" Guid="@GUID_REG@">
+      <RegistryKey Root="HKCU" Key="Software\rhinoscape\Installer">
+        <RegistryValue Name="InstallDir" Type="string" Value="[appInstallDir]" KeyPath="yes" />
+        <RegistryValue Name="Version" Type="string" Value="@VERSION@" />
+      </RegistryKey>
+    </Component>
+
+    <Component Id="appShortcut" Directory="ProgramMenuFolder" Guid="@GUID_SHORTCUT@">
+      <Shortcut Id="appStartMenu" Name="rhinoscape" Description="rhinoscape renderer (demo scene)"
+                Target="[appInstallDir]Rhinoscape.App.exe" Arguments="--demo"
+                WorkingDirectory="appInstallDir" />
+      <RegistryValue Root="HKCU" Key="Software\rhinoscape\Installer" Name="StartMenuShortcut"
+                     Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+  </Package>
+</Wix>

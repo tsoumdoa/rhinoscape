@@ -61,6 +61,7 @@ public class CoreInteropTests
 
         var frame = await done.Task.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.Equal(7ul, frame.scene_revision);
+        Assert.Null(session.GetRenderError());
 
         byte[]? buffer = null;
         Assert.True(session.TryReadDisplay(ref buffer, out int stride, out var shown));
@@ -91,7 +92,12 @@ public class CoreInteropTests
 
             // Readers on other threads keep reading while the session is disposed:
             // every read either completes on a live session or throws ObjectDisposedException.
-            var readers = Enumerable.Range(0, 4).Select(i => Task.Run(() =>
+            // A busy CI worker may schedule some readers late. Race disposal with
+            // active readers only after each has successfully copied a frame.
+            const int readerCount = 4;
+            int pending = readerCount;
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var readers = Enumerable.Range(0, readerCount).Select(i => Task.Factory.StartNew(() =>
             {
                 byte[]? buffer = null;
                 int reads = 0;
@@ -99,19 +105,22 @@ public class CoreInteropTests
                 {
                     try
                     {
-                        if (session.TryReadDisplay(ref buffer, out _, out _)) reads++;
+                        if (!session.TryReadDisplay(ref buffer, out _, out _)) continue;
+                        reads++;
+                        if (reads == 1 && Interlocked.Decrement(ref pending) == 0) ready.TrySetResult();
                     }
                     catch (ObjectDisposedException)
                     {
                         return reads;
                     }
                 }
-            })).ToArray();
-            await Task.Delay(200, TestContext.Current.CancellationToken);
+            }, TestContext.Current.CancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
+            await ready.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
             session.Dispose();
             var counts = await Task.WhenAll(readers).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
             Assert.All(counts, c => Assert.True(c > 0));
             Assert.True(session.IsDisposed);
+            Assert.Throws<ObjectDisposedException>(() => session.GetRenderError());
         }
         finally
         {
