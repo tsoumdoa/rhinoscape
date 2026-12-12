@@ -123,7 +123,7 @@ The header keeps meshes whose concatenated buffers happen to coincide apart.
 | `LayerUpsert` | `LayerId`, `FullPath`, `Color` (linear), `Visible` | Visible is the effective (parent-inherited) visibility; informational only (see below). |
 | `LayerRemove` | `LayerId` | Deltas only. Removes of unknown ids are ignored. |
 | `Camera` | fields of `rs_camera_desc` + `ViewportName`, `NamedView`, `FrustumAspect` | Sent when the active viewport changes. `FrustumAspect` (f64) = width / height of the Rhino viewport, so the app can match framing; 0 = unknown. |
-| `Environment` | fields of `rs_environment_desc` (sun from Rhino's Sun) | |
+| `Environment` | Kind, sky colour and strength, direction towards the sun, solar strength and angle, optional HDRI path, rotation and ground shadow catcher flag | The app follows document sun or uniform light only when **Rhino sun** is selected. It never opens the remote HDRI path. |
 
 **Visibility.** The plugin sends `InstanceRemove` for hidden objects and
 `InstanceUpsert` when they return. Rhino 8 sometimes reports a parent layer

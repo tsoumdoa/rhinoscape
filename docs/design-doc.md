@@ -139,6 +139,8 @@ Rhino's own materials render faithfully, and a small library adds tasteful defau
 
 ## Lighting and environment
 
+The [0.0.2 lighting guide](lighting.md) describes what runs today. It keeps the Overcast soft startup preset and makes Rhino sun tracking optional.
+
 By default, light comes from Rhino's own Sun settings (location, date, time, north), rendered as a Cycles sun lamp under a physical sky. A curated HDRI is one click away.
 
 - **Sun and sky:** a physical sky model whose colour and brightness follow sun altitude, so morning, noon and dusk look right without any tuning.

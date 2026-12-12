@@ -1,0 +1,38 @@
+{
+  "device": "cpu",
+  "samples": 8,
+  "size": "640x400",
+  "environments": [
+    "cloudy",
+    "midday",
+    "sunset",
+    "dusk",
+    "studio",
+    "warehouse"
+  ],
+  "rotation_degrees": 120,
+  "foreground_pixels": 199248,
+  "mean_absolute_rgb_difference": {
+    "midday-cloudy": 7.32,
+    "sunset-cloudy": 7.184,
+    "sunset-midday": 12.113,
+    "dusk-cloudy": 5.936,
+    "dusk-midday": 9.455,
+    "dusk-sunset": 5.794,
+    "studio-cloudy": 8.018,
+    "studio-midday": 10.616,
+    "studio-sunset": 11.224,
+    "studio-dusk": 8.544,
+    "warehouse-cloudy": 5.433,
+    "warehouse-midday": 7.901,
+    "warehouse-sunset": 11.273,
+    "warehouse-dusk": 7.958,
+    "warehouse-studio": 5.642,
+    "rotated-cloudy": 10.629,
+    "rotated-midday": 14.59,
+    "rotated-sunset": 9.473,
+    "rotated-dusk": 11.75,
+    "rotated-studio": 16.406,
+    "rotated-warehouse": 14.666
+  }
+}

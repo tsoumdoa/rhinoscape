@@ -12,6 +12,9 @@ a multi-channel OpenEXR. The [Windows packaging guide](packaging/README.md)
 covers the unsigned app installer and Rhino plugin. Review the
 [release blockers](docs/v0.md#before-public-distribution) before sharing binaries.
 
+**Lighting in 0.0.2.** In Photo, Clay or Paper, open **Lighting** to follow
+Rhino’s sun or rotate one of six bundled HDR panoramas. [Lighting guide and tests](docs/lighting.md).
+
 **M0 passed on Windows with Rhino 8 and the Radeon 8060S.** The published app
 rendered all three prepared views within the preview budget and recovered
 the edited scene after an app restart. [Results and repeat instructions](docs/bench/2026-12-12-m0.md).
