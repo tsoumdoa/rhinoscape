@@ -8,6 +8,8 @@ public sealed class AppOptions
 {
     public bool Demo { get; set; }
     public ViewMode Mode { get; set; } = ViewMode.Photo;
+    public LightingSource Lighting { get; set; } = LightingSource.Local;
+    public double Rotation { get; set; }
     public RenderFlags Flags { get; set; }
     public string? CoreDir { get; set; }
     public string? Pipe { get; set; }
@@ -27,6 +29,8 @@ public sealed class AppOptions
         Rhinoscape.App [options]
           --demo                 open the built-in demo scene (no Rhino needed)
           --mode <mode>          photo | clay | line | paper | muted (default photo)
+          --lighting <source>    preset | rhino (pipe only) | cloudy | midday | sunset | dusk | studio | warehouse
+          --rotation <degrees>   panorama rotation, 0 to 360
           --pipe <name>          connect to the Rhino plugin
           --core <dir>           folder containing rhinoscape_core.dll
           --backend <b>          auto | reference | cycles
@@ -51,6 +55,15 @@ public sealed class AppOptions
             switch (a)
             {
                 case "--demo": o.Demo = true; break;
+                case "--lighting":
+                    var id = Next();
+                    o.Lighting = LightingSource.Available(true, true).FirstOrDefault(x =>
+                        x.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
+                        ?? throw new ArgumentException($"Unknown or unavailable lighting source '{id}'");
+                    break;
+                case "--rotation":
+                    o.Rotation = double.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture);
+                    break;
                 case "--transparent": o.Flags |= RenderFlags.Transparent; break;
                 case "--no-shadows": o.Flags |= RenderFlags.NoShadows; break;
                 case "--mode":
@@ -85,6 +98,14 @@ public sealed class AppOptions
         if (o.Width == 0 || o.Height == 0) throw new ArgumentException("--size must be non-zero");
         if (o.SmokeOutput is { } file && Path.GetExtension(file).ToLowerInvariant() is not (".png" or ".exr"))
             throw new ArgumentException("--smoke expects a .png or .exr path");
+        if (o.Lighting == LightingSource.Rhino && o.Pipe == null)
+            throw new ArgumentException("Rhino sun requires --pipe");
+        if (o.Lighting.Asset != null && o.Backend == RsBackendKind.Reference)
+            throw new ArgumentException("Panoramas require Cycles");
+        if (!double.IsFinite(o.Rotation) || o.Rotation is < 0 or > 360 || (o.Rotation != 0 && o.Lighting.Asset == null))
+            throw new ArgumentException("Use --rotation 0 to 360 with a panorama");
+        if (o.Lighting != LightingSource.Local && o.Mode is ViewMode.Muted or ViewMode.Line)
+            throw new ArgumentException("Lighting selection applies to Photo, Clay and Paper");
         return o;
     }
 }

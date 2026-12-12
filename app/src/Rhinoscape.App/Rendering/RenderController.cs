@@ -36,7 +36,7 @@ public sealed class RenderController : IRenderHost, IDisposable
     private EnvironmentData? _environment;
     private double? _aspect;
     private CameraData? _pendingCamera;
-    private EnvironmentData? _pendingEnvironment;
+    private (EnvironmentData Light, bool FollowSun)? _pendingEnvironment;
     private LookData? _pendingLook;
     private volatile bool _restartPending;
     private RenderParams _options = new(ViewMode.Photo, 256, 1.0);
@@ -110,10 +110,24 @@ public sealed class RenderController : IRenderHost, IDisposable
 
     // ---- IRenderHost ----
 
-    public void SetEnvironment(EnvironmentData environment)
+    public void SetEnvironment(EnvironmentData environment, bool followRhinoSun = false)
     {
-        _environment = environment;
-        _pendingEnvironment = environment;
+        // Before the first snapshot the pipe must already know the selected light.
+        if (_remote != null && !_hasScene && Monitor.TryEnter(_sceneLock))
+        {
+            try
+            {
+                if (!_hasScene)
+                {
+                    _environment = environment;
+                    _remote.FollowRhinoSun = followRhinoSun;
+                    _pendingEnvironment = null;
+                    return;
+                }
+            }
+            finally { Monitor.Exit(_sceneLock); }
+        }
+        _pendingEnvironment = (environment, followRhinoSun);
     }
 
     public void SetCameraLocked(bool locked)
@@ -233,7 +247,17 @@ public sealed class RenderController : IRenderHost, IDisposable
                 _remote?.NoteAppliedCamera(cam);
                 _pendingCamera = null;
             }
-            if (_pendingEnvironment is { } env) { _sink.SetEnvironment(env); _pendingEnvironment = null; }
+            if (_pendingEnvironment is { } env)
+            {
+                _environment = env.Light;
+                if (_remote == null) _sink.SetEnvironment(env.Light);
+                else
+                {
+                    _remote.FollowRhinoSun = env.FollowSun;
+                    _remote.ApplyLighting();
+                }
+                _pendingEnvironment = null;
+            }
             // Demo revisions are ours to count; when connected they belong to Rhino,
             // so a local edit re-commits the current revision.
             ulong rev = _remote is null ? Volatile.Read(ref _revision) + 1 : Volatile.Read(ref _revision);

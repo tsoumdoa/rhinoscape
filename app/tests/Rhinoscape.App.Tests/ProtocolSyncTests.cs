@@ -207,6 +207,65 @@ public class ProtocolSyncTests
     }
 
     [Fact]
+    public void Following_the_sun_applies_committed_edits_and_discards_stale_or_unusable_lighting()
+    {
+        var rec = new Recorder();
+        var fallback = Presets.Default.Environment(12);
+        var sink = new ProtocolSceneSink(rec) { EnvironmentProvider = () => fallback, FollowRhinoSun = true };
+        var morning = new P.EnvironmentMessage { Kind = P.EnvironmentKind.SunSky,
+            SunDirection = new(3, 0, 4), SunStrength = 1.5f, SunAngleDeg = .53f };
+        sink.Clear();
+        sink.SetEnvironment(morning);
+        Assert.Null(sink.RemoteEnvironment);
+        sink.Commit(1);
+        Assert.Same(morning, sink.RemoteEnvironment);
+        Assert.Equal(.6, sink.AppliedEnvironment!.SunDirection.X, 6);
+        Assert.Equal(.8, sink.AppliedEnvironment.SunDirection.Z, 6);
+        Assert.Equal(1.5f, sink.AppliedEnvironment.SunStrength);
+        rec.Calls.Clear();
+        sink.SetCamera(Camera(3));
+        sink.Commit(2);
+        Assert.DoesNotContain("env SunSky", rec.Calls);
+        sink.SetEnvironment(new P.EnvironmentMessage { Kind = P.EnvironmentKind.Uniform, SunStrength = 10 });
+        sink.Commit(3);
+        Assert.Equal(EnvironmentKind.Uniform, sink.AppliedEnvironment.Kind);
+        Assert.Equal(0, sink.AppliedEnvironment.SunStrength);
+        sink.SetEnvironment(new P.EnvironmentMessage { Kind = P.EnvironmentKind.Hdri, HdriPath = "ignored.hdr" });
+        sink.Commit(4);
+        Assert.Equal(fallback, sink.AppliedEnvironment);
+        sink.SetEnvironment(new P.EnvironmentMessage { Kind = P.EnvironmentKind.SunSky, SunStrength = float.NaN });
+        sink.Commit(5);
+        Assert.Equal(fallback, sink.AppliedEnvironment);
+        sink.SetEnvironment(morning);
+        sink.Commit(6);
+        sink.Clear();
+        sink.Commit(7);
+        Assert.Null(sink.RemoteEnvironment);
+        Assert.Equal(fallback, sink.AppliedEnvironment);
+    }
+
+    [Fact]
+    public void Local_light_can_switch_to_latest_sun_without_another_rhino_edit()
+    {
+        var rec = new Recorder();
+        var local = Presets.MorningSun.Environment(8);
+        var sink = new ProtocolSceneSink(rec) { EnvironmentProvider = () => local };
+        sink.Clear();
+        sink.Commit(1);
+        var sun = new P.EnvironmentMessage { Kind = P.EnvironmentKind.SunSky, SunStrength = 4 };
+        sink.SetEnvironment(sun);
+        sink.Commit(2);
+        Assert.Equal(local, sink.AppliedEnvironment);
+        sink.FollowRhinoSun = true;
+        sink.ApplyLighting();
+        Assert.Equal(4f, sink.AppliedEnvironment!.SunStrength);
+        rec.FailCommit = true;
+        sink.SetEnvironment(new P.EnvironmentMessage { Kind = P.EnvironmentKind.Uniform });
+        Assert.Throws<CoreException>(() => sink.Commit(3));
+        Assert.Same(sun, sink.RemoteEnvironment);
+    }
+
+    [Fact]
     public void Edits_are_buffered_until_commit_and_snapshots_reapply_app_light_and_camera()
     {
         var rec = new Recorder();

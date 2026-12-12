@@ -74,7 +74,9 @@ public static class SmokeRunner
             var tScene = Stopwatch.StartNew();
             var preset = Presets.Default;
             var sink = new CoreSceneSink(session);
-            DemoScene.Build(sink, new OrbitCamera().ToCameraData(), preset.Environment(preset.DefaultHour));
+            if (o.Lighting.Asset != null && info.Backend != RsBackendKind.Cycles)
+                throw new InvalidOperationException("Panoramas require Cycles.");
+            DemoScene.Build(sink, new OrbitCamera().ToCameraData(), o.Lighting.Resolve(preset, preset.DefaultHour, o.Rotation));
             session.SetLook(Presets.ComposeLook(preset, o.Mode, 0).ToNative());
             sink.Commit(revision);
             double sceneMs = tScene.Elapsed.TotalMilliseconds;

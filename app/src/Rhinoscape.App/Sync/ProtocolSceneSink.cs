@@ -14,9 +14,7 @@ namespace Rhinoscape.App.Sync;
 /// which discards its state and sends RequestSnapshot; until that snapshot lands
 /// <see cref="NeedsSnapshot"/> is set and the UI holds back its own commits.
 ///
-/// Policies (M0):
-/// - Environment: the app's preset + time of day own the light. Rhino's Environment
-///   is kept in <see cref="RemoteEnvironment"/> but not applied.
+/// - Environment: follow the document sun on request. Otherwise use the local lighting.
 /// - Camera lock: Rhino cameras are recorded but not applied; geometry still is.
 /// - Layer visibility: never used to hide instances (layers go to the core as visible).
 /// - Snapshot Clear resets the core's camera and environment. The app environment is
@@ -29,6 +27,7 @@ public sealed class ProtocolSceneSink : P.ISceneSink
     private readonly List<Action> _ops = new();
     private bool _batchHasClear;
     private CameraData? _batchCamera;
+    private P.EnvironmentMessage? _batchEnvironment;
     private volatile bool _cameraLocked;
     private volatile bool _needsSnapshot;
 
@@ -43,6 +42,8 @@ public sealed class ProtocolSceneSink : P.ISceneSink
 
     /// <summary>The app-owned environment, re-applied after every snapshot Clear.</summary>
     public Func<EnvironmentData>? EnvironmentProvider { get; set; }
+    public bool FollowRhinoSun { get; set; }
+    public EnvironmentData? AppliedEnvironment { get; private set; }
 
     public bool CameraLocked { get => _cameraLocked; set => _cameraLocked = value; }
 
@@ -77,6 +78,7 @@ public sealed class ProtocolSceneSink : P.ISceneSink
     {
         _ops.Clear(); // anything left from an aborted batch is void
         _batchCamera = null;
+        _batchEnvironment = null;
         _batchHasClear = true;
         _ops.Add(_target.Clear);
     }
@@ -134,7 +136,36 @@ public sealed class ProtocolSceneSink : P.ISceneSink
         }
     }
 
-    public void SetEnvironment(P.EnvironmentMessage environment) => RemoteEnvironment = environment;
+    public void SetEnvironment(P.EnvironmentMessage environment) => _batchEnvironment = environment;
+
+    // Called under SceneLock for snapshots, sun changes and local lighting switches.
+    private EnvironmentData? ResolveEnvironment(P.EnvironmentMessage? remote)
+    {
+        if (FollowRhinoSun && remote is { Kind: P.EnvironmentKind.Uniform or P.EnvironmentKind.SunSky })
+        {
+            var sun = V(remote.SunDirection);
+            var sky = remote.SkyColor;
+            if (double.IsFinite(sun.Length) && sun.Length > 1e-8 &&
+                float.IsFinite(sky.R) && float.IsFinite(sky.G) && float.IsFinite(sky.B) &&
+                float.IsFinite(remote.Strength) && float.IsFinite(remote.SunStrength) && float.IsFinite(remote.SunAngleDeg))
+            {
+                bool enabled = remote.Kind == P.EnvironmentKind.SunSky;
+                return new(enabled ? EnvironmentKind.SunSky : EnvironmentKind.Uniform, C(sky),
+                    Math.Max(0, remote.Strength), sun.Normalized(), enabled ? Math.Max(0, remote.SunStrength) : 0,
+                    Math.Clamp(remote.SunAngleDeg, 0, 180));
+            }
+        }
+        return EnvironmentProvider?.Invoke();
+    }
+
+    internal void ApplyLighting()
+    {
+        if (ResolveEnvironment(RemoteEnvironment) is { } env)
+        {
+            _target.SetEnvironment(env);
+            AppliedEnvironment = env;
+        }
+    }
 
     public void Commit(ulong revision)
     {
@@ -142,10 +173,16 @@ public sealed class ProtocolSceneSink : P.ISceneSink
         bool resetAspect = false;
         lock (SceneLock)
         {
+            var previousLight = AppliedEnvironment;
             try
             {
                 foreach (var op in _ops) op();
-                if (snapshot && EnvironmentProvider is { } env) _target.SetEnvironment(env());
+                var remote = _batchEnvironment ?? (snapshot ? null : RemoteEnvironment);
+                if (snapshot || (FollowRhinoSun && _batchEnvironment != null))
+                {
+                    AppliedEnvironment = ResolveEnvironment(remote);
+                    if (AppliedEnvironment != null) _target.SetEnvironment(AppliedEnvironment);
+                }
                 if (_cameraLocked)
                 {
                     // Locked: the frozen camera survives a snapshot (Clear reset the core's).
@@ -163,11 +200,13 @@ public sealed class ProtocolSceneSink : P.ISceneSink
                 }
                 Committing?.Invoke(revision, Stopwatch.GetTimestamp(), snapshot);
                 _target.Commit(revision);
+                RemoteEnvironment = remote;
                 Commits++;
                 _needsSnapshot = false;
             }
             catch
             {
+                AppliedEnvironment = previousLight;
                 FailedCommits++;
                 _needsSnapshot = true;
                 throw; // SceneReceiver turns this into RequestSnapshot
@@ -176,6 +215,7 @@ public sealed class ProtocolSceneSink : P.ISceneSink
             {
                 _ops.Clear();
                 _batchCamera = null;
+                _batchEnvironment = null;
                 _batchHasClear = false;
             }
         }

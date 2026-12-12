@@ -370,6 +370,7 @@ How it is organised
   SOURCES.txt        where every file here came from, with its SHA-256
   paper001.txt       ambientCG Paper 001, embedded in the core (CC0 1.0).
                      Staged from assets/ by the Windows app build.
+  environments.txt   Poly Haven HDRIs (CC0 1.0), authors and asset hashes.
   managed/<id>/      .NET assemblies and their native helpers (app only)
   native/<id>/       the native render core: Cycles and the libraries it uses
 
@@ -548,11 +549,23 @@ def check(build_dir: Path) -> int:
         file = shipped / rel
         if not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest() != digest:
             errors.append(f"Missing or modified notice {rel}")
-    for rel, source in (("index.txt", OUT), ("SOURCES.txt", OUT), ("paper001.txt", REPO / "assets")):
+    for rel, source in (("index.txt", OUT), ("SOURCES.txt", OUT), ("paper001.txt", REPO / "assets"),
+                        ("environments.txt", REPO / "assets")):
         file = shipped / rel
         if not file.is_file() or file.read_bytes() != (source / rel).read_bytes():
             errors.append(f"Missing or outdated {rel}")
-    known = {c["id"] for c in COMPONENTS} | {"own"}
+    panoramas = {}
+    for line in (REPO / "assets" / "environments.txt").read_text(encoding="utf-8").splitlines():
+        match = re.fullmatch(r"([a-f0-9]{64})  ([a-z0-9_]+\.hdr)", line)
+        if match:
+            panoramas["Environments/" + match[2]] = match[1]
+    if not panoramas:
+        errors.append("Missing environment inventory")
+    for path, digest in panoramas.items():
+        asset = build_dir / path
+        if not asset.is_file() or hashlib.sha256(asset.read_bytes()).hexdigest() != digest:
+            errors.append(f"Missing or modified environment {path}")
+    known = {c["id"] for c in COMPONENTS} | {"own", "polyhaven"}
     unmapped = []
     for p in sorted(build_dir.rglob("*")):
         if not p.is_file():
@@ -563,6 +576,8 @@ def check(build_dir: Path) -> int:
         ids = next((ids for pat, ids in SHIP_MAP if fnmatch.fnmatch(rel, pat)), None)
         if ids is None and rel in runtime:
             ids = ["dotnet-apphost"]
+        if rel in panoramas:
+            ids = ["polyhaven"]
         if ids is None:
             unmapped.append(rel)
             continue

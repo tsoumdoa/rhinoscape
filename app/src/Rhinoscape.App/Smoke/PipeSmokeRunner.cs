@@ -38,10 +38,13 @@ public static class PipeSmokeRunner
             var info = session.GetInfo();
             Console.WriteLine($"smoke: session {info.Backend} on {info.Device} '{info.DeviceName}', denoise {info.Denoiser}");
 
+            if (o.Lighting.Asset != null && info.Backend != RsBackendKind.Cycles)
+                throw new InvalidOperationException("Panoramas require Cycles.");
             var preset = Presets.Default;
             var remote = new ProtocolSceneSink(new CoreSceneSink(session))
             {
-                EnvironmentProvider = () => preset.Environment(preset.DefaultHour),
+                EnvironmentProvider = () => o.Lighting.Resolve(preset, preset.DefaultHour, o.Rotation),
+                FollowRhinoSun = o.Lighting == LightingSource.Rhino,
             };
             session.SetLook(Presets.ComposeLook(preset, o.Mode, 0).ToNative());
 

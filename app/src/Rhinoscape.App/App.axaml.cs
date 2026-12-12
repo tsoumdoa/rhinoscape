@@ -84,9 +84,15 @@ public partial class App : Application
                 else if (vm.StatusMessage == lastRenderError) vm.StatusMessage = null;
             };
             vm.SelectedMode = o.Mode;
+            if (vm.LightingSources.Contains(o.Lighting)) vm.Lighting = o.Lighting;
+            else vm.StatusMessage = "Requested lighting is unavailable. Using preset lighting.";
+            vm.Rotation = o.Rotation;
             vm.Shadows = !o.Flags.HasFlag(RenderFlags.NoShadows);
             vm.TransparentBackground = o.Flags.HasFlag(RenderFlags.Transparent);
             var diagram = Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM");
+            if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null &&
+                Environment.GetEnvironmentVariable("RS_SMOKE_SUN") == "1")
+                vm.Lighting = LightingSource.Rhino;
             if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null && diagram is "Clay" or "Line" or "Paper" or "Muted")
             {
                 vm.SelectedMode = Enum.Parse<ViewMode>(diagram);

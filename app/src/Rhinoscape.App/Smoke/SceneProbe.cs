@@ -25,7 +25,7 @@ internal sealed class SceneProbe(ISceneSink target) : ISceneSink
 
     // Mesh IDs are content hashes. Dense object, layer and material indices
     // can differ between sessions. Resolve them before comparing references.
-    internal Summary Describe()
+    internal Summary Describe(bool includeEnvironment = true)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var indices = new Dictionary<uint, uint>();
@@ -51,7 +51,7 @@ internal sealed class SceneProbe(ISceneSink target) : ISceneSink
                     && _scene.Meshes[item.MeshId].Uvs is { Length: > 0 }) mapped++;
             }
         }
-        if (_scene.Environment is { } env) hash.AppendData(MessageCodec.EncodePayload(env));
+        if (includeEnvironment && _scene.Environment is { } env) hash.AppendData(MessageCodec.EncodePayload(env));
         return new Summary(Convert.ToHexString(hash.GetHashAndReset()), _scene.Instances.Count, meshes.Count,
             meshes.Sum(id => _scene.Meshes[id].Indices.Length / 3), mapped, transmissive);
     }

@@ -27,9 +27,20 @@
           <TextBlock Classes="caption" Text="Overcast" IsVisible="{Binding IsMuted}" />
           <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RsMutedTextBrush}"
                      Text="Muted keeps the original materials under soft light with reduced saturation." IsVisible="{Binding IsMuted}" />
-          <TextBlock Classes="caption" Text="Preset" IsVisible="{Binding UsesLighting}" />
+          <TextBlock Classes="caption" Text="Lighting" IsVisible="{Binding ShowLightingPicker}" />
+          <ComboBox ItemsSource="{Binding LightingSources}" SelectedItem="{Binding Lighting}"
+                    HorizontalAlignment="Stretch" IsVisible="{Binding ShowLightingPicker}" />
+          <TextBlock FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{StaticResource RsMutedTextBrush}"
+                     Text="Adjust the sun in Rhino. Turning it off gives an even sky. If no sun data arrives, the app uses Overcast soft." IsVisible="{Binding ShowSun}" />
+          <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding ShowRotation}">
+            <TextBlock Classes="caption" Text="Rotation" />
+            <TextBlock Grid.Column="1" Classes="value" Margin="0,14,0,6" Text="{Binding RotationText}" />
+          </Grid>
+          <Slider Minimum="0" Maximum="360" Value="{Binding Rotation}" IsVisible="{Binding ShowRotation}"
+                  TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="15" Margin="0,-10,0,0" />
+          <TextBlock Classes="caption" Text="Preset" IsVisible="{Binding ShowPresets}" />
           <ListBox Classes="tiles" ItemsSource="{Binding PresetItems}" SelectedItem="{Binding SelectedPresetItem}"
-                   IsVisible="{Binding UsesLighting}">
+                   IsVisible="{Binding ShowPresets}">
             <ListBox.ItemsPanel>
               <ItemsPanelTemplate><UniformGrid Columns="2" /></ItemsPanelTemplate>
             </ListBox.ItemsPanel>
@@ -43,11 +54,11 @@
             </ListBox.ItemTemplate>
           </ListBox>
 
-          <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding UsesLighting}">
+          <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding ShowPresets}">
             <TextBlock Classes="caption" Text="Time of day" />
             <TextBlock Grid.Column="1" Classes="value" Margin="0,14,0,6" Text="{Binding TimeOfDayText}" />
           </Grid>
-          <Slider Minimum="{Binding MinHour}" Maximum="{Binding MaxHour}" Value="{Binding TimeOfDay}" IsVisible="{Binding UsesLighting}"
+          <Slider Minimum="{Binding MinHour}" Maximum="{Binding MaxHour}" Value="{Binding TimeOfDay}" IsVisible="{Binding ShowPresets}"
                   SmallChange="0.25" LargeChange="1" Margin="0,-10,0,0" />
 
           <Grid ColumnDefinitions="*,Auto">

@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory)][string]$House,
     [string]$Tower,
     [string]$PackageVerificationDir,
-    [ValidateSet('interior','exterior','section','sync','all','diagrams')][string]$Case = 'all',
+    [ValidateSet('interior','exterior','section','sync','all','diagrams','sun')][string]$Case = 'all',
     [string]$Rhino = 'C:\Program Files\Rhino 8\System\Rhino.exe'
 )
 $ErrorActionPreference = 'Stop'
@@ -38,6 +38,7 @@ $exe = "$work\app\Rhinoscape.App.exe"
 $environment = @{
     RS_M0_DIR = $work
     RS_SMOKE_RHP = $plugin
+    RS_SMOKE_SUN = if ($Case -eq 'sun') { '1' } else { '0' }
     RHINOSCAPE_APP_PATH = $exe
     RHINOSCAPE_CORE_DIR = "$work\app"
 }
@@ -64,6 +65,7 @@ $fixtures = switch ($Case) {
     'all' { 'interior','exterior','section' }
     'sync' { 'exterior','interior' }
     'diagrams' { 'section' }
+    'sun' { 'section' }
     default { $Case }
 }
 foreach ($kind in $fixtures) {
@@ -71,7 +73,14 @@ foreach ($kind in $fixtures) {
     Add-RhinoCommand "_-Open $work\$inputFile.3dm"
     Add-Step "prepare $kind"
 }
-if ($Case -eq 'diagrams') {
+if ($Case -eq 'sun') {
+    Add-Load section section morning
+    foreach ($label in 'evening','dim','disabled','restored') {
+        Add-Step "sun $label"
+        Add-Update $label
+    }
+    Add-RhinoCommand '_RhinoscapeClose'
+} elseif ($Case -eq 'diagrams') {
     foreach ($mode in 'Clay','Line','Paper','Muted') {
         Add-Load section section $mode
         Add-RhinoCommand '_RhinoscapeClose'

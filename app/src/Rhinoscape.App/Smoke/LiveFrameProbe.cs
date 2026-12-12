@@ -13,7 +13,7 @@ namespace Rhinoscape.App.Smoke;
 internal static class LiveFrameProbe
 {
     private sealed record Commit(long Timestamp, SceneProbe.Summary Scene, CameraData? AppliedCamera,
-                                 double? FrustumAspect, long CamerasApplied);
+                                 double? FrustumAspect, long CamerasApplied, EnvironmentData? Light);
 
     public static SceneProbe Attach(RenderController renderer, string directory)
     {
@@ -21,10 +21,12 @@ internal static class LiveFrameProbe
         if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null)
             renderer.BenchmarkViewport = new Avalonia.Size(1280, 720);
         var commits = new ConcurrentDictionary<ulong, Commit>();
+        // The sun case compares a fixed model while varying only the environment.
+        bool compareLight = Environment.GetEnvironmentVariable("RS_SMOKE_SUN") != "1";
         float[]? depth = null;
         renderer.Remote!.Committing += (revision, ticks, _) =>
-            commits[revision] = new(ticks, probe.Describe(), renderer.Remote.AppliedCamera,
-                                    renderer.Remote.FrustumAspect, renderer.Remote.CamerasApplied);
+            commits[revision] = new(ticks, probe.Describe(compareLight), renderer.Remote.AppliedCamera,
+                                    renderer.Remote.FrustumAspect, renderer.Remote.CamerasApplied, renderer.Remote.AppliedEnvironment);
         renderer.FrameUpdated += (image, frame) =>
         {
             if (frame.denoised == 0 || !commits.TryRemove(frame.scene_revision, out var commit)) return;
@@ -46,7 +48,7 @@ internal static class LiveFrameProbe
             File.WriteAllText(prefix + ".json", JsonSerializer.Serialize(new
             {
                 process.Id, process.PeakWorkingSet64, commit.Scene, commit.AppliedCamera,
-                commit.FrustumAspect, renderer.Remote.FailedCommits, commit.CamerasApplied,
+                commit.FrustumAspect, renderer.Remote.FailedCommits, commit.CamerasApplied, commit.Light,
             }));
             File.AppendAllText(Path.Combine(directory, "cameras.log"),
                 $"r{frame.scene_revision} peakWorkingSet={process.PeakWorkingSet64} {commit.AppliedCamera}\n");

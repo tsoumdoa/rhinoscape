@@ -18,7 +18,12 @@ public class MainViewModelTests
 
         public event Action<IImage, rs_frame_info>? FrameUpdated { add { } remove { } }
         public SessionInfo? SessionInfo => new(RsBackendKind.Reference, RsDeviceKind.Cpu, "Test CPU", RsDenoiserDevice.Off);
-        public void SetEnvironment(EnvironmentData environment) => Environments.Add(environment);
+        public bool FollowSun { get; private set; }
+        public void SetEnvironment(EnvironmentData environment, bool followRhinoSun = false)
+        {
+            Environments.Add(environment);
+            FollowSun = followRhinoSun;
+        }
         public void SetLook(LookData look) => Looks.Add(look);
         public void SetRenderOptions(RenderParams options) => Options.Add(options);
         public void SetViewportSize(double width, double height) { }
@@ -37,6 +42,55 @@ public class MainViewModelTests
         var vm = new MainViewModel(host, SyncStatus.Demo);
         vm.Initialize();
         return (vm, host);
+    }
+
+    [Fact]
+    public void Lighting_sources_preserve_local_time_exposure_and_rotation()
+    {
+        var host = new FakeHost();
+        var vm = new MainViewModel(host, SyncStatus.Connected);
+        vm.Initialize();
+        Assert.Contains(LightingSource.Rhino, vm.LightingSources);
+        Assert.DoesNotContain(LightingSource.Rhino, Create().Vm.LightingSources);
+        Assert.DoesNotContain(vm.LightingSources, s => s.Asset != null); // reference only
+        vm.SelectedPresetItem = vm.PresetItems.Single(p => p.Preset == Presets.GoldenHour);
+        vm.TimeOfDay = 17;
+        vm.ExposureEv = 1.25;
+        vm.Lighting = LightingSource.Rhino;
+        Assert.True(host.FollowSun);
+        Assert.True(vm.ShowSun);
+        Assert.False(vm.ShowPresets);
+        vm.Lighting = LightingSource.Panoramas[0];
+        vm.Rotation = 125;
+        Assert.False(host.FollowSun);
+        Assert.True(vm.ShowRotation);
+        Assert.Equal(125f, host.Environments[^1].HdriRotationDeg);
+        vm.SelectedMode = ViewMode.Muted;
+        Assert.False(vm.ShowRotation);
+        vm.SelectedMode = ViewMode.Paper;
+        Assert.True(vm.ShowRotation);
+        vm.Lighting = LightingSource.Local;
+        Assert.True(vm.ShowPresets);
+        Assert.Equal(17, vm.TimeOfDay);
+        Assert.Equal(1.25, vm.ExposureEv);
+        Assert.Equal(Presets.GoldenHour.Environment(17), host.Environments[^1]);
+    }
+
+    [Fact]
+    public void Bundled_environments_are_available_to_cycles_and_cli()
+    {
+        Assert.Equal(6, LightingSource.Panoramas.Count);
+        foreach (var item in LightingSource.Panoramas)
+        {
+            var parsed = AppOptions.Parse(["--rotation", "90", "--lighting", item.Id]);
+            Assert.Equal(item, parsed.Lighting);
+            Assert.Equal(90, parsed.Rotation);
+            Assert.True(File.Exists(item.PathOnDisk));
+        }
+        Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--lighting", "rhino"]));
+        Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--lighting", "sunset", "--rotation", "NaN"]));
+        Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--lighting", "studio", "--backend", "reference"]));
+        Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--lighting", "cloudy", "--mode", "line"]));
     }
 
     [Fact]

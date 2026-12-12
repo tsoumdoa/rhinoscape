@@ -24,7 +24,7 @@ def close(a, b):
 def verify(root, case):
     host = json.loads((root / "host.json").read_text())
     require(host["driver"] and host["rhino"].startswith("8."), "Missing driver or wrong Rhino version")
-    fixtures = list(CAMERAS) if case == "all" else ([] if case in ("sync", "diagrams") else [case])
+    fixtures = list(CAMERAS) if case == "all" else ([] if case in ("sync", "diagrams", "sun") else [case])
     labels = []
     for name in fixtures:
         labels.extend([name] + [f"{name}-{n}" for n in range(1, 21)])
@@ -34,6 +34,8 @@ def verify(root, case):
         labels.extend(SYNC)
     if case == "diagrams":
         labels.extend(["Clay", "Line", "Paper", "Muted"])
+    if case == "sun":
+        labels.extend(["morning", "evening", "dim", "disabled", "restored"])
     data = [json.loads(line) for line in (root / "results.jsonl").read_text().splitlines()]
     require([r["label"] for r in data] == labels, "Missing, duplicate or out-of-order captures")
     rows = {r["label"]: r for r in data}
@@ -83,6 +85,27 @@ def verify(root, case):
                         export_bytes=(root / (row["frame"] + "-large.png")).stat().st_size)
             for label, row in rows.items()
         }
+    if case == "sun":
+        summary["sun"] = {}
+        for label, expected in zip(labels, [3, 3, .75, 0, 3]):
+            row = rows[label]
+            light = row["Light"]
+            require(row["Id"] == rows["morning"]["Id"] and row["Scene"] == rows["morning"]["Scene"]
+                    and close(row["AppliedCamera"], rows["morning"]["AppliedCamera"]), f"{label}: scene changed")
+            require(light["Kind"] == int(expected > 0) and close(light["SunStrength"], expected),
+                    f"{label}: incorrect light {light}")
+            direction = json.loads((root / f"sun-{label}.json").read_text())
+            if expected:
+                require(all(close(light["SunDirection"][k], direction[k]) for k in "XYZ"),
+                        f"{label}: incorrect direction {light}")
+            summary["sun"][label] = dict(strength=light["SunStrength"], ms=row["ms"],
+                                        direction=direction if expected else None)
+        require(summary["sun"]["morning"]["direction"]["X"] > .8 and
+                summary["sun"]["evening"]["direction"]["X"] < -.8, "Sun did not reverse direction")
+        require(len({images[k] for k in labels[:4]}) == 4,
+                "Lighting changes did not affect the render")
+        require(close(summary["sun"]["morning"]["direction"], summary["sun"]["restored"]["direction"]),
+                "Sun did not return to its original direction")
     # Check every scene and recovery pair even if a launch was slow.
     timing_errors = []
     for name in fixtures:
@@ -149,7 +172,7 @@ def verify(root, case):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("--case", default="all", choices=[*CAMERAS, "all", "sync", "diagrams"])
+    parser.add_argument("--case", default="all", choices=[*CAMERAS, "all", "sync", "diagrams", "sun"])
     args = parser.parse_args()
     result = verify(args.root, args.case)
     (args.root / "summary.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

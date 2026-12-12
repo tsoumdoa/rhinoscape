@@ -44,7 +44,7 @@ public interface IRenderHost
     SessionInfo? SessionInfo { get; }
 
     /// <summary>Environment changes restart rendering (they are scene edits, committed with a new revision).</summary>
-    void SetEnvironment(EnvironmentData environment);
+    void SetEnvironment(EnvironmentData environment, bool followRhinoSun = false);
 
     /// <summary>Look changes never restart rendering.</summary>
     void SetLook(LookData look);

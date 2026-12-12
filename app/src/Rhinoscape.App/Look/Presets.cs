@@ -33,8 +33,8 @@ public sealed record LookData(
 
 /// <summary>
 /// A preset sets light and look together (design doc, "Look pipeline and
-/// presets"); the user then only adjusts time of day and exposure. No HDRIs
-/// ship yet. Overcast uses the physical sky without direct sunlight so
+/// presets"); the user then only adjusts time of day and exposure.
+/// Overcast uses the physical sky without direct sunlight so
 /// untextured faces have shading even in a model without a ground plane.
 /// White balance: the K value of the light being neutralised, so values above
 /// 6500 warm the image (Lightroom convention) — to be confirmed with the core.

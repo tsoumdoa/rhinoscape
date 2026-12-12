@@ -48,6 +48,8 @@ public partial class MainViewModel : ObservableObject
         _timeOfDay = Presets.Default.DefaultHour;
 
         var info = host?.SessionInfo;
+        LightingSources = LightingSource.Available(syncStatus is SyncStatus.Connecting or SyncStatus.Connected,
+            info?.Backend == RsBackendKind.Cycles).ToArray();
         RenderDevice = info is null ? "No core loaded" : $"{info.DeviceName} ({info.Device}, {info.Backend})";
         DenoiseDevice = info is null ? "–" : info.Denoiser.ToString();
 
@@ -61,6 +63,14 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty] private ViewMode _selectedMode = ViewMode.Photo;
     public bool UsesLighting => SelectedMode is not (ViewMode.Line or ViewMode.Muted);
+    public IReadOnlyList<LightingSource> LightingSources { get; }
+    [ObservableProperty] private LightingSource _lighting = LightingSource.Local;
+    [ObservableProperty] private double _rotation;
+    public string RotationText => $"{Rotation:0}°";
+    public bool ShowLightingPicker => UsesLighting && LightingSources.Count > 1;
+    public bool ShowPresets => UsesLighting && Lighting == LightingSource.Local;
+    public bool ShowSun => UsesLighting && Lighting == LightingSource.Rhino;
+    public bool ShowRotation => UsesLighting && Lighting.Asset != null;
     public bool IsLine => SelectedMode == ViewMode.Line;
     public bool IsMuted => SelectedMode == ViewMode.Muted;
     [ObservableProperty] private bool _transparentBackground;
@@ -175,10 +185,32 @@ public partial class MainViewModel : ObservableObject
     partial void OnSelectedModeChanged(ViewMode value)
     {
         OnPropertyChanged(nameof(UsesLighting));
+        NotifyLighting();
         OnPropertyChanged(nameof(IsLine));
         OnPropertyChanged(nameof(IsMuted));
         PushRenderOptions();
         PushLook();
+    }
+
+    private void NotifyLighting()
+    {
+        OnPropertyChanged(nameof(ShowLightingPicker));
+        OnPropertyChanged(nameof(ShowPresets));
+        OnPropertyChanged(nameof(ShowSun));
+        OnPropertyChanged(nameof(ShowRotation));
+    }
+
+    partial void OnLightingChanged(LightingSource value)
+    {
+        NotifyLighting();
+        PushEnvironment();
+        PushLook();
+    }
+
+    partial void OnRotationChanged(double value)
+    {
+        OnPropertyChanged(nameof(RotationText));
+        if (Lighting.Asset != null) PushEnvironment();
     }
 
     partial void OnMaxSamplesChanged(decimal? value) => PushRenderOptions();
@@ -199,8 +231,10 @@ public partial class MainViewModel : ObservableObject
         Math.Clamp(ResolutionScale, 0.1, 4), (TransparentBackground ? RenderFlags.Transparent : 0) |
         (Shadows ? 0 : RenderFlags.NoShadows));
 
-    private void PushEnvironment() => _host?.SetEnvironment(SelectedPreset.Environment(TimeOfDay));
-    private void PushLook() => _host?.SetLook(Presets.ComposeLook(SelectedPreset, SelectedMode, ExposureEv));
+    private void PushEnvironment() => _host?.SetEnvironment(Lighting.Resolve(SelectedPreset, TimeOfDay, Rotation),
+        Lighting == LightingSource.Rhino);
+    private void PushLook() => _host?.SetLook(Presets.ComposeLook(
+        Lighting == LightingSource.Local ? SelectedPreset : Presets.Default, SelectedMode, ExposureEv));
     private void PushRenderOptions() => _host?.SetRenderOptions(CurrentRenderOptions);
 
     // ---- commands ----

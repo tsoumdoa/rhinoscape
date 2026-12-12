@@ -9,3 +9,4 @@
 *.3dm binary
 *.patch text eol=lf
 notices/** -text
+notices/index.txt whitespace=cr-at-eol

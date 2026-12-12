@@ -96,6 +96,22 @@ def prepare(doc, scene):
     save(doc, scene)
     doc.Modified = False
 
+def change_sun(doc, label):
+    sun = doc.Lights.Sun
+    sun.ManualControlOn = True
+    sun.North = 90.0
+    sun.Azimuth = 90.0 if label in ("morning", "restored") else 270.0
+    sun.Altitude = 35.0
+    sun.Intensity = 0.25 if label == "dim" else 1.0
+    sun.Enabled = label != "disabled"
+    doc.Views.Redraw()
+    light = doc.Lights.Sun.Light
+    direction = light.Direction
+    direction.Unitize()
+    log("sun %s on=%s direction=%s intensity=%s" % (label, sun.Enabled, direction, sun.Intensity))
+    write("sun-" + label + ".json", json.dumps(dict(
+        X=-direction.X, Y=-direction.Y, Z=-direction.Z)))
+
 def start(folder):
     if folder:
         os.mkdir(path(folder))
@@ -156,6 +172,11 @@ def execute(args):
         if os.path.basename(doc.Path) != scene + ".3dm":
             raise Exception("wrong document " + doc.Path)
         camera(doc, args[2], 0)
+        if env("RS_SMOKE_SUN") == "1":
+            change_sun(doc, "morning")
+    elif op == "sun":
+        start(None)
+        change_sun(doc, scene)
     elif op == "capture":
         capture(scene)
     elif op == "camera":

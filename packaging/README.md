@@ -13,7 +13,7 @@
 ```powershell
 core\build.cmd windows-release-cycles      # native core + HIP kernel, if not built yet
 pwsh -File packaging/build.ps1             # build both packages, then run verify.ps1
-pwsh -File packaging/verify.ps1 -Msi artifacts/packages/rhinoscape-0.0.1-win-x64.msi -Yak (Get-Item artifacts/packages/rhinoscape-0.0.1-rh8_*-win.yak)
+pwsh -File packaging/verify.ps1 -Msi artifacts/packages/rhinoscape-0.0.2-win-x64.msi -Yak (Get-Item artifacts/packages/rhinoscape-0.0.2-rh8_*-win.yak)
 ```
 
 Requirements: PowerShell 7.4+, the .NET 10 SDK, a native core build under `core/build`, and Rhino 8. The script uses only Rhino 8's `System\Yak.exe` and never starts Rhino. The first run downloads the WiX 5 dotnet tool from nuget.org into `%TEMP%\rhinoscape-tools`. Every later run reuses that copy.
@@ -29,7 +29,7 @@ Use `-RequireNotices` for release candidates. It uses Python 3 to check the pack
 - The MSI contains no custom actions, services, `PATH` or environment changes, or file associations. Uninstall removes the installed files and registry values. It deletes each installed folder only when that folder is empty, so it leaves files added later and the folders holding them. `MajorUpgrade` replaces only earlier packages with the same rhinoscape UpgradeCode.
 - The app host uses the Windows GUI subsystem, so neither the shortcut nor the plugin opens a console window. Headless `--smoke` runs still return an exit code. Redirected output still works.
 
-To install for real, run `msiexec /i rhinoscape-0.0.1-win-x64.msi`. Remove it with **Settings > Apps** or `msiexec /x`. Install the plugin by dragging the `.yak` into Rhino 8, or with `yak install <file>`.
+To install for real, run `msiexec /i rhinoscape-0.0.2-win-x64.msi`. Remove it with **Settings > Apps** or `msiexec /x`. Install the plugin by dragging the `.yak` into Rhino 8, or with `yak install <file>`.
 
 ## What verify.ps1 checks
 
