@@ -29,6 +29,16 @@ DEVICE_LINE_RE = re.compile(
     r"Using BVH|error|Error|failed|Failed|not supported|fallback)")
 
 
+def portable_results(results):
+    """Keep host-specific checkout and home paths out of published reports."""
+    report = json.dumps(results, indent=1)
+    for path, label in ((os.path.abspath(os.path.join(HERE, "../..")), "<repo>"),
+                        (os.path.expanduser("~"), "<home>")):
+        for prefix in (path, path.replace(os.sep, "/")):
+            report = report.replace(json.dumps(prefix)[1:-1], label)
+    return report
+
+
 def machine_info(blender):
     info = {"platform": platform.platform(), "cpu_count_logical": psutil.cpu_count(),
             "cpu_count_physical": psutil.cpu_count(logical=False),
@@ -233,7 +243,7 @@ def main():
                 results["finished"] = dt.datetime.now().isoformat(timespec="seconds")
                 os.makedirs(os.path.dirname(os.path.abspath(a.results)), exist_ok=True)
                 with open(a.results, "w", encoding="utf-8") as f:
-                    json.dump(results, f, indent=1)
+                    f.write(portable_results(results))
     return 0
 
 
