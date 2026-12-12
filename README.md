@@ -8,14 +8,16 @@ are pending review.
 
 [Design](docs/design-doc.md) · [Release plan](docs/plan.md) · [Validation report](docs/bench/2026-12-12-photo.md)
 
-**Private Windows 0.1.0 candidate.** [Photo](docs/photo.md) and
+**Windows 0.1.0 beta builds.** [Photo](docs/photo.md) and
 [Clay, Line, Paper and Muted](docs/v0.md) render live in Rhino 8.
 Save the preview, render a larger PNG or export
 a multi-channel OpenEXR. The [Windows packaging guide](packaging/README.md)
 covers the unsigned app installer and Rhino plugin. Review the
 [release blockers](docs/v0.md#before-public-distribution) before sharing binaries.
 
-**Update both packages together.** The plugin and app now speak protocol 2.
+The [single-package beta](packaging/README.md#single-package-yak-beta)
+includes the app and plugin. If using the separate MSI and connector,
+update them together. Both use protocol 2.
 Use [Rhino lighting or six bundled panoramas](docs/lighting.md), apply one of
 [32 materials](docs/library.md), and [save settings per named view](docs/named-views.md).
 

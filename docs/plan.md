@@ -1,8 +1,33 @@
 # Release plan
 
-**Current focus** — make the private Windows candidate dependable in a real
-Rhino project. The version number 0.1.0 identifies a build. It does not
-mean either public milestone has passed.
+**Current focus** — deliver the complete Cycles renderer in one Windows
+Yak package that a tester can install, upgrade and remove in Rhino.
+The [beta build](../packaging/README.md#single-package-yak-beta) also
+offers a smaller CPU preview with simplified materials.
+
+### Windows beta evidence
+
+Both packages built from `90cfc17` were extracted outside the checkout.
+Each launched its own renderer from Rhino 8.36 without path overrides.
+The same house fixture produced 21 distinct frames per package. The CPU
+preview used no denoiser. Cycles used HIP and GPU OIDN on the Radeon 8060S.
+Both met the interior timing targets. Neither run exercised Yak registration
+or an upgrade on a clean machine.
+
+### Next development goal
+
+1. Build OpenImageIO without libheif and test supported textures and HDRIs.
+   Check the Cycles atomic code with upstream or replace the dependency.
+   Ninja recorded 79 inclusions of `third_party/atomic/atomic_ops.h` in
+   the Windows HIP build. Review AMD device code notices and use a clean
+   build path for native dependencies.
+2. Protect saved material maps across Yak upgrades and uninstalls. Reopen
+   a textured project after removing the old package directory and check for
+   missing references.
+3. Sign the Windows binaries. On a clean account, install through Yak, render,
+   export, upgrade and uninstall. Confirm CPU fallback on a non-AMD device.
+
+### Milestones
 
 | Milestone | Decision | Evidence |
 |---|---|---|
