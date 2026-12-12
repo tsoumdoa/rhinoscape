@@ -1,0 +1,18 @@
+---
+name: rhinoscape
+version: '@VERSION@'
+authors:
+- rhinoscape contributors
+description: |
+  Live architectural previews and diagrams for Rhino 8.36+ on Windows x64.
+  Includes the renderer and runtime. Restart Rhino and run RhinoscapeOpen.
+  Use RhinoscapeStatus for diagnostics and RhinoscapeClose to stop.
+
+  This first beta uses a CPU preview tracer. Expect slower convergence, simplified
+  materials and sunlight. No Cycles, GPU acceleration, denoiser, bitmap textures,
+  HDR panoramas or Rhino lamp rendering. Test on copies. Material assignment and
+  saving named-view settings can change the document.
+keywords:
+- render
+- architecture
+- diagram

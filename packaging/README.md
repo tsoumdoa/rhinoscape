@@ -1,4 +1,45 @@
-# Windows v0 packages
+# Windows packaging
+
+## Single-package Yak beta
+
+The beta bundles both Rhino plugin builds, the renderer, assets, notices and
+the .NET runtime. Rhino 8.36 or later on Windows x64 is required. No MSI is
+needed. An explicit AppPath or RHINOSCAPE_APP_PATH still takes precedence.
+
+For a local beta, drag the chosen .yak into Rhino, install and restart Rhino.
+For a published beta, use PackageManager, enable **Include pre-releases**,
+search for **rhinoscape**, install the beta and restart. Run **RhinoscapeOpen**
+on a copy of the model. Use **RhinoscapeStatus** for diagnostics and
+**RhinoscapeClose** before updating or removing the package. Keep copies of
+textures used by saved projects before deleting a package version.
+
+Build either variant in PowerShell 7.4 or later. Each command creates a local
+artifact. It never signs, installs or publishes it.
+
+```powershell
+core\build.cmd windows-release
+pwsh -File packaging/build.ps1 -YakBeta 1 -Reference
+
+core\build.cmd windows-release-cycles
+pwsh -File packaging/build.ps1 -YakBeta 1
+```
+
+- **artifacts/beta/cpu** contains the CPU preview tracer. It renders the
+  live scene with simplified materials and sunlight. No texture sampling,
+  HDR panoramas, document lamps, Cycles or GPU denoising.
+- **artifacts/beta/cycles** is for local evaluation while the native
+  redistribution items in [the plan](../docs/plan.md) remain open.
+
+The two variants have the same package identity. Use only one per release
+number and increment the beta number for subsequent uploads. Keep their
+directories separate. The verifier compares extracted payloads, checks
+the locator and runs the packaged CPU smoke scene. For a live test pass
+the printed verification directory to `tools/m0/run.ps1 -Case interior
+-PackageVerificationDir <directory> -House <model>` and add `-Reference`
+for the CPU variant. The test uses a copy and checks the actual running
+executable without setting app or core overrides.
+
+## Separate MSI and connector
 
 `packaging/build.ps1` builds two local, unsigned packages into `artifacts/packages/`, which git ignores:
 

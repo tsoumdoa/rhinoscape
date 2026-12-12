@@ -240,6 +240,7 @@ public partial class MainViewModel : ObservableObject
     public string ResolutionScaleText => $"{ResolutionScale:0.00}×";
 
     public bool HasCore => _host is not null;
+    public bool IsCpuPreview => _host?.SessionInfo?.Backend == RsBackendKind.Reference;
 
     /// <summary>Pushes the full initial state (default preset, Photo mode) to the renderer.</summary>
     public void Initialize()

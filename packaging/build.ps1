@@ -26,6 +26,9 @@
 #>
 [CmdletBinding()]
 param(
+    # Build one prerelease package instead of the MSI and connector pair.
+    [ValidateRange(1, 65535)][int]$YakBeta,
+    [switch]$Reference,
     [string]$OutDir,
     [string]$WorkDir,
     [string]$ToolsDir = (Join-Path ([IO.Path]::GetTempPath()) 'rhinoscape-tools'),
@@ -45,6 +48,12 @@ Set-StrictMode -Version Latest
 $PSNativeCommandUseErrorActionPreference = $false
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if ($Reference -and !$YakBeta) { throw '-Reference requires -YakBeta.' }
+if ($YakBeta) {
+    if ($SkipVerify -or $SkipSmoke) { throw 'A beta requires verification and a smoke render.' }
+    $RequireNotices = $true
+    if (!$OutDir) { $OutDir = Join-Path $repo 'artifacts\beta' }
+}
 if (-not $OutDir) { $OutDir = Join-Path $repo 'artifacts\packages' }
 if (-not $WorkDir) {
     $WorkDir = Join-Path ([IO.Path]::GetTempPath()) ("rhinoscape-pack\" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -76,6 +85,17 @@ function New-NameGuid([string]$Name) {
 [xml]$props = Get-Content (Join-Path $repo 'Directory.Build.props')
 $version = @($props.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ })[0]
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Version '$version' in Directory.Build.props is not MAJOR.MINOR.PATCH" }
+$publishArgs = @()
+if ($YakBeta) {
+    $version += "-beta.$YakBeta"
+    $native = if ($Reference) { 'release' } else { 'release-cycles' }
+    $core = Join-Path $repo "core/build/$native"
+    $expected = if ($Reference) { 'OFF' } else { 'ON' }
+    if (!(Select-String -LiteralPath "$core/CMakeCache.txt" -Pattern "^RS_WITH_CYCLES:BOOL=$expected$" -Quiet)) {
+        throw "Wrong core build in $core"
+    }
+    $publishArgs = @("-p:RsCoreBuildDir=$core/")
+}
 $commit = (git -C $repo rev-parse --short HEAD 2>$null)
 $dirty = [bool](git -C $repo status --porcelain 2>$null)
 Write-Host "rhinoscape $version (commit $commit$(if ($dirty) { ', working tree has local changes' }))"
@@ -89,7 +109,7 @@ Invoke-Step 'Publish app (self-contained win-x64)' {
     dotnet publish (Join-Path $repo 'app\src\Rhinoscape.App\Rhinoscape.App.csproj') `
         -c Release -r win-x64 --self-contained true `
         --artifacts-path $build -o $appOut -v minimal -nologo `
-        -p:ContinuousIntegrationBuild=true -p:RsGuiHost=true
+        -p:ContinuousIntegrationBuild=true -p:DebugType=None -p:RsGuiHost=true "-p:Version=$version" @publishArgs
 }
 
 $exe = Join-Path $appOut 'Rhinoscape.App.exe'
@@ -97,7 +117,10 @@ foreach ($required in @($exe, (Join-Path $appOut 'rhinoscape_core.dll'), (Join-P
     if (-not (Test-Path $required)) { throw "Publish is missing $required (build core/ first: core\build.cmd windows-release-cycles)" }
 }
 $kernels = @(Get-ChildItem (Join-Path $appOut 'lib') -File -Recurse -ErrorAction SilentlyContinue | Where-Object Name -like 'kernel_*')
-if (-not $kernels -and -not $AllowNoHipKernel) {
+if ($Reference -and ($kernels -or (Test-Path "$appOut/OpenImageIO.dll"))) {
+    throw 'A reference build must not include Cycles dependencies.'
+}
+if (-not $kernels -and -not $AllowNoHipKernel -and -not $Reference) {
     throw 'Publish has no Cycles GPU kernel under lib\ (expected lib\kernel_gfx*.fatbin.zst from a HIP core build). Pass -AllowNoHipKernel for a CPU-only package.'
 }
 
@@ -126,7 +149,7 @@ foreach ($tfm in 'net48', 'net7.0') {
     Invoke-Step "Build plugin ($tfm)" {
         dotnet build (Join-Path $repo 'plugin\src\Rhinoscape.Plugin\Rhinoscape.Plugin.csproj') `
             -c Release -f $tfm --artifacts-path $build -o $o -v minimal -nologo `
-            -p:ContinuousIntegrationBuild=true -p:IncludeSourceRevisionInInformationalVersion=false
+            -p:ContinuousIntegrationBuild=true -p:DebugType=None -p:IncludeSourceRevisionInInformationalVersion=false "-p:Version=$version"
     }
     $dst = Join-Path $yakStage $tfm
     New-Item -ItemType Directory -Force $dst | Out-Null
@@ -140,7 +163,13 @@ foreach ($tfm in 'net48', 'net7.0') {
     }
     if (Get-ChildItem $o -Filter 'RhinoCommon.dll' -Recurse) { throw "Plugin output ($tfm) contains RhinoCommon.dll; it must come from Rhino" }
 }
-(Get-Content (Join-Path $PSScriptRoot 'yak\manifest.yml') -Raw).Replace('@VERSION@', $version) |
+$template = 'yak/manifest.yml'
+if ($YakBeta) {
+    $flavour = if ($Reference) { 'cpu' } else { 'cycles' }
+    $template = "yak/beta-$flavour.yml"
+    Copy-Item -LiteralPath $payloadDir -Destination (Join-Path $yakStage 'app') -Recurse
+}
+(Get-Content (Join-Path $PSScriptRoot $template) -Raw).Replace('@VERSION@', $version) |
     Set-Content (Join-Path $yakStage 'manifest.yml') -NoNewline -Encoding utf8NoBOM
 
 if (-not (Test-Path $YakExe)) { throw "Yak.exe not found at $YakExe (Rhino 8 System folder); pass -YakExe" }
@@ -150,6 +179,17 @@ try {
 } finally { Pop-Location }
 $yak = @(Get-ChildItem $yakStage -Filter '*.yak')
 if ($yak.Count -ne 1) { throw "Expected one .yak in $yakStage, found $($yak.Count)" }
+
+if ($YakBeta) {
+    $output = Join-Path $OutDir $flavour
+    New-Item -ItemType Directory -Force $output | Out-Null
+    & "$PSScriptRoot/verify-beta.ps1" -File $yak[0].FullName -Dir "$WorkDir/verify" -Version $version -Reference:$Reference
+    Copy-Item -LiteralPath $yak[0].FullName -Destination $output
+    $hash = (Get-FileHash -LiteralPath $yak[0].FullName).Hash.ToLowerInvariant()
+    "$hash  $($yak[0].Name)" | Set-Content "$output/$($yak[0].Name).sha256" -Encoding ascii
+    Write-Host "Verified $output/$($yak[0].Name) ($commit)"
+    return
+}
 
 # ---------------------------------------------------------------- msi
 $wix = Join-Path $ToolsDir "wix-$WixVersion\wix.exe"

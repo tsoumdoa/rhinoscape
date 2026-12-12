@@ -21,7 +21,9 @@ def close(a, b):
     return math.isclose(a, b, abs_tol=1e-7)
 
 
-def verify(root, case):
+def verify(root, case, reference=False):
+    if reference:
+        require(case == "interior", "CPU preview verification is limited to the interior fixture")
     host = json.loads((root / "host.json").read_text())
     require(host["driver"] and host["rhino"].startswith("8."), "Missing driver or wrong Rhino version")
     fixtures = list(CAMERAS) if case == "all" else ([] if case in ("sync", "diagrams", "sun", "lamps", "photos") else [case])
@@ -45,8 +47,12 @@ def verify(root, case):
     rows = {r["label"]: r for r in data}
     images = {}
     for label, r in rows.items():
-        require((r["backend"], r["device"], r["denoise"]) == ("Cycles", "Hip", "Gpu")
-                and "8060S" in r["gpu"], f"{label}: unexpected device or fallback")
+        actual = (r["backend"], r["device"], r["denoise"])
+        if reference:
+            require(actual == ("Reference", "Cpu", "Off"), f"{label}: unexpected CPU backend")
+        else:
+            require(actual == ("Cycles", "Hip", "Gpu") and "8060S" in r["gpu"],
+                    f"{label}: unexpected device or fallback")
         require(r["size"] == "1280x720" and r["samples"] >= 1 and 0 < r["hits"] <= 1280 * 720
                 and r["Scene"]["Instances"] > 0, f"{label}: empty or wrong size")
         require(r["ms"] > 0 and r["PeakWorkingSet64"] > 0 and r["FailedCommits"] == 0
@@ -88,7 +94,7 @@ def verify(root, case):
         with passes.open("rb") as f:
             require(f.read(4) == b"\x76\x2f\x31\x01" and passes.stat().st_size > 1920*1080*17*4,
                     "Missing or truncated Line EXR")
-    summary = dict(host, case=case, device=data[0]["gpu"], denoiser="GPU OIDN",
+    summary = dict(host, case=case, device=data[0]["gpu"], denoiser="off" if reference else "GPU OIDN",
                    captures=len(data), samples=sorted(set(r["samples"] for r in data)),
                    peak_app_working_set_bytes=max(r["PeakWorkingSet64"] for r in data), fixtures={})
     if case == "diagrams":
@@ -199,9 +205,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--case", default="all", choices=[*CAMERAS, "all", "sync", "diagrams", "sun", "lamps", "photos"])
+    parser.add_argument("--reference", action="store_true")
     args = parser.parse_args()
-    result = verify(args.root, args.case)
+    result = verify(args.root, args.case, args.reference)
     (args.root / "summary.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(f"PASS ({args.case}), {result['captures']} denoised frames")
+    print(f"PASS ({args.case}), {result['captures']} frames, denoiser {result['denoiser']}")
     for fixture, stats in result["fixtures"].items():
         print(f"{fixture}: open {stats['open_ms']} ms, edit p95 {stats['p95_ms']} ms")

@@ -61,6 +61,8 @@
             <Flyout Placement="Bottom">
               <StackPanel Width="280" Spacing="8">
                 <TextBlock Text="{Binding SyncText}" TextWrapping="Wrap" />
+                <TextBlock Classes="hint" IsVisible="{Binding IsCpuPreview}"
+                           Text="CPU preview · Simplified materials and lighting. No denoising." />
                 <TextBlock Classes="data" Text="{Binding SampleText}" TextWrapping="Wrap" />
                 <StackPanel Spacing="8" IsVisible="{Binding HasNotice}">
                   <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" />
@@ -221,7 +223,11 @@
               </StackPanel>
             </ScrollViewer>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" IsVisible="{Binding IsMaterialsOpen}">
-              <views:MaterialLibraryView DataContext="{Binding MaterialLibrary}" Margin="10,10" />
+              <StackPanel Margin="10,10" Spacing="8">
+                <TextBlock Classes="hint" IsVisible="{Binding IsCpuPreview}"
+                           Text="Rhino receives texture maps. The CPU preview shows only the base colour." />
+                <views:MaterialLibraryView DataContext="{Binding MaterialLibrary}" />
+              </StackPanel>
             </ScrollViewer>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" IsVisible="{Binding IsAdvancedOpen}">
               <StackPanel>

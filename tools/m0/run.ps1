@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][string]$House,
     [string]$Tower,
     [string]$PackageVerificationDir,
+    [switch]$Reference,
     [ValidateSet('interior','exterior','section','sync','all','diagrams','sun','lamps','photos')][string]$Case = 'all',
     [string]$Rhino = 'C:\Program Files\Rhino 8\System\Rhino.exe'
 )
@@ -11,8 +12,9 @@ $repo = (Resolve-Path "$PSScriptRoot\..\..").Path
 $work = [IO.Directory]::CreateTempSubdirectory('rs-m0-').FullName
 Write-Host "Evidence in $work"
 $gpu = Get-CimInstance Win32_VideoController | Where-Object Name -like '*8060S*' | Select-Object -First 1
-if (!$gpu) { throw 'M0 requires the Radeon 8060S' }
-@{ driver = $gpu.DriverVersion; rhino = (Get-Item $Rhino).VersionInfo.FileVersion } |
+if ($Reference -and ($Case -ne 'interior' -or !$PackageVerificationDir)) { throw 'Use -Reference with -Case interior and a verified CPU Yak.' }
+if (!$Reference -and !$gpu) { throw 'M0 requires the Radeon 8060S' }
+@{ driver = if ($Reference) { 'CPU' } else { $gpu.DriverVersion }; rhino = (Get-Item $Rhino).VersionInfo.FileVersion } |
     ConvertTo-Json | Set-Content "$work\host.json" -Encoding utf8
 if ($work -match ' ') { throw 'Use a space-free TEMP directory for /runscript' }
 Copy-Item -LiteralPath $House -Destination "$work\house.3dm"
@@ -21,7 +23,13 @@ if ($Case -in 'all','sync','exterior') {
     Copy-Item -LiteralPath $Tower -Destination "$work\tower.3dm"
 }
 Copy-Item -LiteralPath "$PSScriptRoot\step.py" -Destination "$work\s.py"
-if ($PackageVerificationDir) {
+$bundled = $PackageVerificationDir -and (Test-Path "$PackageVerificationDir\yak\app\Rhinoscape.App.exe")
+if ($bundled) {
+    # Exercise the same lookup as a Yak install, outside the checkout.
+    Copy-Item -LiteralPath "$PackageVerificationDir\yak" -Destination "$work\package" -Recurse
+    $plugin = "$work\package\net7.0\Rhinoscape.rhp"
+    $appDir = "$work\package\app"
+} elseif ($PackageVerificationDir) {
     $app = @(Get-ChildItem "$PackageVerificationDir\msi-admin" -Recurse -Filter Rhinoscape.App.exe)
     if ($app.Count -ne 1) { throw 'Expected one extracted app from packaging/verify.ps1' }
     Copy-Item -LiteralPath $app[0].DirectoryName -Destination "$work\app" -Recurse
@@ -33,15 +41,18 @@ if ($PackageVerificationDir) {
     if ($LASTEXITCODE) { throw 'App publish failed' }
     $plugin = "$repo\plugin\src\Rhinoscape.Plugin\bin\Release\net7.0\Rhinoscape.rhp"
 }
-if (!(Test-Path "$work\app\rhinoscape_core.dll")) { throw 'Missing native core' }
-$exe = "$work\app\Rhinoscape.App.exe"
+if (!$bundled) { $appDir = "$work\app" }
+if (!(Test-Path "$appDir\rhinoscape_core.dll")) { throw 'Missing native core' }
+$exe = "$appDir\Rhinoscape.App.exe"
 $environment = @{
     RS_M0_DIR = $work
+    RS_SMOKE_REFERENCE = if ($Reference) { '1' } else { '0' }
     RS_SMOKE_RHP = $plugin
     RS_SMOKE_SUN = if ($Case -eq 'sun') { '1' } else { '0' }
     RS_SMOKE_LAMPS = if ($Case -eq 'lamps') { '1' } else { '0' }
-    RHINOSCAPE_APP_PATH = $exe
-    RHINOSCAPE_CORE_DIR = "$work\app"
+    RS_M0_EXPECTED_APP = $exe
+    RHINOSCAPE_APP_PATH = if (!$bundled) { $exe }
+    RHINOSCAPE_CORE_DIR = if (!$bundled) { $appDir }
 }
 $commands = [Text.StringBuilder]::new()
 $steps = [Collections.Generic.List[string]]::new()
@@ -158,5 +169,6 @@ try {
     Get-Process -Name Rhinoscape.App -ErrorAction SilentlyContinue | Where-Object Path -eq $exe |
         ForEach-Object { [void]$_.CloseMainWindow() }
 }
-python "$PSScriptRoot\verify.py" $work --case $Case
+$extra = @(if ($Reference) { '--reference' })
+python "$PSScriptRoot\verify.py" $work --case $Case @extra
 if ($LASTEXITCODE) { throw "M0 check failed. See $work" }

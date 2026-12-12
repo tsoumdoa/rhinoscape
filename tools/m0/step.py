@@ -146,7 +146,7 @@ def capture(label):
                     raise
                 continue
             executable = Process.GetProcessById(row["Id"]).MainModule.FileName
-            if os.path.normcase(executable) != os.path.normcase(env("RHINOSCAPE_APP_PATH")):
+            if os.path.normcase(executable) != os.path.normcase(env("RS_M0_EXPECTED_APP")):
                 raise Exception("unexpected renderer executable")
             ms = (int(fields[1]) - started) * 1000.0 / Stopwatch.Frequency
             row.update(label=label, ms=round(ms, 2), size=fields[2], samples=int(fields[3]),
@@ -238,7 +238,7 @@ def execute(args):
     elif op == "kill":
         row = json.loads(read("results.jsonl").splitlines()[-1])
         process = Process.GetProcessById(row["Id"])
-        if not System.IO.FileInfo(process.MainModule.FileName).FullName.lower() == env("RHINOSCAPE_APP_PATH").lower():
+        if not System.IO.FileInfo(process.MainModule.FileName).FullName.lower() == env("RS_M0_EXPECTED_APP").lower():
             raise Exception("unexpected executable")
         process.Kill()
         if not process.WaitForExit(5000):

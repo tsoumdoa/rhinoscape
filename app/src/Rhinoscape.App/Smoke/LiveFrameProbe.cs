@@ -9,7 +9,7 @@ using Rhinoscape.App.Scene;
 namespace Rhinoscape.App.Smoke;
 
 /// <summary>Opt-in Rhino test. Record the actual bitmap delivered to the view model.
-/// The script waits for a denoised frame before performing the next edit.</summary>
+/// The Cycles run requires a denoised frame. The CPU preview probe has no denoiser.</summary>
 internal static class LiveFrameProbe
 {
     private sealed record Commit(long Timestamp, SceneProbe.Summary Scene, CameraData? AppliedCamera,
@@ -28,9 +28,11 @@ internal static class LiveFrameProbe
         renderer.Remote!.Committing += (revision, ticks, _) =>
             commits[revision] = new(ticks, probe.Describe(compareLight), renderer.Remote.AppliedCamera,
                                     renderer.Remote.FrustumAspect, renderer.Remote.CamerasApplied, renderer.Remote.AppliedEnvironment);
+        bool reference = Environment.GetEnvironmentVariable("RS_SMOKE_REFERENCE") == "1" &&
+                         renderer.SessionInfo?.Backend == RsBackendKind.Reference;
         renderer.FrameUpdated += (image, frame) =>
         {
-            if (frame.denoised == 0 || !commits.TryRemove(frame.scene_revision, out var commit)) return;
+            if ((!reference && frame.denoised == 0) || !commits.TryRemove(frame.scene_revision, out var commit)) return;
             long displayed = Stopwatch.GetTimestamp();
             var info = renderer.Session.GetInfo();
             var prefix = Path.Combine(directory, $"frame-{frame.scene_revision}");

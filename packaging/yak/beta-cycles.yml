@@ -1,0 +1,14 @@
+---
+name: rhinoscape
+version: '@VERSION@'
+authors:
+- rhinoscape contributors
+description: |
+  Private Windows x64 beta with Cycles. Includes the renderer, Rhino plugin and runtime.
+  Restart Rhino after installation and run RhinoscapeOpen to follow the active view.
+  Use RhinoscapeStatus for diagnostics and RhinoscapeClose to stop.
+  Test on a copy. Applying materials and saving view settings can modify the model.
+keywords:
+- render
+- cycles
+- diagram
