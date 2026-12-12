@@ -1,0 +1,113 @@
+using Rhinoscape.App.Interop;
+
+namespace Rhinoscape.App.Scene;
+
+/// <summary>Thin adapter: scene records → staged core calls. No state of its own.</summary>
+public sealed class CoreSceneSink(CoreSession session) : ISceneSink
+{
+    public CoreSession Session { get; } = session;
+
+    /// <summary>Raised after a successful commit, with its revision.</summary>
+    public event Action<ulong>? Committed;
+
+    public void Clear() => Session.ClearScene();
+
+    public void UpsertMesh(ulong meshId, MeshData mesh)
+        => Session.SetMesh(meshId, mesh.Positions, mesh.Normals, mesh.Uvs, mesh.Indices);
+
+    public void RemoveMesh(ulong meshId) => Session.RemoveMesh(meshId);
+
+    public void UpsertInstance(ulong instanceId, InstanceData instance) => Session.SetInstance(instanceId, ToNative(instance));
+
+    public void RemoveInstance(ulong instanceId) => Session.RemoveInstance(instanceId);
+
+    public void UpsertMaterial(uint materialId, MaterialData material)
+        => Session.SetMaterial(materialId, ToNative(material), material.BaseColorTexture);
+
+    public void UpsertLayer(uint layerId, LayerData layer) => Session.SetLayer(layerId, ToNative(layer));
+
+    public void SetCamera(CameraData camera) => Session.SetCamera(ToNative(camera));
+
+    public void SetEnvironment(EnvironmentData environment) => Session.SetEnvironment(ToNative(environment), environment.HdriPath);
+
+    public void Commit(ulong revision)
+    {
+        Session.Commit(revision);
+        Committed?.Invoke(revision);
+    }
+
+    // ---- record → struct mapping (pure, unit tested) ----
+
+    public static unsafe rs_instance_desc ToNative(InstanceData i)
+    {
+        if (i.Transform.Length != 16) throw new ArgumentException("transform must have 16 elements");
+        var d = rs_instance_desc.Create();
+        d.mesh_id = i.MeshId;
+        for (int k = 0; k < 16; k++) d.transform[k] = i.Transform[k];
+        d.material_id = i.MaterialId;
+        d.layer_id = i.LayerId;
+        d.object_index = i.ObjectIndex;
+        d.visible = i.Visible ? 1 : 0;
+        d.cast_shadows = i.CastShadows ? 1 : 0;
+        return d;
+    }
+
+    public static unsafe rs_material_desc ToNative(MaterialData m)
+    {
+        var d = rs_material_desc.Create();
+        d.base_color[0] = m.BaseColor.R; d.base_color[1] = m.BaseColor.G; d.base_color[2] = m.BaseColor.B;
+        d.metallic = m.Metallic;
+        d.roughness = m.Roughness;
+        d.specular = m.Specular;
+        d.transmission = m.Transmission;
+        d.ior = m.Ior;
+        d.alpha = m.Alpha;
+        d.emission_color[0] = m.EmissionColor.R; d.emission_color[1] = m.EmissionColor.G; d.emission_color[2] = m.EmissionColor.B;
+        d.emission_strength = m.EmissionStrength;
+        d.thin_walled = m.ThinWalled ? 1 : 0;
+        return d; // base_color_texture is marshalled by CoreSession.SetMaterial
+    }
+
+    public static unsafe rs_layer_desc ToNative(LayerData l)
+    {
+        var d = rs_layer_desc.Create();
+        d.color[0] = l.Color.R; d.color[1] = l.Color.G; d.color[2] = l.Color.B;
+        d.visible = l.Visible ? 1 : 0;
+        return d;
+    }
+
+    public static unsafe rs_camera_desc ToNative(CameraData c)
+    {
+        var d = rs_camera_desc.Create();
+        d.projection = c.Projection == Projection.Parallel ? RsProjection.Parallel : RsProjection.Perspective;
+        d.eye[0] = c.Eye.X; d.eye[1] = c.Eye.Y; d.eye[2] = c.Eye.Z;
+        d.target[0] = c.Target.X; d.target[1] = c.Target.Y; d.target[2] = c.Target.Z;
+        d.up[0] = c.Up.X; d.up[1] = c.Up.Y; d.up[2] = c.Up.Z;
+        d.fov_y_deg = c.FovYDeg;
+        d.ortho_height = c.OrthoHeight;
+        d.lens_shift[0] = c.LensShiftX; d.lens_shift[1] = c.LensShiftY;
+        d.near_clip = c.NearClip;
+        d.far_clip = c.FarClip;
+        return d;
+    }
+
+    public static unsafe rs_environment_desc ToNative(EnvironmentData e)
+    {
+        var d = rs_environment_desc.Create();
+        d.kind = e.Kind switch
+        {
+            EnvironmentKind.SunSky => RsEnvKind.SunSky,
+            EnvironmentKind.Hdri => RsEnvKind.Hdri,
+            _ => RsEnvKind.Uniform,
+        };
+        d.sky_color[0] = e.SkyColor.R; d.sky_color[1] = e.SkyColor.G; d.sky_color[2] = e.SkyColor.B;
+        d.strength = e.Strength;
+        var sun = e.SunDirection.Normalized();
+        d.sun_direction[0] = sun.X; d.sun_direction[1] = sun.Y; d.sun_direction[2] = sun.Z;
+        d.sun_strength = e.SunStrength;
+        d.sun_angle_deg = e.SunAngleDeg;
+        d.hdri_rotation_deg = e.HdriRotationDeg;
+        d.ground_shadow_catcher = e.GroundShadowCatcher ? 1 : 0;
+        return d; // hdri_path is marshalled by CoreSession.SetEnvironment
+    }
+}

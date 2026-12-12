@@ -1,0 +1,179 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using Rhinoscape.App.Interop;
+using Rhinoscape.App.Look;
+using Rhinoscape.App.Rendering;
+using Rhinoscape.App.Scene;
+using Rhinoscape.App.Sync;
+using Rhinoscape.Protocol;
+
+namespace Rhinoscape.App.Smoke;
+
+/// <summary>
+/// Headless protocol check: <c>--pipe X --smoke out.png --samples N --deltas K</c>.
+/// Connects to the plugin (or tools/sim), renders continuously while snapshots
+/// and deltas arrive, and measures connect → first frame and, per commit,
+/// commit → first frame carrying that revision. After K deltas it says Goodbye,
+/// re-renders the final scene to N samples, exports a PNG and exits.
+/// Exit codes as <see cref="SmokeRunner"/>.
+/// </summary>
+public static class PipeSmokeRunner
+{
+    private sealed record Pending(long Timestamp, bool Snapshot);
+
+    public static int Run(AppOptions o, Stopwatch sinceProcessStart)
+    {
+        static string Ms(double ms) => ms.ToString("F0", CultureInfo.InvariantCulture) + " ms";
+        static double ToMs(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
+        SceneClient? client = null;
+        try
+        {
+            if (!CoreLibrary.TryLoad())
+            {
+                Console.Error.WriteLine("smoke: FAILED, core not loaded: " + CoreLibrary.LastLoadError);
+                return SmokeRunner.ExitNoCore;
+            }
+            using var session = CoreSession.Create(new SessionOptions(o.Backend, o.Device));
+            var info = session.GetInfo();
+            Console.WriteLine($"smoke: session {info.Backend} on {info.Device} '{info.DeviceName}', denoise {info.Denoiser}");
+
+            var preset = Presets.Default;
+            var remote = new ProtocolSceneSink(new CoreSceneSink(session))
+            {
+                EnvironmentProvider = () => preset.Environment(preset.DefaultHour),
+            };
+            session.SetLook(Presets.ComposeLook(preset, ViewMode.Photo, 0).ToNative());
+
+            // ---- measurement state (written from pipe and render threads) ----
+            var pending = new ConcurrentDictionary<ulong, Pending>();
+            var deltaLatencies = new ConcurrentBag<double>();
+            var snapshotLatencies = new ConcurrentBag<double>();
+            long connectedAt = 0, firstSceneFrameAt = 0;
+            int deltas = 0, snapshots = 0, snapshotRequests = 0, sessions = 0;
+            ulong lastRevision = 0;
+            var enoughDeltas = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            remote.Committing += (rev, ts, snap) => pending[rev] = new Pending(ts, snap);
+            session.FrameAvailable += f =>
+            {
+                long now = Stopwatch.GetTimestamp();
+                // Revision 0 is the empty scene rendered before the first snapshot.
+                if (f.scene_revision > 0) Interlocked.CompareExchange(ref firstSceneFrameAt, now, 0);
+                if (!pending.TryRemove(f.scene_revision, out var p)) return;
+                (p.Snapshot ? snapshotLatencies : deltaLatencies).Add(ToMs(now - p.Timestamp));
+            };
+
+            client = new SceneClient(o.Pipe!, remote, new SceneClientOptions { AppVersion = "rhinoscape-smoke" });
+            client.Connected += w =>
+            {
+                Interlocked.Increment(ref sessions);
+                Interlocked.CompareExchange(ref connectedAt, Stopwatch.GetTimestamp(), 0);
+                Console.WriteLine($"smoke: connected to '{w.DocumentName}' (Rhino {w.RhinoVersion}, session {w.SessionId})");
+            };
+            client.Disconnected += d => Console.WriteLine($"smoke: disconnected: {d}");
+            client.SnapshotRequested += (reason, code) =>
+            {
+                Interlocked.Increment(ref snapshotRequests);
+                Console.WriteLine($"smoke: requested snapshot ({code}): {reason}");
+            };
+            client.Committed += (rev, snap) =>
+            {
+                Volatile.Write(ref lastRevision, rev);
+                if (snap)
+                {
+                    Interlocked.Increment(ref snapshots);
+                    Console.WriteLine($"smoke: snapshot r{rev} applied ({remote.InstancesSet} instance sets so far)");
+                }
+                else if (Interlocked.Increment(ref deltas) >= o.Deltas) enoughDeltas.TrySetResult();
+            };
+
+            // Render from the start (an empty scene until the snapshot lands), so each
+            // commit's latency is measured on a live progressive render as in the UI.
+            var settings = rs_render_settings.Create();
+            settings.width = o.Width; settings.height = o.Height; settings.mode = RsMode.Photo;
+            settings.max_samples = o.Samples; settings.preview_scale = 1f; settings.ao_distance = 1f;
+            session.StartRender(settings);
+
+            Console.WriteLine($"smoke: connecting to pipe '{o.Pipe}', waiting for {o.Deltas} deltas");
+            client.Start();
+            if (o.Deltas > 0 && !enoughDeltas.Task.Wait(TimeSpan.FromSeconds(o.TimeoutSeconds)))
+            {
+                Console.Error.WriteLine($"smoke: TIMEOUT waiting for deltas: state {client.State}, {deltas}/{o.Deltas} deltas, {snapshots} snapshots");
+                return SmokeRunner.ExitTimeout;
+            }
+            client.StopAsync("smoke done").Wait(TimeSpan.FromSeconds(5));
+            if (Volatile.Read(ref snapshots) == 0)
+            {
+                Console.Error.WriteLine("smoke: FAILED, no snapshot was applied");
+                return SmokeRunner.ExitFailure;
+            }
+
+            // Final image: restart on the frozen scene and render to N samples.
+            ulong finalRev = Volatile.Read(ref lastRevision);
+            var done = new TaskCompletionSource<rs_frame_info>(TaskCreationOptions.RunContinuationsAsynchronously);
+            session.FrameAvailable += f => { if (f.scene_revision == finalRev && (f.samples >= o.Samples || f.converged != 0)) done.TrySetResult(f); };
+            var tFinal = Stopwatch.StartNew();
+            session.StartRender(settings);
+            if (!done.Task.Wait(TimeSpan.FromSeconds(o.TimeoutSeconds)))
+            {
+                Console.Error.WriteLine($"smoke: TIMEOUT rendering the final frame (last {session.LatestFrame.samples} spp)");
+                return SmokeRunner.ExitTimeout;
+            }
+            double finalMs = tFinal.Elapsed.TotalMilliseconds;
+
+            byte[]? buffer = null;
+            if (!session.TryReadDisplay(ref buffer, out int stride, out var shown) || shown.width == 0)
+            {
+                Console.Error.WriteLine("smoke: FAILED, no display frame");
+                return SmokeRunner.ExitFailure;
+            }
+            var stats = FrameStats.Compute(buffer, (int)shown.width, (int)shown.height, stride);
+            PngWriter.Write(o.SmokeOutput!, buffer, (int)shown.width, (int)shown.height, stride);
+
+            // ---- report ----
+            Console.WriteLine($"smoke: connect (Welcome) -> first frame of Rhino's scene {(firstSceneFrameAt > 0 && connectedAt > 0 ? Ms(ToMs(firstSceneFrameAt - connectedAt)) : "n/a")}");
+            Console.WriteLine($"smoke: snapshots {snapshots} (requested by app {snapshotRequests}), sessions {sessions}, deltas {deltas}, failed commits {remote.FailedCommits}");
+            Console.WriteLine("smoke: snapshot commit -> first frame: " + Describe(snapshotLatencies));
+            Console.WriteLine("smoke: delta commit -> first frame:    " + Describe(deltaLatencies));
+            int unframed = snapshots + deltas - snapshotLatencies.Count - deltaLatencies.Count;
+            if (unframed > 0)
+                Console.WriteLine($"smoke: note: {unframed} commit(s) got no frame of their own (superseded by the next commit within one sample, or the render had converged)");
+            Console.WriteLine($"smoke: final r{finalRev}: {shown.samples} spp in {Ms(finalMs)} at {shown.width}x{shown.height}");
+            Console.WriteLine($"smoke: wrote {Path.GetFullPath(o.SmokeOutput!)} (mean luma {stats.MeanLuma:F1}/255, {stats.DistinctSample} distinct colours sampled)");
+            if (stats.MeanLuma < 1 || stats.DistinctSample < 4)
+            {
+                Console.Error.WriteLine("smoke: FAILED, image looks blank");
+                return SmokeRunner.ExitFailure;
+            }
+            Console.WriteLine("smoke: OK");
+            return SmokeRunner.ExitOk;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("smoke: FAILED: " + ex);
+            return SmokeRunner.ExitFailure;
+        }
+        finally
+        {
+            client?.Dispose();
+        }
+    }
+
+    /// <summary>"n=…, min …, median …, p95 …" in milliseconds.</summary>
+    public static string Describe(IEnumerable<double> samples)
+    {
+        var s = samples.OrderBy(x => x).ToArray();
+        if (s.Length == 0) return "n=0";
+        static string F(double v) => v.ToString("F0", CultureInfo.InvariantCulture);
+        return $"n={s.Length}, min {F(s[0])} ms, median {F(Percentile(s, 0.5))} ms, p95 {F(Percentile(s, 0.95))} ms, max {F(s[^1])} ms";
+    }
+
+    /// <summary>Nearest-rank percentile of a sorted array.</summary>
+    public static double Percentile(double[] sorted, double p)
+    {
+        if (sorted.Length == 0) return double.NaN;
+        int rank = (int)Math.Ceiling(p * sorted.Length);
+        return sorted[Math.Clamp(rank - 1, 0, sorted.Length - 1)];
+    }
+}

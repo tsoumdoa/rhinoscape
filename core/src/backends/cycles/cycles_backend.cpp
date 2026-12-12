@@ -1,0 +1,1390 @@
+// Cycles backend: translates a committed SceneSnapshot into a Cycles scene and
+// renders it progressively with an interactive (non-background) ccl::Session.
+//
+// Threading model (see backend.h / core.h):
+//  - set_scene/set_settings only store the pending state (any thread, mutex).
+//  - start() runs on the API thread while no render runs: it translates the
+//    scene under scene->mutex, resets the Cycles session and starts it.
+//  - Cycles' session thread calls our OutputDriver after each batch of samples
+//    (update_render_tile) and when max_samples is reached (write_render_tile);
+//    we read the passes and call on_frame from that thread, holding
+//    publish_mutex_.
+//  - cancel() first closes the publish gate under publish_mutex_ (so it waits
+//    for an in-flight callback and no callback can start afterwards), then
+//    cancels the Cycles session and waits for its thread to go idle.
+//  - Render failures (device errors, readback out of memory) are recorded in
+//    state_mutex_-guarded fields by the session thread (Progress update
+//    callback, publish()). The API thread reads Cycles' own error state only
+//    while the session thread is idle. start() rebuilds a failed session.
+//
+// Only Cycles (Apache-2.0) APIs are used; nothing is taken from Blender.
+#include "cycles_backend.h"
+
+#include "device/device.h"
+// Include order matters: scene/background.h declares NODE_SOCKET_API(Shader *, shader)
+// with Shader only forward-declared. If Shader is incomplete there, the inline
+// set_shader(Shader*) binds to Node::set(const SocketType&, bool) and stores a
+// garbage pointer (crash in Background::tag_update). shader.h must come first.
+#include "scene/shader.h"
+#include "scene/background.h"
+#include "scene/camera.h"
+#include "scene/film.h"
+#include "scene/integrator.h"
+#include "scene/light.h"
+#include "scene/mesh.h"
+#include "scene/object.h"
+#include "scene/pass.h"
+#include "scene/scene.h"
+#include "scene/shader_graph.h"
+#include "scene/shader_nodes.h"
+#include "session/buffers.h"
+#include "session/output_driver.h"
+#include "integrator/path_trace.h"
+#include "session/session.h"
+#include "util/colorspace.h"
+#include "util/hash.h"
+#include "util/log.h"
+#include "util/path.h"
+#include "util/system.h"
+#include "util/transform.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <set>
+#include <thread>
+#include <unordered_map>
+
+namespace rs::cycles {
+namespace {
+
+using clock_t_ = std::chrono::steady_clock;
+double ms_since(clock_t_::time_point t0) {
+    return std::chrono::duration<double, std::milli>(clock_t_::now() - t0).count();
+}
+
+constexpr float kPi = 3.14159265358979f;
+// Pass names registered on the Cycles film.
+const char* const kPassCombined = "combined";
+const char* const kPassDenoised = "denoised";
+const char* const kPassPosition = "position";
+const char* const kPassNormal = "normal";
+const char* const kPassObjectId = "object_id";
+const char* const kPassAo = "ao";
+const char* const kAovAlbedo = "rs_albedo";
+
+// Physical sky (multiple scattering) radiance relative to the reference
+// backend's analytic sky. Calibrated so that a horizontal white surface under
+// the sky alone gets about the same irradiance in both backends for a sun at
+// 45 degrees (measured: sky-only irradiance on a white plane, 256 spp). The
+// physical sky still gets brighter with sun elevation, unlike the reference.
+// The sun lamp needs no scale: both backends treat sun_strength as irradiance.
+constexpr float kSkyScale = 0.0375f;
+
+// ---- one-time process setup ------------------------------------------------
+
+std::string module_dir() {
+    HMODULE hm = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&module_dir), &hm))
+        return {};
+    std::wstring buf(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD n = GetModuleFileNameW(hm, buf.data(), DWORD(buf.size()));
+        if (n == 0) return {};
+        if (n < buf.size()) {
+            buf.resize(n);
+            break;
+        }
+        buf.resize(buf.size() * 2);
+    }
+    const size_t slash = buf.find_last_of(L"\\/");
+    if (slash != std::wstring::npos) buf.resize(slash);
+    const int len = WideCharToMultiByte(CP_UTF8, 0, buf.c_str(), int(buf.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(size_t(len), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, buf.c_str(), int(buf.size()), out.data(), len, nullptr, nullptr);
+    return out;
+}
+
+void init_once() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        // Kernels (lib/kernel_<arch>.fatbin.zst) are looked up next to the module
+        // that contains this code: rhinoscape_core.dll, or the test/tool exe.
+        ccl::path_init(module_dir());
+        ccl::log_init(nullptr);
+        const char* lvl = std::getenv("RS_CYCLES_LOG"); // e.g. "info" to see devices/denoiser
+        if (lvl && *lvl) ccl::log_level_set(std::string(lvl));
+        else ccl::log_level_set(ccl::LOG_LEVEL_ERROR);
+    });
+}
+
+const std::vector<ccl::DeviceInfo>& device_list() {
+    static std::once_flag once;
+    static std::vector<ccl::DeviceInfo> devices;
+    std::call_once(once, [] {
+        init_once();
+        // HIP first (when compiled in and a usable GPU/driver exists), then CPU.
+        for (const auto& d : ccl::Device::available_devices(ccl::DEVICE_MASK_HIP)) devices.push_back(d);
+        for (const auto& d : ccl::Device::available_devices(ccl::DEVICE_MASK_CPU)) devices.push_back(d);
+    });
+    return devices;
+}
+
+rs_device_kind kind_of(const ccl::DeviceInfo& d) {
+    switch (d.type) {
+    case ccl::DEVICE_HIP: return RS_DEVICE_HIP;
+    case ccl::DEVICE_CUDA: return RS_DEVICE_CUDA;
+    case ccl::DEVICE_OPTIX: return RS_DEVICE_OPTIX;
+    case ccl::DEVICE_ONEAPI: return RS_DEVICE_ONEAPI;
+    case ccl::DEVICE_METAL: return RS_DEVICE_METAL;
+    default: return RS_DEVICE_CPU;
+    }
+}
+
+// ---- small math helpers ----------------------------------------------------
+
+ccl::float3 f3(const std::array<float, 3>& a) { return ccl::make_float3(a[0], a[1], a[2]); }
+ccl::float3 f3(const std::array<double, 3>& a) { return ccl::make_float3(float(a[0]), float(a[1]), float(a[2])); }
+float smoothstep(float a, float b, float x) {
+    const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3 - 2 * t);
+}
+
+bool same(const Material& a, const Material& b) {
+    return a.base_color == b.base_color && a.metallic == b.metallic && a.roughness == b.roughness &&
+           a.specular == b.specular && a.transmission == b.transmission && a.ior == b.ior && a.alpha == b.alpha &&
+           a.emission_color == b.emission_color && a.emission_strength == b.emission_strength &&
+           a.thin_walled == b.thin_walled && a.base_color_texture == b.base_color_texture;
+}
+bool same(const Environment& a, const Environment& b) {
+    return a.kind == b.kind && a.sky_color == b.sky_color && a.strength == b.strength &&
+           a.sun_direction == b.sun_direction && a.sun_strength == b.sun_strength &&
+           a.sun_angle_deg == b.sun_angle_deg && a.hdri_path == b.hdri_path &&
+           a.hdri_rotation_deg == b.hdri_rotation_deg && a.ground_shadow_catcher == b.ground_shadow_catcher;
+}
+
+// Row-major 4x4 (column vectors) -> Cycles 3x4 affine. Returns false if not finite.
+bool to_transform(const std::array<double, 16>& m, ccl::Transform& t) {
+    for (int i = 0; i < 12; ++i)
+        if (!std::isfinite(m[i])) return false;
+    t.x = ccl::make_float4(float(m[0]), float(m[1]), float(m[2]), float(m[3]));
+    t.y = ccl::make_float4(float(m[4]), float(m[5]), float(m[6]), float(m[7]));
+    t.z = ccl::make_float4(float(m[8]), float(m[9]), float(m[10]), float(m[11]));
+    return true;
+}
+
+// Frame with the given unit z axis (columns x, y, z), no translation.
+ccl::Transform frame_z(ccl::float3 z) {
+    ccl::float3 x = std::fabs(z.z) < 0.99f ? ccl::cross(ccl::make_float3(0, 0, 1), z) : ccl::cross(ccl::make_float3(1, 0, 0), z);
+    x = ccl::normalize(x);
+    const ccl::float3 y = ccl::cross(z, x);
+    ccl::Transform t;
+    t.x = ccl::make_float4(x.x, y.x, z.x, 0);
+    t.y = ccl::make_float4(x.y, y.y, z.y, 0);
+    t.z = ccl::make_float4(x.z, y.z, z.z, 0);
+    return t;
+}
+
+enum class ModeClass { Photo, Clay, Line };
+ModeClass mode_class(rs_mode m) {
+    switch (m) {
+    case RS_MODE_CLAY:
+    case RS_MODE_PAPER: return ModeClass::Clay;
+    case RS_MODE_LINE: return ModeClass::Line;
+    default: return ModeClass::Photo; // PHOTO, MUTED (muting is a look-stage operation)
+    }
+}
+
+struct MeshKey {
+    const Mesh* mesh;
+    const ccl::Shader* shader;
+    bool operator==(const MeshKey& o) const { return mesh == o.mesh && shader == o.shader; }
+};
+struct MeshKeyHash {
+    size_t operator()(const MeshKey& k) const {
+        return std::hash<const void*>()(k.mesh) ^ (std::hash<const void*>()(k.shader) * 0x9E3779B97F4A7C15ull);
+    }
+};
+
+// Exposes session internals we need from the output driver and the API thread.
+class RsSession final : public ccl::Session {
+public:
+    using ccl::Session::Session;
+    // Samples in the render buffer. Progress' sample count is only updated
+    // after the display/output update, so it lags one batch; the render
+    // scheduler counts samples when it schedules them, i.e. before the output
+    // driver sees them. Session thread only.
+    int rendered_samples() const { return render_scheduler_.get_num_rendered_samples(); }
+    // Whether the denoised pass holds a real denoised result (else Cycles
+    // returns the noisy pass for it). Session thread only.
+    bool has_denoised_result() const { return path_trace_ && path_trace_->has_denoised_result(); }
+    // Synchronised with the session thread (session_thread_mutex_).
+    bool thread_rendering() { return is_session_thread_rendering(); }
+};
+
+class CyclesBackend;
+
+// Forwards Cycles' tile callbacks to the backend.
+class RsOutputDriver final : public ccl::OutputDriver {
+public:
+    explicit RsOutputDriver(CyclesBackend* b) : backend_(b) {}
+    void write_render_tile(const Tile& tile) override;
+    bool update_render_tile(const Tile& tile) override;
+
+private:
+    CyclesBackend* backend_;
+};
+
+class CyclesBackend final : public Backend {
+public:
+    CyclesBackend(const ccl::DeviceInfo& device, const ccl::DeviceInfo& cpu, const BackendCreateInfo& info)
+        : device_info_(device), cpu_info_(cpu), denoise_request_(info.denoiser), threads_(info.threads) {}
+    ~CyclesBackend() override {
+        cancel();
+        session_.reset(); // joins the Cycles session thread, frees scene and device
+    }
+
+    // Creates the Cycles session. For GPU devices also loads the kernels by
+    // rendering a tiny frame (with denoising), so kernel, driver and denoiser
+    // failures surface here and the factory can fall back to the CPU rather
+    // than failing at the first render.
+    bool init(std::string* error);
+
+    rs_backend_kind kind() const override { return RS_BACKEND_CYCLES; }
+    rs_device_kind device() const override { return kind_of(device_info_); }
+    std::string device_name() const override {
+        if (device_info_.type == ccl::DEVICE_CPU) {
+            const uint32_t n = threads_ ? threads_ : uint32_t(std::max(1u, std::thread::hardware_concurrency()));
+            return "Cycles CPU: " + device_info_.description + " (" + std::to_string(n) + " threads)";
+        }
+        return "Cycles " + ccl::Device::string_from_type(device_info_.type) + ": " + device_info_.description;
+    }
+    rs_denoiser_device denoiser() const override {
+        if (denoise_request_ == RS_DENOISE_OFF) return RS_DENOISE_OFF;
+        // Mirrors Cycles' choice (integrator/denoiser.cpp): OIDN on the render GPU
+        // if that device supports it, else OIDN on the CPU.
+        return gpu_denoise() ? RS_DENOISE_GPU : RS_DENOISE_CPU;
+    }
+
+    void set_scene(std::shared_ptr<const SceneSnapshot> scene) override {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        if (!scene || scene == pending_scene_) return;
+        pending_geometry_dirty_ |= scene->geometry_changed || scene->full_reset;
+        pending_materials_dirty_ |= scene->materials_changed || scene->full_reset;
+        pending_environment_dirty_ |= scene->environment_changed || scene->full_reset;
+        pending_scene_ = std::move(scene);
+    }
+    void set_settings(const RenderSettings& settings) override {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        pending_settings_ = settings;
+    }
+    void start(std::function<void(const FrameBuffers&)> on_frame) override;
+    void cancel() override;
+    std::string render_error() const override {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        return render_error_;
+    }
+
+    // Session thread (output driver).
+    void publish(const ccl::OutputDriver::Tile& tile, bool final_write);
+
+    CyclesStats stats() const {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        return stats_;
+    }
+
+private:
+    bool gpu_denoise() const {
+        return denoise_request_ != RS_DENOISE_OFF && denoise_request_ != RS_DENOISE_CPU &&
+               device_info_.type != ccl::DEVICE_CPU && (device_info_.denoisers & ccl::DENOISER_OPENIMAGEDENOISE);
+    }
+    bool open_device(std::string* error);
+    bool create_session(std::string* error);
+    bool warm_up(std::string* error, bool* denoised);
+    void recover_device();
+    void start_render(std::function<void(const FrameBuffers&)> on_frame);
+    void publish_frame(const ccl::OutputDriver::Tile& tile);
+    void fail_render(const std::string& message); // session thread
+    void on_progress_update(ccl::Progress* progress);
+
+    void create_static_nodes();
+    void sync(const SceneSnapshot& scene, const RenderSettings& st, bool geo, bool mat, bool env);
+    void sync_camera(const Camera& c, uint32_t w, uint32_t h);
+    void sync_environment(const Environment& e, ModeClass mode);
+    void sync_integrator(ModeClass mode, const RenderSettings& st);
+    void sync_material_shaders(const SceneSnapshot& scene, std::set<ccl::Shader*>& removed);
+    void sync_objects(const SceneSnapshot& scene, ModeClass mode);
+    ccl::Mesh* build_mesh(const Mesh& src, ccl::Shader* shader);
+
+    std::unique_ptr<ccl::ShaderGraph> material_graph(const Material& m) const;
+    std::unique_ptr<ccl::ShaderGraph> clay_graph() const;
+    std::unique_ptr<ccl::ShaderGraph> line_graph(float ao_distance) const;
+    ccl::Shader* new_shader(const char* name, std::unique_ptr<ccl::ShaderGraph> graph);
+
+    // API thread only (device_info_/denoise_request_ change only while idle).
+    ccl::DeviceInfo device_info_;
+    ccl::DeviceInfo cpu_info_; // fallback when the GPU becomes unusable
+    rs_denoiser_device denoise_request_;
+    uint32_t threads_;
+    std::unique_ptr<RsSession> session_;
+    ccl::SessionParams session_params_;
+
+    // ---- pending state (any thread)
+    mutable std::mutex pending_mutex_; // guards pending_*, stats_
+    std::shared_ptr<const SceneSnapshot> pending_scene_;
+    RenderSettings pending_settings_;
+    bool pending_geometry_dirty_ = true, pending_materials_dirty_ = true, pending_environment_dirty_ = true;
+    CyclesStats stats_;
+
+    // ---- render state shared with the session thread
+    mutable std::mutex state_mutex_; // guards the fields below
+    std::condition_variable state_cv_;
+    bool final_written_ = false;  // write_render_tile seen since the last start
+    bool saw_denoised_ = false;   // a published frame carried a denoised result
+    bool session_failed_ = false; // the session stopped with an error; recreate before reuse
+    std::string render_error_;    // message for rs_render_get_status
+
+    // ---- publishing (Cycles session thread, gated)
+    std::mutex publish_mutex_;
+    bool accepting_ = false;
+    std::function<void(const FrameBuffers&)> on_frame_;
+    int last_published_samples_ = -1;
+    bool last_published_denoised_ = false;
+    uint32_t frame_w_ = 0, frame_h_ = 0;
+    bool frame_denoise_ = false; // denoising requested for this render
+    ccl::Transform cam_tfm_{};
+    bool cam_ortho_ = false;
+    std::vector<uint32_t> publish_pass_index_; // object pass id - 1 -> object_index
+    FrameBuffers fb_;
+    std::vector<float> tmp_;
+
+    // ---- translated scene (API thread; only touched while Cycles is idle)
+    bool running_ = false;
+    bool synced_once_ = false;
+    ModeClass synced_mode_ = ModeClass::Photo;
+    float synced_ao_ = -1;
+    Environment synced_env_;
+    std::vector<uint32_t> pass_index_; // built by sync_objects
+    ccl::Shader* default_material_ = nullptr; // unknown material ids
+    ccl::Shader* clay_shader_ = nullptr;
+    ccl::Shader* line_shader_ = nullptr;
+    ccl::Shader* background_shader_ = nullptr;
+    ccl::Shader* sun_shader_ = nullptr;
+    ccl::SunLight* sun_ = nullptr;
+    ccl::Object* sun_object_ = nullptr;
+    struct MatShader {
+        Material mat;
+        ccl::Shader* shader;
+    };
+    std::unordered_map<uint32_t, MatShader> material_shaders_;
+    struct MeshEntry {
+        std::shared_ptr<const Mesh> src; // keeps the key pointer alive
+        ccl::Mesh* mesh;
+    };
+    std::unordered_map<MeshKey, MeshEntry, MeshKeyHash> meshes_;
+    std::vector<ccl::Object*> objects_;
+
+    friend class RsOutputDriver;
+};
+
+void RsOutputDriver::write_render_tile(const Tile& tile) { backend_->publish(tile, true); }
+bool RsOutputDriver::update_render_tile(const Tile& tile) {
+    backend_->publish(tile, false);
+    return true;
+}
+
+// ---- session ---------------------------------------------------------------
+
+bool CyclesBackend::init(std::string* error) {
+    const auto t0 = clock_t_::now();
+    if (!open_device(error)) return false;
+    std::lock_guard<std::mutex> lock(pending_mutex_);
+    stats_.warmup_ms = device_info_.type == ccl::DEVICE_CPU ? 0.0 : ms_since(t0);
+    return true;
+}
+
+// Creates the session on device_info_ and, for GPUs, validates it with a
+// warm-up render. Denoiser fallback: GPU OIDN -> CPU OIDN -> no denoising.
+bool CyclesBackend::open_device(std::string* error) {
+    if (!create_session(error)) return false;
+    if (device_info_.type == ccl::DEVICE_CPU) return true;
+    if (test_faults().gpu_unusable.load()) {
+        if (error) *error = device_name() + ": disabled by test fault injection";
+        return false;
+    }
+    bool denoised = false;
+    std::string why;
+    if (warm_up(&why, &denoised) && (denoised || denoise_request_ == RS_DENOISE_OFF)) return true;
+    if (why.empty()) why = "the denoiser produced no result";
+    if (denoise_request_ == RS_DENOISE_OFF) {
+        if (error) *error = why;
+        return false;
+    }
+    for (const rs_denoiser_device next : {RS_DENOISE_CPU, RS_DENOISE_OFF}) {
+        if (next == RS_DENOISE_CPU && !gpu_denoise()) continue; // CPU OIDN was what failed
+        cancel();
+        session_.reset();
+        const std::string failed_with = denoiser() == RS_DENOISE_GPU ? "GPU denoising" : "CPU denoising";
+        denoise_request_ = next;
+        if (!create_session(error)) return false;
+        std::string err;
+        if (warm_up(&err, &denoised) && (denoised || next == RS_DENOISE_OFF)) {
+            std::fprintf(stderr, "rhinoscape: %s failed on %s (%s); %s\n", failed_with.c_str(),
+                         device_info_.description.c_str(), why.c_str(),
+                         next == RS_DENOISE_CPU ? "denoising on the CPU instead" : "denoising disabled");
+            return true;
+        }
+        why = err.empty() ? "the denoiser produced no result" : err;
+    }
+    if (error) *error = why;
+    return false;
+}
+
+bool CyclesBackend::create_session(std::string* error) {
+    session_params_ = ccl::SessionParams();
+    session_params_.device = device_info_;
+    session_params_.denoise_device = device_info_; // same device object; OIDN picks GPU or CPU itself
+    session_params_.background = false;            // interactive: progressive updates, stays alive
+    session_params_.headless = false;
+    session_params_.threads = int(threads_);
+    session_params_.use_auto_tile = false;
+    session_params_.use_resolution_divider = false; // the app does its own preview_scale
+    session_params_.pixel_size = 1;
+    session_params_.samples = 1;
+
+    ccl::SceneParams scene_params;
+    scene_params.shadingsystem = ccl::SHADINGSYSTEM_SVM;
+    scene_params.bvh_layout = ccl::BVH_LAYOUT_AUTO; // BVH2 on HIP (HIP RT is not compiled in), Embree on CPU
+    scene_params.bvh_type = ccl::BVH_TYPE_DYNAMIC;  // faster rebuilds on edits
+    scene_params.background = false;
+
+    // A fresh session has none of our nodes; forget the previous translation.
+    synced_once_ = false;
+    synced_ao_ = -1;
+    pass_index_.clear();
+    material_shaders_.clear();
+    meshes_.clear();
+    objects_.clear();
+    default_material_ = clay_shader_ = line_shader_ = background_shader_ = sun_shader_ = nullptr;
+    sun_ = nullptr;
+    sun_object_ = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        session_failed_ = false;
+        final_written_ = saw_denoised_ = false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        pending_geometry_dirty_ = pending_materials_dirty_ = pending_environment_dirty_ = true;
+        ++stats_.sessions;
+    }
+
+    session_ = std::make_unique<RsSession>(session_params_, scene_params);
+    // The session thread is idle until start(), so reading the errors is safe.
+    if (session_->device->have_error() || session_->progress.get_error()) {
+        if (error)
+            *error = "Cycles device '" + device_info_.description + "' failed: " +
+                     (session_->device->have_error() ? session_->device->error_message()
+                                                     : session_->progress.get_error_message());
+        session_.reset();
+        return false;
+    }
+    // Called by Cycles (mostly on the session thread) on status changes, which
+    // includes the end of a render that stopped with an error.
+    ccl::Progress* progress = &session_->progress;
+    progress->set_update_callback([this, progress] { on_progress_update(progress); });
+    session_->set_output_driver(std::make_unique<RsOutputDriver>(this));
+    {
+        const std::lock_guard<ccl::thread_mutex> lock(session_->scene->mutex);
+        create_static_nodes();
+    }
+    return true;
+}
+
+void CyclesBackend::on_progress_update(ccl::Progress* progress) {
+    // get_error_message() takes the progress lock, so this is synchronised with
+    // Progress::set_error on the session thread.
+    std::string msg = progress->get_error_message();
+    if (msg.empty()) return;
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!session_failed_) {
+        session_failed_ = true;
+        if (render_error_.empty()) render_error_ = std::move(msg);
+    }
+    state_cv_.notify_all();
+}
+
+// Renders an empty 16x16 frame at 1 spp with the configured denoiser. Waits
+// for the final write (which comes after denoising) or for the session thread
+// to stop; reads Cycles' error state only once that thread is idle.
+bool CyclesBackend::warm_up(std::string* error, bool* denoised) {
+    std::shared_ptr<const SceneSnapshot> saved_scene;
+    RenderSettings saved_settings;
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        saved_scene = pending_scene_;
+        saved_settings = pending_settings_;
+        pending_scene_ = std::make_shared<SceneSnapshot>();
+        pending_settings_ = RenderSettings();
+        pending_settings_.width = pending_settings_.height = 16;
+        pending_settings_.max_samples = 1;
+        pending_settings_.mode = RS_MODE_CLAY;
+        pending_geometry_dirty_ = pending_materials_dirty_ = pending_environment_dirty_ = true;
+    }
+    start_render([](const FrameBuffers&) {});
+    const auto deadline = clock_t_::now() + std::chrono::seconds(180);
+    {
+        std::unique_lock<std::mutex> lock(state_mutex_);
+        while (!final_written_ && !session_failed_ && clock_t_::now() < deadline) {
+            state_cv_.wait_for(lock, std::chrono::milliseconds(20));
+            if (final_written_ || session_failed_) break;
+            lock.unlock();
+            const bool rendering = session_->thread_rendering(); // false once the thread gave up
+            lock.lock();
+            if (!rendering) break;
+        }
+    }
+    cancel(); // the session thread is idle from here on
+    bool ok, got_denoised, wrote;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        wrote = final_written_;
+        ok = final_written_ && !session_failed_;
+        got_denoised = saw_denoised_;
+        render_error_.clear(); // warm-up failures are reported through `error`
+    }
+    std::string msg;
+    if (session_->device->have_error()) msg = session_->device->error_message();
+    else if (session_->progress.get_error()) msg = session_->progress.get_error_message();
+    if (!msg.empty()) ok = false;
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        pending_scene_ = std::move(saved_scene);
+        pending_settings_ = saved_settings;
+        pending_geometry_dirty_ = pending_materials_dirty_ = pending_environment_dirty_ = true;
+    }
+    if (denoised) *denoised = got_denoised;
+    if (!ok && error) {
+        if (msg.empty()) msg = wrote ? "render failed" : "no frame within 180 s";
+        *error = device_name() + ": kernel load / test render failed: " + msg;
+    }
+    return ok;
+}
+
+// The previous render stopped with an error. Cycles device errors are sticky,
+// so build a fresh session; if the GPU stays unusable, move to the CPU.
+void CyclesBackend::recover_device() {
+    cancel();
+    session_.reset();
+    std::string err;
+    if (open_device(&err)) return;
+    if (device_info_.type == ccl::DEVICE_CPU) throw DeviceError("Cycles CPU device failed: " + err);
+    std::fprintf(stderr, "rhinoscape: %s unusable (%s); falling back to the CPU\n", device_info_.description.c_str(),
+                 err.c_str());
+    session_.reset();
+    device_info_ = cpu_info_;
+    if (denoise_request_ == RS_DENOISE_GPU) denoise_request_ = RS_DENOISE_AUTO;
+    std::string cpu_err;
+    if (!open_device(&cpu_err)) throw DeviceError("no Cycles device works: " + err + "; CPU: " + cpu_err);
+}
+
+void CyclesBackend::cancel() {
+    {
+        // Waits for an in-flight frame callback; afterwards none can start.
+        std::lock_guard<std::mutex> lock(publish_mutex_);
+        accepting_ = false;
+    }
+    if (session_ && running_) {
+        session_->cancel(true); // quick cancel; returns when the session thread is idle
+        session_->wait();
+    }
+    running_ = false;
+}
+
+void CyclesBackend::start(std::function<void(const FrameBuffers&)> on_frame) {
+    cancel();
+    bool failed;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        failed = session_failed_;
+    }
+    // The session thread is idle: Cycles' error state is safe to read.
+    if (!session_ || failed || session_->device->have_error() || session_->progress.get_error()) recover_device();
+    start_render(std::move(on_frame));
+}
+
+void CyclesBackend::start_render(std::function<void(const FrameBuffers&)> on_frame) {
+    cancel();
+    const auto t0 = clock_t_::now();
+    std::shared_ptr<const SceneSnapshot> scene;
+    RenderSettings st;
+    bool geo, mat, env;
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        scene = pending_scene_;
+        st = pending_settings_;
+        geo = pending_geometry_dirty_;
+        mat = pending_materials_dirty_;
+        env = pending_environment_dirty_;
+    }
+    if (!scene) scene = std::make_shared<SceneSnapshot>();
+    const float scale = (st.preview_scale > 0 && st.preview_scale <= 1) ? st.preview_scale : 1.0f;
+    const uint32_t W = std::max(1u, uint32_t(std::lround(st.width * scale)));
+    const uint32_t H = std::max(1u, uint32_t(std::lround(st.height * scale)));
+    {
+        const std::lock_guard<ccl::thread_mutex> lock(session_->scene->mutex);
+        sync(*scene, st, geo, mat, env);
+        sync_camera(scene->camera, W, H);
+    }
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex_);
+        // Consumed (sync either completed or threw before this point).
+        pending_geometry_dirty_ = pending_materials_dirty_ = pending_environment_dirty_ = false;
+        stats_.last_sync_ms = ms_since(t0);
+        stats_.objects = uint32_t(objects_.size());
+        stats_.meshes = uint32_t(meshes_.size());
+    }
+
+    ccl::SessionParams sp = session_params_;
+    sp.samples = st.max_samples ? int(std::min<uint32_t>(st.max_samples, ccl::Integrator::MAX_SAMPLES))
+                                : ccl::Integrator::MAX_SAMPLES;
+    ccl::BufferParams bp;
+    bp.width = bp.full_width = int(W);
+    bp.height = bp.full_height = int(H);
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        final_written_ = saw_denoised_ = false;
+        render_error_.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lock(publish_mutex_);
+        on_frame_ = std::move(on_frame);
+        accepting_ = true;
+        last_published_samples_ = -1;
+        last_published_denoised_ = false;
+        frame_w_ = W;
+        frame_h_ = H;
+        frame_denoise_ = denoise_request_ != RS_DENOISE_OFF;
+        publish_pass_index_ = pass_index_;
+    }
+    session_->progress.reset();
+    session_->reset(sp, bp);
+    running_ = true;
+    session_->start();
+}
+
+// ---- frame readback (Cycles session thread) --------------------------------
+
+void CyclesBackend::publish(const ccl::OutputDriver::Tile& tile, bool final_write) {
+    // Nothing may escape into Cycles' session thread: a failure here (e.g.
+    // out of memory for the frame buffers) stops the render with an error.
+    try {
+        publish_frame(tile);
+    } catch (const std::bad_alloc&) {
+        fail_render("out of memory while reading back the frame");
+    } catch (const std::exception& e) {
+        fail_render(std::string("frame readback failed: ") + e.what());
+    } catch (...) {
+        fail_render("frame readback failed");
+    }
+    if (final_write) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        final_written_ = true;
+        state_cv_.notify_all();
+    }
+}
+
+void CyclesBackend::fail_render(const std::string& message) {
+    try {
+        {
+            std::lock_guard<std::mutex> lock(publish_mutex_);
+            accepting_ = false; // no further frames from this render
+        }
+        {
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            session_failed_ = true;
+            if (render_error_.empty()) render_error_ = message;
+            state_cv_.notify_all();
+        }
+        session_->progress.set_error(message); // stops the render loop
+    } catch (...) {
+    }
+}
+
+void CyclesBackend::publish_frame(const ccl::OutputDriver::Tile& tile) {
+    std::lock_guard<std::mutex> lock(publish_mutex_);
+    if (!accepting_ || !on_frame_) return;
+    TestFaults& faults = test_faults();
+    if (faults.alloc_failures.load() > 0 && faults.alloc_failures.fetch_sub(1) > 0) throw std::bad_alloc();
+    if (faults.device_errors.load() > 0 && faults.device_errors.fetch_sub(1) > 0) {
+        // Same path as a real device failure: Cycles' loop sees the device
+        // error after this batch and stops with it.
+        session_->device->set_error("injected device error (test)");
+        accepting_ = false;
+        return;
+    }
+    const int samples = session_->rendered_samples();
+    const bool denoised = frame_denoise_ && session_->has_denoised_result() && !faults.suppress_denoise.load();
+    if (samples <= 0) return;
+    // The final write repeats the last update, unless denoising happened in between.
+    if (samples == last_published_samples_ && denoised == last_published_denoised_) return;
+    const uint32_t W = frame_w_, H = frame_h_;
+    if (tile.offset.x != 0 || tile.offset.y != 0 || uint32_t(tile.size.x) != W || uint32_t(tile.size.y) != H)
+        return; // a stale tile from before a reset, or a partial tile (auto-tiling is off)
+    const size_t n = size_t(W) * H;
+    FrameBuffers& fb = fb_;
+    fb.width = W;
+    fb.height = H;
+    fb.samples = uint32_t(samples);
+    fb.denoised = denoised;
+    fb.color.resize(n * 4);
+    fb.albedo.resize(n * 4);
+    fb.normal.resize(n * 4);
+    fb.depth.resize(n);
+    fb.ao.resize(n);
+    fb.object_id.resize(n);
+    tmp_.resize(n * 4);
+
+    // Cycles buffers are bottom row first; FrameBuffers are top row first.
+    auto src_row = [&](uint32_t y) { return size_t(H - 1 - y) * W; };
+    auto read = [&](const char* name, int ch) { return tile.get_pass_pixels(name, ch, tmp_.data()); };
+
+    if (!read(denoised ? kPassDenoised : kPassCombined, 4)) return;
+    for (uint32_t y = 0; y < H; ++y)
+        std::memcpy(&fb.color[size_t(y) * W * 4], &tmp_[src_row(y) * 4], size_t(W) * 4 * sizeof(float));
+
+    // Object id first: it marks background pixels for the other passes.
+    // Pass ids are compact (1..N, exact in float); map them back to object_index.
+    const std::vector<uint32_t>& index_of = publish_pass_index_;
+    if (read(kPassObjectId, 1)) {
+        for (uint32_t y = 0; y < H; ++y)
+            for (uint32_t x = 0; x < W; ++x) {
+                const float v = tmp_[src_row(y) + x];
+                const long k = v >= 0.5f ? std::lround(v) : 0;
+                fb.object_id[size_t(y) * W + x] =
+                    (k >= 1 && size_t(k) <= index_of.size()) ? float(index_of[size_t(k) - 1]) : -1.0f;
+            }
+    } else {
+        std::fill(fb.object_id.begin(), fb.object_id.end(), -1.0f);
+    }
+    auto bg = [&](size_t i) { return fb.object_id[i] < 0; };
+
+    if (read(kPassPosition, 3)) {
+        const ccl::float3 eye = ccl::make_float3(cam_tfm_.x.w, cam_tfm_.y.w, cam_tfm_.z.w);
+        const ccl::float3 fwd = ccl::make_float3(cam_tfm_.x.z, cam_tfm_.y.z, cam_tfm_.z.z);
+        for (uint32_t y = 0; y < H; ++y)
+            for (uint32_t x = 0; x < W; ++x) {
+                const size_t i = size_t(y) * W + x;
+                const float* p = &tmp_[(src_row(y) + x) * 3];
+                const ccl::float3 d = ccl::make_float3(p[0], p[1], p[2]) - eye;
+                fb.depth[i] = bg(i) ? INFINITY : (cam_ortho_ ? std::fabs(ccl::dot(d, fwd)) : ccl::len(d));
+            }
+    } else {
+        std::fill(fb.depth.begin(), fb.depth.end(), INFINITY);
+    }
+    if (read(kPassNormal, 3)) {
+        for (uint32_t y = 0; y < H; ++y)
+            for (uint32_t x = 0; x < W; ++x) {
+                const size_t i = size_t(y) * W + x;
+                const float* p = &tmp_[(src_row(y) + x) * 3];
+                const float l = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+                float* o = &fb.normal[i * 4];
+                if (bg(i) || !(l > 1e-12f)) o[0] = o[1] = o[2] = 0;
+                else o[0] = p[0] / l, o[1] = p[1] / l, o[2] = p[2] / l;
+                o[3] = 1;
+            }
+    } else {
+        for (size_t i = 0; i < n; ++i) fb.normal[i * 4] = fb.normal[i * 4 + 1] = fb.normal[i * 4 + 2] = 0, fb.normal[i * 4 + 3] = 1;
+    }
+    if (read(kAovAlbedo, 4)) {
+        for (uint32_t y = 0; y < H; ++y)
+            for (uint32_t x = 0; x < W; ++x) {
+                const size_t i = size_t(y) * W + x;
+                const float* p = &tmp_[(src_row(y) + x) * 4];
+                float* o = &fb.albedo[i * 4];
+                if (bg(i)) o[0] = o[1] = o[2] = 0;
+                else o[0] = p[0], o[1] = p[1], o[2] = p[2];
+                o[3] = 1;
+            }
+    } else {
+        for (size_t i = 0; i < n; ++i) fb.albedo[i * 4] = fb.albedo[i * 4 + 1] = fb.albedo[i * 4 + 2] = 0, fb.albedo[i * 4 + 3] = 1;
+    }
+    if (read(kPassAo, 3)) {
+        for (uint32_t y = 0; y < H; ++y)
+            for (uint32_t x = 0; x < W; ++x) {
+                const size_t i = size_t(y) * W + x;
+                const float* p = &tmp_[(src_row(y) + x) * 3];
+                fb.ao[i] = bg(i) ? 1.0f : std::clamp((p[0] + p[1] + p[2]) * (1.0f / 3.0f), 0.0f, 1.0f);
+            }
+    } else {
+        std::fill(fb.ao.begin(), fb.ao.end(), 1.0f);
+    }
+
+    last_published_samples_ = samples;
+    last_published_denoised_ = denoised;
+    if (denoised) {
+        std::lock_guard<std::mutex> state_lock(state_mutex_);
+        saw_denoised_ = true;
+    }
+    on_frame_(fb); // exceptions (e.g. out of memory) fail the render, see publish()
+}
+
+// ---- scene translation -----------------------------------------------------
+
+ccl::Shader* CyclesBackend::new_shader(const char* name, std::unique_ptr<ccl::ShaderGraph> graph) {
+    ccl::Scene* scene = session_->scene.get();
+    ccl::Shader* s = scene->create_node<ccl::Shader>();
+    s->name = name;
+    s->set_graph(std::move(graph));
+    s->tag_update(scene);
+    return s;
+}
+
+std::unique_ptr<ccl::ShaderGraph> CyclesBackend::material_graph(const Material& m) const {
+    auto g = std::make_unique<ccl::ShaderGraph>();
+    auto* p = g->create_node<ccl::PrincipledBsdfNode>();
+    p->set_base_color(f3(m.base_color));
+    p->set_metallic(std::clamp(m.metallic, 0.0f, 1.0f));
+    p->set_roughness(std::clamp(m.roughness, 0.0f, 1.0f));
+    p->set_specular_ior_level(std::clamp(m.specular, 0.0f, 1.0f)); // 0.5 = IOR unchanged
+    p->set_ior(m.ior > 0 ? m.ior : 1.5f);
+    p->set_transmission_weight(std::clamp(m.transmission, 0.0f, 1.0f));
+    p->set_alpha(std::clamp(m.alpha, 0.0f, 1.0f));
+    p->set_emission_color(f3(m.emission_color));
+    p->set_emission_strength(std::max(0.0f, m.emission_strength));
+    p->set_thin_wall(m.thin_walled ? 1 : 0);
+    g->connect(p->output("BSDF"), g->output()->input("Surface"));
+
+    auto* aov = g->create_node<ccl::OutputAOVNode>();
+    aov->set_name(ccl::ustring(kAovAlbedo));
+    if (!m.base_color_texture.empty()) {
+        // Vector defaults to the mesh's UV map (ATTR_STD_UV).
+        auto* tex = g->create_node<ccl::ImageTextureNode>();
+        tex->set_filename(ccl::ustring(m.base_color_texture));
+        tex->set_colorspace(ccl::u_colorspace_srgb);
+        g->connect(tex->output("Color"), p->input("Base Color"));
+        g->connect(tex->output("Color"), aov->input("Color"));
+    } else {
+        aov->set_color(f3(m.base_color));
+    }
+    return g;
+}
+
+std::unique_ptr<ccl::ShaderGraph> CyclesBackend::clay_graph() const {
+    auto g = std::make_unique<ccl::ShaderGraph>();
+    auto* d = g->create_node<ccl::DiffuseBsdfNode>();
+    d->set_color(ccl::make_float3(0.8f, 0.8f, 0.8f));
+    g->connect(d->output("BSDF"), g->output()->input("Surface"));
+    auto* aov = g->create_node<ccl::OutputAOVNode>();
+    aov->set_name(ccl::ustring(kAovAlbedo));
+    aov->set_color(ccl::make_float3(0.8f, 0.8f, 0.8f));
+    return g;
+}
+
+// Flat layer colour (object colour) times ambient occlusion, unlit.
+std::unique_ptr<ccl::ShaderGraph> CyclesBackend::line_graph(float ao_distance) const {
+    auto g = std::make_unique<ccl::ShaderGraph>();
+    auto* info = g->create_node<ccl::ObjectInfoNode>();
+    auto* ao = g->create_node<ccl::AmbientOcclusionNode>();
+    ao->set_distance(ao_distance);
+    ao->set_samples(2);
+    auto* em = g->create_node<ccl::EmissionNode>();
+    em->set_strength(1.0f);
+    g->connect(info->output("Color"), ao->input("Color"));
+    g->connect(ao->output("Color"), em->input("Color"));
+    g->connect(em->output("Emission"), g->output()->input("Surface"));
+    auto* aov = g->create_node<ccl::OutputAOVNode>();
+    aov->set_name(ccl::ustring(kAovAlbedo));
+    g->connect(info->output("Color"), aov->input("Color"));
+    return g;
+}
+
+void CyclesBackend::create_static_nodes() {
+    ccl::Scene* scene = session_->scene.get();
+
+    // Film passes. The denoised combined pass falls back to the noisy one
+    // until a denoised result exists.
+    auto add_pass = [&](ccl::PassType type, const char* name, ccl::PassMode mode = ccl::PassMode::NOISY) {
+        ccl::Pass* p = scene->create_node<ccl::Pass>();
+        p->set_type(type);
+        p->set_name(ccl::ustring(name));
+        p->set_mode(mode);
+    };
+    add_pass(ccl::PASS_COMBINED, kPassCombined);
+    if (denoise_request_ != RS_DENOISE_OFF) add_pass(ccl::PASS_COMBINED, kPassDenoised, ccl::PassMode::DENOISED);
+    add_pass(ccl::PASS_POSITION, kPassPosition);
+    add_pass(ccl::PASS_NORMAL, kPassNormal);
+    add_pass(ccl::PASS_OBJECT_ID, kPassObjectId);
+    add_pass(ccl::PASS_AO, kPassAo);
+    add_pass(ccl::PASS_AOV_COLOR, kAovAlbedo);
+    scene->film->set_exposure(1.0f);
+
+    // Default material for unknown ids: grey 0.8, roughness 0.5 (core.h).
+    default_material_ = new_shader("rs_default", material_graph(Material{}));
+    clay_shader_ = new_shader("rs_clay", clay_graph());
+    line_shader_ = new_shader("rs_line", line_graph(1.0f));
+
+    background_shader_ = new_shader("rs_world", std::make_unique<ccl::ShaderGraph>());
+    scene->background->set_shader(background_shader_);
+    scene->background->set_transparent(false);
+
+    // Sun: a distant light whose object -Z is the light direction.
+    {
+        auto g = std::make_unique<ccl::ShaderGraph>();
+        auto* em = g->create_node<ccl::EmissionNode>();
+        em->set_color(ccl::make_float3(1, 1, 1));
+        em->set_strength(1.0f);
+        g->connect(em->output("Emission"), g->output()->input("Surface"));
+        sun_shader_ = new_shader("rs_sun", std::move(g));
+        sun_ = scene->create_node<ccl::SunLight>();
+        ccl::array<ccl::Node*> used;
+        used.push_back_slow(sun_shader_);
+        sun_->set_used_shaders(used);
+        sun_->set_strength(ccl::zero_float3());
+        sun_->set_use_mis(true);
+        sun_->set_cast_shadow(true);
+        sun_object_ = scene->create_node<ccl::Object>();
+        sun_object_->set_geometry(sun_);
+        sun_object_->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
+        sun_object_->set_tfm(frame_z(ccl::make_float3(0, 0, 1)));
+    }
+    // Background light: importance sampling of sky / HDRI (Cycles enables it
+    // only when the background varies spatially).
+    {
+        auto* bl = scene->create_node<ccl::BackgroundLight>();
+        ccl::array<ccl::Node*> used;
+        used.push_back_slow(background_shader_);
+        bl->set_used_shaders(used);
+        bl->set_use_mis(true);
+        bl->set_map_resolution(1024);
+        auto* ob = scene->create_node<ccl::Object>();
+        ob->set_geometry(bl);
+        ob->set_tfm(ccl::transform_identity());
+    }
+}
+
+void CyclesBackend::sync_integrator(ModeClass mode, const RenderSettings& st) {
+    ccl::Integrator* it = session_->scene->integrator;
+    switch (mode) {
+    case ModeClass::Photo:
+        it->set_max_bounce(8);
+        it->set_max_diffuse_bounce(4);
+        it->set_max_glossy_bounce(4);
+        it->set_max_transmission_bounce(8);
+        it->set_transparent_max_bounce(8);
+        break;
+    case ModeClass::Clay:
+        it->set_max_bounce(4);
+        it->set_max_diffuse_bounce(3);
+        it->set_max_glossy_bounce(2);
+        it->set_max_transmission_bounce(2);
+        it->set_transparent_max_bounce(4);
+        break;
+    case ModeClass::Line: // unlit emission; only the AO node traces extra rays
+        it->set_max_bounce(0);
+        it->set_max_diffuse_bounce(0);
+        it->set_max_glossy_bounce(0);
+        it->set_max_transmission_bounce(0);
+        it->set_transparent_max_bounce(4);
+        break;
+    }
+    it->set_max_volume_bounce(0);
+    it->set_caustics_reflective(false);
+    it->set_caustics_refractive(false);
+    it->set_filter_glossy(1.0f);
+    it->set_sample_clamp_direct(0.0f);
+    it->set_sample_clamp_indirect(10.0f);
+    it->set_use_adaptive_sampling(false); // fixed sample counts per progressive step
+    it->set_seed(0);
+    it->set_ao_distance(st.ao_distance > 0 ? st.ao_distance : 1.0f); // AO pass ray length
+
+    const bool denoise = denoise_request_ != RS_DENOISE_OFF;
+    it->set_use_denoise(denoise);
+    if (denoise) {
+        it->set_denoiser_type(ccl::DENOISER_OPENIMAGEDENOISE);
+        it->set_denoise_use_gpu(denoise_request_ != RS_DENOISE_CPU);
+        it->set_denoise_start_sample(1);
+        it->set_denoiser_passes(ccl::DENOISER_PASS_ALBEDO | ccl::DENOISER_PASS_NORMAL);
+        // docs/m0.md: preview denoise uses prefilter FAST, quality BALANCED.
+        it->set_denoiser_prefilter(ccl::DENOISER_PREFILTER_FAST);
+        it->set_denoiser_quality(ccl::DENOISER_QUALITY_BALANCED);
+    }
+}
+
+void CyclesBackend::sync_camera(const Camera& c, uint32_t W, uint32_t H) {
+    ccl::Camera* cam = session_->scene->camera;
+    const ccl::float3 eye = f3(c.eye);
+    ccl::float3 f = f3(c.target) - eye;
+    if (!(ccl::len(f) > 1e-20f)) f = ccl::make_float3(0, 1, 0);
+    f = ccl::normalize(f);
+    ccl::float3 r = ccl::cross(f, f3(c.up));
+    if (!(ccl::len(r) > 1e-12f)) r = ccl::cross(f, std::fabs(f.z) < 0.99f ? ccl::make_float3(0, 0, 1) : ccl::make_float3(0, 1, 0));
+    r = ccl::normalize(r);
+    const ccl::float3 u = ccl::cross(r, f);
+    // Cycles camera space: +X right, +Y up, +Z forward (columns of camera-to-world).
+    ccl::Transform t;
+    t.x = ccl::make_float4(r.x, u.x, f.x, eye.x);
+    t.y = ccl::make_float4(r.y, u.y, f.y, eye.y);
+    t.z = ccl::make_float4(r.z, u.z, f.z, eye.z);
+    cam->set_matrix(t);
+
+    const bool ortho = c.projection == RS_PROJ_PARALLEL;
+    const float aspect = float(W) / float(H);
+    const float sx = float(c.lens_shift[0]), sy = float(c.lens_shift[1]);
+    cam->set_full_width(int(W));
+    cam->set_full_height(int(H));
+    if (ortho) {
+        // Orthographic viewplane is in world units; shift in frame heights.
+        const float h = float(c.ortho_height > 0 ? c.ortho_height : 1.0);
+        cam->set_camera_type(ccl::CAMERA_ORTHOGRAPHIC);
+        cam->set_viewplane_left((-0.5f * aspect + sx) * h);
+        cam->set_viewplane_right((0.5f * aspect + sx) * h);
+        cam->set_viewplane_bottom((-0.5f + sy) * h);
+        cam->set_viewplane_top((0.5f + sy) * h);
+    } else {
+        // Perspective viewplane spans [-1, 1] vertically at tan(fov/2): one frame
+        // height = 2 viewplane units, hence 2 * shift.
+        cam->set_camera_type(ccl::CAMERA_PERSPECTIVE);
+        cam->set_fov(float(std::clamp(c.fov_y_deg, 0.01, 179.0) * kPi / 180.0));
+        cam->set_viewplane_left(-aspect + 2.0f * sx);
+        cam->set_viewplane_right(aspect + 2.0f * sx);
+        cam->set_viewplane_bottom(-1.0f + 2.0f * sy);
+        cam->set_viewplane_top(1.0f + 2.0f * sy);
+    }
+    cam->set_nearclip(float(std::max(1e-5, c.near_clip)));
+    cam->set_farclip(float(c.far_clip > c.near_clip && c.far_clip < 1e30 ? c.far_clip : 1e30));
+    cam->need_flags_update = true;
+    cam->need_device_update = true;
+
+    std::lock_guard<std::mutex> lock(publish_mutex_);
+    cam_tfm_ = t;
+    cam_ortho_ = ortho;
+}
+
+void CyclesBackend::sync_environment(const Environment& e, ModeClass mode) {
+    ccl::Scene* scene = session_->scene.get();
+    auto g = std::make_unique<ccl::ShaderGraph>();
+    auto* bgn = g->create_node<ccl::BackgroundNode>();
+    g->connect(bgn->output("Background"), g->output()->input("Surface"));
+    ccl::float3 sun_rgb = ccl::zero_float3();
+    ccl::float3 sun_dir = ccl::make_float3(0, 0, 1);
+
+    if (mode == ModeClass::Line) {
+        bgn->set_color(ccl::make_float3(1, 1, 1)); // diagram paper
+        bgn->set_strength(1.0f);
+    } else if (e.kind == RS_ENV_UNIFORM) {
+        bgn->set_color(f3(e.sky_color));
+        bgn->set_strength(e.strength);
+    } else if (e.kind == RS_ENV_SUN_SKY) {
+        sun_dir = ccl::normalize(f3(e.sun_direction));
+        const float elev = std::asin(std::clamp(sun_dir.z, -1.0f, 1.0f));
+        auto* sky = g->create_node<ccl::SkyTextureNode>();
+        sky->set_sky_type(ccl::NODE_SKY_MULTIPLE_SCATTERING);
+        sky->set_sun_disc(false); // the sun is a separate light (sharp shadows, angle)
+        sky->set_sun_elevation(elev);
+        // Cycles sky azimuth: measured from +Y towards +X.
+        sky->set_sun_rotation(std::atan2(sun_dir.x, sun_dir.y));
+        sky->set_altitude(100.0f);
+        // Below the horizon the physical sky is near black; blend to a ground
+        // colour like the reference backend's (fades in over ~3 degrees).
+        auto* geo = g->create_node<ccl::GeometryNode>(); // background: Position = view direction
+        auto* xyz = g->create_node<ccl::SeparateXYZNode>();
+        auto* fac = g->create_node<ccl::MathNode>();
+        fac->set_math_type(ccl::NODE_MATH_MULTIPLY);
+        fac->set_value2(-20.0f);
+        fac->set_use_clamp(true);
+        auto* mix = g->create_node<ccl::MixColorNode>();
+        const float daylight = 0.04f + 0.96f * smoothstep(-0.1f, 0.25f, sun_dir.z);
+        mix->set_b(ccl::make_float3(0.32f, 0.30f, 0.27f) * (0.35f * daylight / kSkyScale));
+        g->connect(geo->output("Position"), xyz->input("Vector"));
+        g->connect(xyz->output("Z"), fac->input("Value1"));
+        g->connect(fac->output("Value"), mix->input("Factor"));
+        g->connect(sky->output("Color"), mix->input("A"));
+        g->connect(mix->output("Result"), bgn->input("Color"));
+        bgn->set_strength(e.strength * kSkyScale);
+        // Sun colour: warm near the horizon, off below it (same curve as the
+        // reference backend, so presets look alike across backends).
+        const float z = sun_dir.z;
+        const float t = smoothstep(0.0f, 0.4f, z), vis = smoothstep(-0.03f, 0.03f, z);
+        const ccl::float3 lo = ccl::make_float3(1.0f, 0.45f, 0.2f), hi = ccl::make_float3(1.0f, 0.96f, 0.9f);
+        sun_rgb = (lo + (hi - lo) * t) * (vis * std::max(0.0f, e.sun_strength));
+    } else { // RS_ENV_HDRI
+        auto* geo = g->create_node<ccl::GeometryNode>();
+        auto* map = g->create_node<ccl::MappingNode>();
+        map->set_mapping_type(ccl::NODE_MAPPING_TYPE_VECTOR);
+        // Positive rotation turns the environment counter-clockwise seen from above.
+        map->set_rotation(ccl::make_float3(0, 0, -e.hdri_rotation_deg * kPi / 180.0f));
+        auto* env = g->create_node<ccl::EnvironmentTextureNode>();
+        env->set_filename(ccl::ustring(e.hdri_path));
+        g->connect(geo->output("Position"), map->input("Vector"));
+        g->connect(map->output("Vector"), env->input("Vector"));
+        g->connect(env->output("Color"), bgn->input("Color"));
+        bgn->set_strength(e.strength);
+    }
+    background_shader_->set_graph(std::move(g));
+    background_shader_->tag_update(scene);
+    scene->background->tag_update(scene);
+
+    sun_->set_strength(sun_rgb);
+    sun_->set_angle(std::max(e.sun_angle_deg, 0.0f) * kPi / 180.0f);
+    sun_object_->set_tfm(frame_z(sun_dir));
+    sun_->tag_update(scene);
+    sun_object_->tag_update(scene);
+}
+
+void CyclesBackend::sync_material_shaders(const SceneSnapshot& scene, std::set<ccl::Shader*>& removed) {
+    for (auto it = material_shaders_.begin(); it != material_shaders_.end();) {
+        if (!scene.materials.count(it->first)) {
+            removed.insert(it->second.shader);
+            it = material_shaders_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    std::vector<uint32_t> ids;
+    ids.reserve(scene.materials.size());
+    for (const auto& [id, m] : scene.materials) ids.push_back(id);
+    std::sort(ids.begin(), ids.end());
+    for (uint32_t id : ids) {
+        const Material& m = scene.materials.at(id);
+        auto it = material_shaders_.find(id);
+        if (it == material_shaders_.end()) {
+            ccl::Shader* s = new_shader(("rs_mat_" + std::to_string(id)).c_str(), material_graph(m));
+            material_shaders_.emplace(id, MatShader{m, s});
+        } else if (!same(it->second.mat, m)) {
+            it->second.mat = m;
+            it->second.shader->set_graph(material_graph(m));
+            it->second.shader->tag_update(session_->scene.get());
+        }
+    }
+}
+
+ccl::Mesh* CyclesBackend::build_mesh(const Mesh& src, ccl::Shader* shader) {
+    const size_t nv = src.positions.size() / 3, nt = src.indices.size() / 3;
+    for (uint32_t i : src.indices)
+        if (i >= nv) return nullptr; // validated by the API layer; be safe anyway
+    ccl::Scene* scene = session_->scene.get();
+    ccl::Mesh* m = scene->create_node<ccl::Mesh>();
+    ccl::array<ccl::Node*> used;
+    used.push_back_slow(shader);
+    m->set_used_shaders(used);
+    m->resize_mesh(int(nv), int(nt));
+    ccl::packed_float3* P = m->get_position_for_write();
+    for (size_t i = 0; i < nv; ++i)
+        P[i] = ccl::make_float3(src.positions[i * 3], src.positions[i * 3 + 1], src.positions[i * 3 + 2]);
+    int* tri = m->get_triangles().data();
+    for (size_t i = 0; i < nt * 3; ++i) tri[i] = int(src.indices[i]);
+    const bool smooth = src.normals.size() == nv * 3 && nv > 0;
+    std::fill(m->get_smooth().begin(), m->get_smooth().end(), smooth);
+    std::fill(m->get_shader().begin(), m->get_shader().end(), 0);
+    m->tag_triangles_modified();
+    m->tag_shader_modified();
+    m->tag_smooth_modified();
+    if (smooth) {
+        ccl::Attribute* attr = m->attributes.add(ccl::ATTR_STD_VERTEX_NORMAL);
+        ccl::packed_normal* N = attr->data_for_write<ccl::packed_normal>();
+        for (size_t i = 0; i < nv; ++i) {
+            ccl::float3 n = ccl::make_float3(src.normals[i * 3], src.normals[i * 3 + 1], src.normals[i * 3 + 2]);
+            const float l = ccl::len(n);
+            n = (l > 1e-20f && std::isfinite(l)) ? n / l : ccl::make_float3(0, 0, 1);
+            N[i] = ccl::packed_normal(n);
+        }
+    }
+    if (src.uvs.size() == nv * 2 && nv > 0) {
+        ccl::Attribute* attr = m->attributes.add(ccl::ATTR_STD_UV);
+        ccl::float2* uv = attr->data_for_write<ccl::float2>();
+        for (size_t i = 0; i < nt * 3; ++i) {
+            const uint32_t v = src.indices[i];
+            uv[i] = ccl::make_float2(src.uvs[v * 2], src.uvs[v * 2 + 1]);
+        }
+    }
+    return m;
+}
+
+void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode) {
+    ccl::Scene* cs = session_->scene.get();
+    if (!objects_.empty()) {
+        cs->delete_nodes(std::set<ccl::Object*>(objects_.begin(), objects_.end()));
+        objects_.clear();
+    }
+    struct Item {
+        uint64_t id;
+        const Instance* inst;
+        std::shared_ptr<const Mesh> mesh;
+    };
+    std::vector<Item> visible;
+    visible.reserve(scene.instances.size());
+    for (const auto& [id, inst] : scene.instances) {
+        if (!inst.visible) continue;
+        auto lit = scene.layers.find(inst.layer_id);
+        if (lit != scene.layers.end() && !lit->second.visible) continue;
+        auto mit = scene.meshes.find(inst.mesh_id);
+        if (mit == scene.meshes.end() || !mit->second || mit->second->indices.empty()) continue;
+        visible.push_back({id, &inst, mit->second});
+    }
+    std::sort(visible.begin(), visible.end(), [](const Item& a, const Item& b) { return a.id < b.id; });
+
+    std::unordered_map<MeshKey, MeshEntry, MeshKeyHash> next;
+    uint32_t built = 0;
+    // Object-id pass: Cycles stores pass_id (an int) in a float pass. Use
+    // compact ids 1..N (0 = background; exact in float up to 2^24 distinct
+    // objects) and map them back to the uint32 object_index at readback.
+    pass_index_.clear();
+    std::unordered_map<uint32_t, int> pass_id_of;
+    objects_.reserve(visible.size());
+    for (const Item& it : visible) {
+        ccl::Shader* shader = default_material_;
+        if (mode == ModeClass::Clay) shader = clay_shader_;
+        else if (mode == ModeClass::Line) shader = line_shader_;
+        else if (auto ms = material_shaders_.find(it.inst->material_id); ms != material_shaders_.end())
+            shader = ms->second.shader;
+        const MeshKey key{it.mesh.get(), shader};
+        ccl::Mesh* mesh = nullptr;
+        if (auto n = next.find(key); n != next.end()) {
+            mesh = n->second.mesh;
+        } else if (auto c = meshes_.find(key); c != meshes_.end()) {
+            mesh = c->second.mesh;
+            next.emplace(key, std::move(c->second));
+            meshes_.erase(c);
+        } else {
+            mesh = build_mesh(*it.mesh, shader);
+            if (!mesh) continue;
+            ++built;
+            next.emplace(key, MeshEntry{it.mesh, mesh});
+        }
+        ccl::Transform tfm;
+        if (!to_transform(it.inst->transform, tfm)) continue;
+        ccl::Object* ob = cs->create_node<ccl::Object>();
+        ob->set_geometry(mesh);
+        ob->set_tfm(tfm);
+        auto [pid, added] = pass_id_of.try_emplace(it.inst->object_index, int(pass_index_.size()) + 1);
+        if (added) pass_index_.push_back(it.inst->object_index);
+        ob->set_pass_id(pid->second);
+        auto lit = scene.layers.find(it.inst->layer_id);
+        ob->set_color(lit == scene.layers.end() ? ccl::make_float3(0.8f, 0.8f, 0.8f) : f3(lit->second.color));
+        ob->set_random_id(ccl::hash_uint2(uint32_t(it.id), uint32_t(it.id >> 32)));
+        uint32_t vis = ccl::PATH_RAY_VISIBILITY_ALL;
+        if (!it.inst->cast_shadows) vis &= ~uint32_t(ccl::PATH_RAY_VISIBILITY_SHADOW);
+        ob->set_visibility(vis);
+        objects_.push_back(ob);
+    }
+    // Meshes not used any more (removed, or the mode/material changed their shader).
+    if (!meshes_.empty()) {
+        std::set<ccl::Geometry*> dead;
+        for (auto& [k, e] : meshes_) dead.insert(e.mesh);
+        cs->delete_nodes(dead);
+    }
+    meshes_ = std::move(next);
+    std::lock_guard<std::mutex> lock(pending_mutex_);
+    stats_.mesh_builds += built;
+}
+
+void CyclesBackend::sync(const SceneSnapshot& scene, const RenderSettings& st, bool geo, bool mat, bool env) {
+    const ModeClass mode = mode_class(st.mode);
+    const bool first = !synced_once_;
+    const bool mode_changed = first || mode != synced_mode_;
+    const float ao = st.ao_distance > 0 ? st.ao_distance : 1.0f;
+    if (first || ao != synced_ao_) {
+        line_shader_->set_graph(line_graph(ao));
+        line_shader_->tag_update(session_->scene.get());
+        synced_ao_ = ao;
+    }
+    std::set<ccl::Shader*> removed_shaders;
+    if (first || mat) sync_material_shaders(scene, removed_shaders);
+    if (first || geo || mat || mode_changed) sync_objects(scene, mode);
+    if (!removed_shaders.empty()) {
+        // No mesh uses them any more (sync_objects re-keyed every mesh).
+        for (ccl::Shader* s : removed_shaders) session_->scene->delete_node(s);
+    }
+    const bool line_changed = first || ((mode == ModeClass::Line) != (synced_mode_ == ModeClass::Line));
+    if (first || env || line_changed || !same(scene.environment, synced_env_)) {
+        sync_environment(scene.environment, mode);
+        synced_env_ = scene.environment;
+    }
+    sync_integrator(mode, st);
+    synced_mode_ = mode;
+    synced_once_ = true;
+}
+
+} // namespace
+
+TestFaults& test_faults() {
+    static TestFaults faults;
+    return faults;
+}
+
+bool stats(const Backend* b, CyclesStats* out) {
+    auto* cb = dynamic_cast<const CyclesBackend*>(b);
+    if (!cb || !out) return false;
+    *out = cb->stats();
+    return true;
+}
+
+} // namespace rs::cycles
+
+namespace rs {
+
+std::vector<rs_device_info> cycles_devices() {
+    std::vector<rs_device_info> out;
+    try {
+        for (const auto& d : cycles::device_list()) {
+            rs_device_info i{};
+            i.struct_size = sizeof(rs_device_info);
+            i.kind = cycles::kind_of(d);
+            const std::string name = d.description;
+            std::memcpy(i.name, name.data(), std::min(name.size(), sizeof(i.name) - 1));
+            std::memcpy(i.id, d.id.data(), std::min(d.id.size(), sizeof(i.id) - 1));
+            i.memory_bytes = d.type == ccl::DEVICE_CPU ? uint64_t(ccl::system_physical_ram()) : 0;
+            out.push_back(i);
+        }
+    } catch (...) {
+    }
+    return out;
+}
+
+std::unique_ptr<Backend> create_cycles_backend(const BackendCreateInfo& info, std::string* error) {
+    try {
+        const auto& devices = cycles::device_list();
+        const ccl::DeviceInfo* cpu = nullptr;
+        const ccl::DeviceInfo* gpu = nullptr;
+        const ccl::DeviceInfo* by_id = nullptr;
+        for (const auto& d : devices) {
+            if (d.type == ccl::DEVICE_CPU && !cpu) cpu = &d;
+            if (d.type == ccl::DEVICE_HIP && !gpu) gpu = &d;
+            if (!info.device_id.empty() && d.id == info.device_id) by_id = &d;
+        }
+        if (!cpu) {
+            if (error) *error = "Cycles reports no CPU device";
+            return nullptr;
+        }
+        // Preferred device; anything unavailable falls back to the CPU (core.h).
+        const ccl::DeviceInfo* pick = cpu;
+        if (by_id) pick = by_id;
+        else if (info.device == RS_DEVICE_AUTO || info.device == RS_DEVICE_HIP || info.device == RS_DEVICE_HIPRT)
+            pick = gpu ? gpu : cpu; // HIPRT: not compiled in (docs/m0.md: BVH2 for interactive)
+        std::string err;
+        if (pick != cpu) {
+            auto b = std::make_unique<cycles::CyclesBackend>(*pick, *cpu, info);
+            if (b->init(&err)) return b;
+            // GPU unusable (driver, kernels): fall back to the CPU.
+        }
+        auto b = std::make_unique<cycles::CyclesBackend>(*cpu, *cpu, info);
+        if (b->init(error)) return b;
+        if (error && !err.empty()) *error = err + "; " + *error;
+        return nullptr;
+    } catch (const std::exception& e) {
+        if (error) *error = e.what();
+        return nullptr;
+    }
+}
+
+} // namespace rs

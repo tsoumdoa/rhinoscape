@@ -1,0 +1,702 @@
+// C API implementation: validation, scene staging/commit, render control and
+// readback. Every entry point catches exceptions; nothing throws across the ABI.
+#include "session.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <new>
+#include <string>
+
+namespace {
+
+// Fixed-size buffer: recording an error never allocates, so the catch paths
+// below cannot throw (a second bad_alloc must not escape the C ABI).
+thread_local char g_last_error[512] = "";
+
+void set_error(const char* a, const char* b = "", const char* c = "") noexcept {
+    std::snprintf(g_last_error, sizeof g_last_error, "%s%s%s", a, b, c);
+}
+
+rs_status fail(rs_status st, const std::string& msg) noexcept {
+    set_error(msg.c_str());
+    return st;
+}
+rs_status fail(rs_status st, const char* msg) noexcept {
+    set_error(msg);
+    return st;
+}
+
+template <class Fn>
+rs_status guarded(const char* fn, Fn&& body) noexcept {
+    try {
+        return body();
+    } catch (const std::bad_alloc&) {
+        set_error(fn, ": out of memory");
+        return RS_ERR_OUT_OF_MEMORY;
+    } catch (const rs::DeviceError& e) {
+        set_error(fn, ": ", e.what());
+        return RS_ERR_DEVICE;
+    } catch (const std::exception& e) {
+        set_error(fn, ": ", e.what());
+        return RS_ERR_INTERNAL;
+    } catch (...) {
+        set_error(fn, ": unknown exception");
+        return RS_ERR_INTERNAL;
+    }
+}
+
+#define RS_CHECK_SESSION(s) \
+    if (!(s)) return fail(RS_ERR_INVALID_ARG, std::string(fn_name) + ": session is null")
+
+template <class T>
+rs_status check_struct(const T* p, const char* fn, const char* what) {
+    if (!p) return fail(RS_ERR_INVALID_ARG, std::string(fn) + ": " + what + " is null");
+    if (p->struct_size < sizeof(T))
+        return fail(RS_ERR_INVALID_ARG, std::string(fn) + ": " + what + "->struct_size " +
+                                            std::to_string(p->struct_size) + " < " + std::to_string(sizeof(T)));
+    return RS_OK;
+}
+#define RS_CHECK_STRUCT(p, what)                                   \
+    do {                                                           \
+        rs_status st_ = check_struct((p), fn_name, what);         \
+        if (st_ != RS_OK) return st_;                              \
+    } while (0)
+
+template <class It>
+bool all_finite(It b, It e) {
+    for (; b != e; ++b)
+        if (!std::isfinite(*b)) return false;
+    return true;
+}
+
+void copy_name(char* dst, size_t n, const std::string& src) {
+    std::memset(dst, 0, n);
+    std::memcpy(dst, src.data(), std::min(n - 1, src.size()));
+}
+
+bool backend_compiled(rs_backend_kind k) {
+    switch (k) {
+    case RS_BACKEND_AUTO:
+    case RS_BACKEND_REFERENCE: return true;
+#ifdef RS_WITH_CYCLES
+    case RS_BACKEND_CYCLES: return true;
+#endif
+    default: return false;
+    }
+}
+
+rs_backend_kind resolve_backend(rs_backend_kind k) {
+    if (k != RS_BACKEND_AUTO) return k;
+#ifdef RS_WITH_CYCLES
+    return RS_BACKEND_CYCLES;
+#else
+    return RS_BACKEND_REFERENCE;
+#endif
+}
+
+std::vector<rs_device_info> devices_for(rs_backend_kind k) {
+    k = resolve_backend(k);
+#ifdef RS_WITH_CYCLES
+    if (k == RS_BACKEND_CYCLES) return rs::cycles_devices();
+#endif
+    if (k == RS_BACKEND_REFERENCE) {
+        rs_device_info d{};
+        d.struct_size = sizeof(rs_device_info);
+        d.kind = RS_DEVICE_CPU;
+        copy_name(d.name, sizeof d.name, "CPU (reference tracer)");
+        copy_name(d.id, sizeof d.id, "CPU");
+        d.memory_bytes = 0;
+        return {d};
+    }
+    return {};
+}
+
+bool same(const rs::Instance& a, const rs::Instance& b) {
+    return a.mesh_id == b.mesh_id && a.transform == b.transform && a.material_id == b.material_id &&
+           a.layer_id == b.layer_id && a.object_index == b.object_index && a.visible == b.visible &&
+           a.cast_shadows == b.cast_shadows;
+}
+bool same(const rs::Material& a, const rs::Material& b) {
+    return a.base_color == b.base_color && a.metallic == b.metallic && a.roughness == b.roughness &&
+           a.specular == b.specular && a.transmission == b.transmission && a.ior == b.ior && a.alpha == b.alpha &&
+           a.emission_color == b.emission_color && a.emission_strength == b.emission_strength &&
+           a.thin_walled == b.thin_walled && a.base_color_texture == b.base_color_texture;
+}
+bool same(const rs::Camera& a, const rs::Camera& b) {
+    return a.projection == b.projection && a.eye == b.eye && a.target == b.target && a.up == b.up &&
+           a.fov_y_deg == b.fov_y_deg && a.ortho_height == b.ortho_height && a.lens_shift == b.lens_shift &&
+           a.near_clip == b.near_clip && a.far_clip == b.far_clip;
+}
+bool same(const rs::Environment& a, const rs::Environment& b) {
+    return a.kind == b.kind && a.sky_color == b.sky_color && a.strength == b.strength &&
+           a.sun_direction == b.sun_direction && a.sun_strength == b.sun_strength &&
+           a.sun_angle_deg == b.sun_angle_deg && a.hdri_path == b.hdri_path &&
+           a.hdri_rotation_deg == b.hdri_rotation_deg && a.ground_shadow_catcher == b.ground_shadow_catcher;
+}
+
+rs_status copy_rows(const uint8_t* src, size_t src_stride, uint8_t* dst, size_t dst_stride, uint32_t rows) {
+    for (uint32_t y = 0; y < rows; ++y) std::memcpy(dst + y * dst_stride, src + y * src_stride, src_stride);
+    return RS_OK;
+}
+
+} // namespace
+
+extern "C" {
+
+RS_API uint32_t RS_CALL rs_api_version(void) {
+    return (uint32_t(RS_API_VERSION_MAJOR) << 16) | uint32_t(RS_API_VERSION_MINOR);
+}
+
+RS_API const char* RS_CALL rs_last_error(void) { return g_last_error; }
+
+RS_API uint32_t RS_CALL rs_backend_available(rs_backend_kind backend) { return backend_compiled(backend) ? 1u : 0u; }
+
+RS_API rs_status RS_CALL rs_device_count(rs_backend_kind backend, uint32_t* out_count) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        if (!out_count) return fail(RS_ERR_INVALID_ARG, "rs_device_count: out_count is null");
+        if (!backend_compiled(backend)) return fail(RS_ERR_UNSUPPORTED, "rs_device_count: backend not compiled in");
+        *out_count = uint32_t(devices_for(backend).size());
+        return RS_OK;
+    });
+}
+
+RS_API rs_status RS_CALL rs_device_get(rs_backend_kind backend, uint32_t index, rs_device_info* out) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_STRUCT(out, "out");
+        if (!backend_compiled(backend)) return fail(RS_ERR_UNSUPPORTED, "rs_device_get: backend not compiled in");
+        auto devs = devices_for(backend);
+        if (index >= devs.size()) return fail(RS_ERR_NOT_FOUND, "rs_device_get: index out of range");
+        const uint32_t size = out->struct_size;
+        *out = devs[index];
+        out->struct_size = size;
+        return RS_OK;
+    });
+}
+
+// ---- session ----
+
+RS_API rs_status RS_CALL rs_session_create(const rs_session_desc* desc, rs_session** out) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        if (!out) return fail(RS_ERR_INVALID_ARG, "rs_session_create: out is null");
+        *out = nullptr;
+        RS_CHECK_STRUCT(desc, "desc");
+        if (desc->backend < RS_BACKEND_AUTO || desc->backend > RS_BACKEND_CYCLES)
+            return fail(RS_ERR_INVALID_ARG, "rs_session_create: unknown backend");
+        if (desc->device < RS_DEVICE_AUTO || desc->device > RS_DEVICE_METAL)
+            return fail(RS_ERR_INVALID_ARG, "rs_session_create: unknown device");
+        if (desc->denoiser < RS_DENOISE_AUTO || desc->denoiser > RS_DENOISE_GPU)
+            return fail(RS_ERR_INVALID_ARG, "rs_session_create: unknown denoiser");
+        if (!backend_compiled(desc->backend))
+            return fail(RS_ERR_UNSUPPORTED, "rs_session_create: backend not compiled in");
+
+        rs::BackendCreateInfo ci;
+        ci.device = desc->device;
+        ci.device_id = desc->device_id ? desc->device_id : "";
+        ci.denoiser = desc->denoiser;
+        ci.threads = desc->threads;
+
+        auto s = std::make_unique<rs_session>();
+        std::string err;
+        const rs_backend_kind kind = resolve_backend(desc->backend);
+#ifdef RS_WITH_CYCLES
+        if (kind == RS_BACKEND_CYCLES) {
+            s->backend = rs::create_cycles_backend(ci, &err);
+            if (!s->backend && desc->backend == RS_BACKEND_CYCLES)
+                return fail(RS_ERR_DEVICE, "rs_session_create: Cycles backend failed: " + err);
+        }
+#endif
+        if (!s->backend) {
+            (void)kind;
+            s->backend = rs::create_reference_backend(ci, &err);
+        }
+        if (!s->backend) return fail(RS_ERR_DEVICE, "rs_session_create: backend failed: " + err);
+        s->look = rs::default_look();
+        *out = s.release();
+        return RS_OK;
+    });
+}
+
+RS_API void RS_CALL rs_session_destroy(rs_session* s) {
+    if (!s) return;
+    try {
+        s->stop_render();
+        delete s;
+    } catch (...) {
+    }
+}
+
+RS_API rs_status RS_CALL rs_session_get_info(rs_session* s, rs_session_info* out) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_SESSION(s);
+        RS_CHECK_STRUCT(out, "out");
+        out->backend = s->backend->kind();
+        out->device = s->backend->device();
+        copy_name(out->device_name, sizeof out->device_name, s->backend->device_name());
+        out->denoiser = s->backend->denoiser();
+        return RS_OK;
+    });
+}
+
+RS_API rs_status RS_CALL rs_set_frame_callback(rs_session* s, rs_frame_callback cb, void* user) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_SESSION(s);
+        // Waits for an in-flight callback, so `user` may be freed after this returns.
+        std::lock_guard<std::mutex> cb_lock(s->callback_mutex);
+        std::lock_guard<std::mutex> lock(s->frame_mutex);
+        s->callback = cb;
+        s->callback_user = user;
+        return RS_OK;
+    });
+}
+
+// ---- staged scene ----
+
+RS_API rs_status RS_CALL rs_scene_clear(rs_session* s) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_SESSION(s);
+        s->meshes.clear();
+        s->instances.clear();
+        s->materials.clear();
+        s->layers.clear();
+        s->camera = rs::Camera{};
+        s->environment = rs::Environment{};
+        s->mark_all_dirty();
+        return RS_OK;
+    });
+}
+
+RS_API rs_status RS_CALL rs_mesh_set(rs_session* s, uint64_t mesh_id, const rs_mesh_desc* m) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_SESSION(s);
+        RS_CHECK_STRUCT(m, "mesh");
+        if (m->vertex_count > 0 && !m->positions) return fail(RS_ERR_INVALID_ARG, "rs_mesh_set: positions is null");
+        if (m->triangle_count > 0 && !m->indices) return fail(RS_ERR_INVALID_ARG, "rs_mesh_set: indices is null");
+        if (m->vertex_count > (1u << 30) || m->triangle_count > (1u << 30))
+            return fail(RS_ERR_INVALID_ARG, "rs_mesh_set: mesh too large");
+        auto mesh = std::make_shared<rs::Mesh>();
+        const size_t nv = m->vertex_count;
+        mesh->positions.assign(m->positions, m->positions + nv * 3);
+        if (!all_finite(mesh->positions.begin(), mesh->positions.end()))
+            return fail(RS_ERR_INVALID_ARG, "rs_mesh_set: non-finite position");
+        if (m->normals && nv) {
+            mesh->normals.assign(m->normals, m->normals + nv * 3);
+            if (!all_finite(mesh->normals.begin(), mesh->normals.end()))
+                return fail(RS_ERR_INVALID_ARG, "rs_mesh_set: non-finite normal");
+        }
+        if (m->uvs && nv) mesh->uvs.assign(m->uvs, m->uvs + nv * 2);
+        mesh->indices.assign(m->indices, m->indices + size_t(m->triangle_count) * 3);
+        for (uint32_t i : mesh->indices)
+            if (i >= m->vertex_count) return fail(RS_ERR_INVALID_ARG, "rs_mesh_set: index out of range");
+        s->meshes[mesh_id] = std::move(mesh);
+        s->dirty_geometry = true;
+        return RS_OK;
+    });
+}
+
+RS_API rs_status RS_CALL rs_mesh_remove(rs_session* s, uint64_t mesh_id) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_SESSION(s);
+        if (!s->meshes.erase(mesh_id)) return fail(RS_ERR_NOT_FOUND, "rs_mesh_remove: no such mesh");
+        s->dirty_geometry = true;
+        return RS_OK;
+    });
+}
+
+RS_API rs_status RS_CALL rs_instance_set(rs_session* s, uint64_t instance_id, const rs_instance_desc* d) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_SESSION(s);
+        RS_CHECK_STRUCT(d, "inst");
+        if (!all_finite(std::begin(d->transform), std::end(d->transform)))
+            return fail(RS_ERR_INVALID_ARG, "rs_instance_set: non-finite transform");
+        rs::Instance inst;
+        inst.mesh_id = d->mesh_id;
+        std::copy(std::begin(d->transform), std::end(d->transform), inst.transform.begin());
+        inst.material_id = d->material_id;
+        inst.layer_id = d->layer_id;
+        inst.object_index = d->object_index;
+        inst.visible = d->visible != 0;
+        inst.cast_shadows = d->cast_shadows != 0;
+        auto it = s->instances.find(instance_id);
+        if (it != s->instances.end() && same(it->second, inst)) return RS_OK;
+        s->instances[instance_id] = inst;
+        s->dirty_geometry = true;
+        return RS_OK;
+    });
+}
+
+RS_API rs_status RS_CALL rs_instance_remove(rs_session* s, uint64_t instance_id) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_SESSION(s);
+        if (!s->instances.erase(instance_id)) return fail(RS_ERR_NOT_FOUND, "rs_instance_remove: no such instance");
+        s->dirty_geometry = true;
+        return RS_OK;
+    });
+}
+
+RS_API rs_status RS_CALL rs_material_set(rs_session* s, uint32_t material_id, const rs_material_desc* d) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_SESSION(s);
+        RS_CHECK_STRUCT(d, "mat");
+        const float vals[] = {d->base_color[0], d->base_color[1], d->base_color[2], d->metallic, d->roughness,
+                              d->specular, d->transmission, d->ior, d->alpha, d->emission_color[0],
+                              d->emission_color[1], d->emission_color[2], d->emission_strength};
+        if (!all_finite(std::begin(vals), std::end(vals)))
+            return fail(RS_ERR_INVALID_ARG, "rs_material_set: non-finite value");
+        rs::Material m;
+        m.base_color = {d->base_color[0], d->base_color[1], d->base_color[2]};
+        m.metallic = d->metallic;
+        m.roughness = d->roughness;
+        m.specular = d->specular;
+        m.transmission = d->transmission;
+        m.ior = d->ior;
+        m.alpha = d->alpha;
+        m.emission_color = {d->emission_color[0], d->emission_color[1], d->emission_color[2]};
+        m.emission_strength = d->emission_strength;
+        m.thin_walled = d->thin_walled != 0;
+        if (d->base_color_texture) m.base_color_texture = d->base_color_texture;
+        auto it = s->materials.find(material_id);
+        if (it != s->materials.end() && same(it->second, m)) return RS_OK;
+        s->materials[material_id] = std::move(m);
+        s->dirty_materials = true;
+        return RS_OK;
+    });
+}
+
+RS_API rs_status RS_CALL rs_layer_set(rs_session* s, uint32_t layer_id, const rs_layer_desc* d) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_SESSION(s);
+        RS_CHECK_STRUCT(d, "layer");
+        if (!all_finite(std::begin(d->color), std::end(d->color)))
+            return fail(RS_ERR_INVALID_ARG, "rs_layer_set: non-finite colour");
+        rs::Layer l;
+        l.color = {d->color[0], d->color[1], d->color[2]};
+        l.visible = d->visible != 0;
+        auto it = s->layers.find(layer_id);
+        const bool existed = it != s->layers.end();
+        const rs::Layer old = existed ? it->second : rs::Layer{};
+        if (existed && old.color == l.color && old.visible == l.visible) return RS_OK;
+        s->layers[layer_id] = l;
+        // Visibility changes what geometry exists; colour feeds LINE-mode fills.
+        if (!existed || old.visible != l.visible) s->dirty_geometry = true;
+        if (!existed || old.color != l.color) s->dirty_materials = true;
+        return RS_OK;
+    });
+}
+
+RS_API rs_status RS_CALL rs_camera_set(rs_session* s, const rs_camera_desc* d) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_SESSION(s);
+        RS_CHECK_STRUCT(d, "cam");
+        if (d->projection != RS_PROJ_PERSPECTIVE && d->projection != RS_PROJ_PARALLEL)
+            return fail(RS_ERR_INVALID_ARG, "rs_camera_set: unknown projection");
+        const double vals[] = {d->eye[0], d->eye[1], d->eye[2], d->target[0], d->target[1], d->target[2],
+                               d->up[0], d->up[1], d->up[2], d->fov_y_deg, d->ortho_height, d->lens_shift[0],
+                               d->lens_shift[1], d->near_clip, d->far_clip};
+        if (!all_finite(std::begin(vals), std::end(vals))) return fail(RS_ERR_INVALID_ARG, "rs_camera_set: non-finite value");
+        const double f[3] = {d->target[0] - d->eye[0], d->target[1] - d->eye[1], d->target[2] - d->eye[2]};
+        const double fl = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+        const double ul = std::sqrt(d->up[0] * d->up[0] + d->up[1] * d->up[1] + d->up[2] * d->up[2]);
+        if (fl <= 0 || ul <= 0) return fail(RS_ERR_INVALID_ARG, "rs_camera_set: eye == target or zero up");
+        const double c[3] = {f[1] * d->up[2] - f[2] * d->up[1], f[2] * d->up[0] - f[0] * d->up[2],
+                             f[0] * d->up[1] - f[1] * d->up[0]};
+        if (std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]) < 1e-9 * fl * ul)
+            return fail(RS_ERR_INVALID_ARG, "rs_camera_set: up is parallel to the view direction");
+        if (d->projection == RS_PROJ_PERSPECTIVE && !(d->fov_y_deg > 0 && d->fov_y_deg < 179.0))
+            return fail(RS_ERR_INVALID_ARG, "rs_camera_set: fov_y_deg must be in (0, 179)");
+        if (d->projection == RS_PROJ_PARALLEL && !(d->ortho_height > 0))
+            return fail(RS_ERR_INVALID_ARG, "rs_camera_set: ortho_height must be > 0");
+        if (d->near_clip < 0 || (d->far_clip > 0 && d->far_clip <= d->near_clip))
+            return fail(RS_ERR_INVALID_ARG, "rs_camera_set: bad clip range");
+        rs::Camera cam;
+        cam.projection = d->projection;
+        for (int i = 0; i < 3; ++i) {
+            cam.eye[i] = d->eye[i];
+            cam.target[i] = d->target[i];
+            cam.up[i] = d->up[i];
+        }
+        cam.fov_y_deg = d->fov_y_deg;
+        cam.ortho_height = d->ortho_height;
+        cam.lens_shift = {d->lens_shift[0], d->lens_shift[1]};
+        cam.near_clip = d->near_clip;
+        cam.far_clip = d->far_clip > 0 ? d->far_clip : 1e30;
+        if (same(cam, s->camera)) return RS_OK;
+        s->camera = cam;
+        s->dirty_camera = true;
+        return RS_OK;
+    });
+}
+
+RS_API rs_status RS_CALL rs_environment_set(rs_session* s, const rs_environment_desc* d) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_SESSION(s);
+        RS_CHECK_STRUCT(d, "env");
+        if (d->kind < RS_ENV_UNIFORM || d->kind > RS_ENV_HDRI)
+            return fail(RS_ERR_INVALID_ARG, "rs_environment_set: unknown kind");
+        if (d->kind == RS_ENV_HDRI && s->backend->kind() == RS_BACKEND_REFERENCE)
+            return fail(RS_ERR_UNSUPPORTED, "rs_environment_set: HDRI is not supported by the reference backend");
+        const double vals[] = {d->sky_color[0], d->sky_color[1], d->sky_color[2], d->strength, d->sun_direction[0],
+                               d->sun_direction[1], d->sun_direction[2], d->sun_strength, d->sun_angle_deg,
+                               d->hdri_rotation_deg};
+        if (!all_finite(std::begin(vals), std::end(vals)))
+            return fail(RS_ERR_INVALID_ARG, "rs_environment_set: non-finite value");
+        rs::Environment e;
+        e.kind = d->kind;
+        e.sky_color = {d->sky_color[0], d->sky_color[1], d->sky_color[2]};
+        e.strength = d->strength;
+        const double sl = std::sqrt(d->sun_direction[0] * d->sun_direction[0] + d->sun_direction[1] * d->sun_direction[1] +
+                                    d->sun_direction[2] * d->sun_direction[2]);
+        if (d->kind == RS_ENV_SUN_SKY && !(sl > 0))
+            return fail(RS_ERR_INVALID_ARG, "rs_environment_set: sun_direction is zero");
+        if (sl > 0)
+            e.sun_direction = {d->sun_direction[0] / sl, d->sun_direction[1] / sl, d->sun_direction[2] / sl};
+        e.sun_strength = d->sun_strength;
+        e.sun_angle_deg = d->sun_angle_deg;
+        if (d->hdri_path) e.hdri_path = d->hdri_path;
+        e.hdri_rotation_deg = d->hdri_rotation_deg;
+        e.ground_shadow_catcher = d->ground_shadow_catcher != 0;
+        if (same(e, s->environment)) return RS_OK;
+        s->environment = std::move(e);
+        s->dirty_environment = true;
+        return RS_OK;
+    });
+}
+
+RS_API rs_status RS_CALL rs_scene_commit(rs_session* s, uint64_t revision) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_SESSION(s);
+        for (const auto& [id, inst] : s->instances)
+            if (!s->meshes.count(inst.mesh_id))
+                return fail(RS_ERR_NOT_FOUND, "rs_scene_commit: instance " + std::to_string(id) +
+                                                  " references unknown mesh " + std::to_string(inst.mesh_id) +
+                                                  "; nothing committed");
+        const auto now = rs_session::clock::now();
+        const bool changed = s->any_dirty() || !s->committed;
+        s->committed = s->make_snapshot(revision);
+        s->commit_time = now;
+        if (!s->render_active) {
+            s->backend->set_scene(s->committed);
+            return RS_OK;
+        }
+        if (changed) {
+            s->restart_render(now);
+        } else {
+            // Nothing changed: keep accumulating; later frames carry the new revision.
+            s->backend->set_scene(s->committed);
+            s->render_revision.store(revision);
+        }
+        return RS_OK;
+    });
+}
+
+// ---- rendering ----
+
+RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings* d) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_SESSION(s);
+        RS_CHECK_STRUCT(d, "settings");
+        if (d->width == 0 || d->height == 0 || d->width > 16384 || d->height > 16384)
+            return fail(RS_ERR_INVALID_ARG, "rs_render_start: width/height must be 1..16384");
+        if (d->mode < RS_MODE_PHOTO || d->mode > RS_MODE_MUTED)
+            return fail(RS_ERR_INVALID_ARG, "rs_render_start: unknown mode");
+        if (!std::isfinite(d->preview_scale) || d->preview_scale < 0 || d->preview_scale > 1)
+            return fail(RS_ERR_INVALID_ARG, "rs_render_start: preview_scale must be in [0, 1] (0 = full)");
+        if (!std::isfinite(d->ao_distance) || d->ao_distance < 0)
+            return fail(RS_ERR_INVALID_ARG, "rs_render_start: ao_distance must be >= 0 (0 = default)");
+        s->stop_render();
+        s->settings.width = d->width;
+        s->settings.height = d->height;
+        s->settings.mode = d->mode;
+        s->settings.max_samples = d->max_samples;
+        s->settings.preview_scale = d->preview_scale > 0 ? d->preview_scale : 1.0f;
+        s->settings.ao_distance = d->ao_distance > 0 ? d->ao_distance : 1.0f;
+        s->render_active = true;
+        try {
+            s->restart_render(rs_session::clock::now());
+        } catch (...) {
+            s->render_active = false; // e.g. rs::DeviceError: no device could render
+            throw;
+        }
+        return RS_OK;
+    });
+}
+
+RS_API rs_status RS_CALL rs_render_cancel(rs_session* s) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_SESSION(s);
+        s->render_active = false;
+        s->stop_render();
+        return RS_OK;
+    });
+}
+
+RS_API rs_status RS_CALL rs_render_get_status(rs_session* s, rs_render_status* out) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    return guarded(fn_name, [&] {
+        RS_CHECK_SESSION(s);
+        RS_CHECK_STRUCT(out, "out");
+        const std::string err = s->backend->render_error();
+        out->failed = err.empty() ? 0 : 1;
+        copy_name(out->message, sizeof out->message, err);
+        return RS_OK;
+    });
+}
+
+RS_API rs_status RS_CALL rs_look_set(rs_session* s, const rs_look_desc* d) {
+    const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
+    const rs_status st = guarded(fn_name, [&]() -> rs_status {
+        RS_CHECK_SESSION(s);
+        RS_CHECK_STRUCT(d, "look");
+        if (d->view != RS_VIEW_AGX && d->view != RS_VIEW_STANDARD)
+            return fail(RS_ERR_INVALID_ARG, "rs_look_set: unknown view transform");
+        const float vals[] = {d->exposure_ev, d->white_balance_k, d->contrast, d->saturation, d->grain, d->vignette};
+        if (!all_finite(std::begin(vals), std::end(vals))) return fail(RS_ERR_INVALID_ARG, "rs_look_set: non-finite value");
+        if (d->white_balance_k < 1000 || d->white_balance_k > 40000)
+            return fail(RS_ERR_INVALID_ARG, "rs_look_set: white_balance_k must be in [1000, 40000]");
+        if (!(d->contrast > 0) || d->saturation < 0)
+            return fail(RS_ERR_INVALID_ARG, "rs_look_set: contrast must be > 0 and saturation >= 0");
+        std::lock_guard<std::mutex> lock(s->frame_mutex);
+        s->look = *d;
+        s->look.struct_size = sizeof(rs_look_desc);
+        s->look.exposure_ev = std::clamp(d->exposure_ev, -32.0f, 32.0f);
+        s->look.grain = std::clamp(d->grain, 0.0f, 1.0f);
+        s->look.vignette = std::clamp(d->vignette, 0.0f, 1.0f);
+        s->display_valid = false;
+        return RS_OK;
+    });
+    if (st != RS_OK || !s) return st;
+    // Re-apply the look to the last frame now, then tell the app (same frame info).
+    return guarded(fn_name, [&] {
+        std::lock_guard<std::mutex> cb_lock(s->callback_mutex); // same order as on_frame
+        rs_frame_callback cb;
+        void* user;
+        rs_frame_info info;
+        {
+            std::lock_guard<std::mutex> lock(s->frame_mutex);
+            if (!s->have_frame) return RS_OK;
+            s->ensure_display_locked();
+            cb = s->callback;
+            user = s->callback_user;
+            info = s->frame_info;
+        }
+        if (cb) cb(user, &info);
+        return RS_OK;
+    });
+}
+
+// ---- readback ----
+// One implementation for all read functions. cap_w/cap_h == 0 means the legacy
+// "caller guarantees the size" functions; otherwise the destination capacity is
+// checked against the frame under the frame lock.
+
+namespace {
+enum class ReadKind { Display, Linear, Pass };
+
+rs_status read_frame(const char* fn_name, rs_session* s, ReadKind kind, rs_pass pass, void* dst, size_t stride,
+                     uint32_t cap_w, uint32_t cap_h, bool checked, uint32_t* out_channels, rs_frame_info* out_info) {
+    RS_CHECK_SESSION(s);
+    if (out_info) RS_CHECK_STRUCT(out_info, "out_info");
+    std::lock_guard<std::mutex> lock(s->frame_mutex);
+    if (!s->have_frame) return fail(RS_ERR_NOT_FOUND, std::string(fn_name) + ": no frame yet");
+    const uint32_t w = s->frame.width, h = s->frame.height;
+    const std::vector<float>* buf = nullptr;
+    uint32_t ch = 4;
+    size_t bpp = 16;
+    switch (kind) {
+    case ReadKind::Display: bpp = 4; break;
+    case ReadKind::Linear: buf = &s->frame.color; break;
+    case ReadKind::Pass:
+        switch (pass) {
+        case RS_PASS_DEPTH: buf = &s->frame.depth, ch = 1; break;
+        case RS_PASS_NORMAL: buf = &s->frame.normal; break;
+        case RS_PASS_ALBEDO: buf = &s->frame.albedo; break;
+        case RS_PASS_AO: buf = &s->frame.ao, ch = 1; break;
+        case RS_PASS_OBJECT_ID: buf = &s->frame.object_id, ch = 1; break;
+        default: return fail(RS_ERR_INVALID_ARG, std::string(fn_name) + ": unknown pass");
+        }
+        bpp = size_t(ch) * sizeof(float);
+        break;
+    }
+    if (buf && buf->size() < size_t(w) * h * ch)
+        return fail(kind == ReadKind::Pass ? RS_ERR_NOT_FOUND : RS_ERR_INTERNAL,
+                    std::string(fn_name) + ": buffer not produced by this backend");
+    if (out_channels) *out_channels = ch;
+    if (out_info) {
+        const uint32_t size = out_info->struct_size;
+        *out_info = s->frame_info;
+        out_info->struct_size = size;
+    }
+    if (!dst) return RS_OK; // size query
+    const size_t row = size_t(w) * bpp;
+    if (checked) {
+        if (size_t(cap_w) * bpp > stride)
+            return fail(RS_ERR_INVALID_ARG, std::string(fn_name) + ": stride < capacity_width * bytes per pixel");
+        if (w > cap_w || h > cap_h)
+            return fail(RS_ERR_FRAME_SIZE, std::string(fn_name) + ": frame " + std::to_string(w) + "x" +
+                                               std::to_string(h) + " does not fit the destination " +
+                                               std::to_string(cap_w) + "x" + std::to_string(cap_h));
+    }
+    if (stride < row) return fail(RS_ERR_INVALID_ARG, std::string(fn_name) + ": stride < width * bytes per pixel");
+    const uint8_t* src;
+    if (kind == ReadKind::Display) {
+        s->ensure_display_locked();
+        src = s->display.data();
+    } else {
+        src = reinterpret_cast<const uint8_t*>(buf->data());
+    }
+    copy_rows(src, row, static_cast<uint8_t*>(dst), stride, h);
+    return RS_OK;
+}
+} // namespace
+
+#define RS_READ(kind, pass, dst, stride, cw, ch_, checked, outc, info)                                          \
+    const char* const fn_name = __func__;                                                                     \
+    return guarded(fn_name, [&] { return read_frame(fn_name, s, kind, pass, dst, stride, cw, ch_, checked, outc, info); })
+
+RS_API rs_status RS_CALL rs_frame_read_display(rs_session* s, uint8_t* rgba8, size_t stride, rs_frame_info* out_info) {
+    RS_READ(ReadKind::Display, RS_PASS_DEPTH, rgba8, stride, 0, 0, false, nullptr, out_info);
+}
+
+RS_API rs_status RS_CALL rs_frame_read_linear(rs_session* s, float* rgba32f, size_t stride, rs_frame_info* out_info) {
+    RS_READ(ReadKind::Linear, RS_PASS_DEPTH, rgba32f, stride, 0, 0, false, nullptr, out_info);
+}
+
+RS_API rs_status RS_CALL rs_frame_read_pass(rs_session* s, rs_pass pass, float* dst, size_t stride, uint32_t* out_channels) {
+    RS_READ(ReadKind::Pass, pass, dst, stride, 0, 0, false, out_channels, nullptr);
+}
+
+RS_API rs_status RS_CALL rs_frame_read_display_into(rs_session* s, uint8_t* rgba8, size_t stride, uint32_t capacity_width,
+                                                    uint32_t capacity_height, rs_frame_info* out_info) {
+    RS_READ(ReadKind::Display, RS_PASS_DEPTH, rgba8, stride, capacity_width, capacity_height, true, nullptr, out_info);
+}
+
+RS_API rs_status RS_CALL rs_frame_read_linear_into(rs_session* s, float* rgba32f, size_t stride, uint32_t capacity_width,
+                                                   uint32_t capacity_height, rs_frame_info* out_info) {
+    RS_READ(ReadKind::Linear, RS_PASS_DEPTH, rgba32f, stride, capacity_width, capacity_height, true, nullptr, out_info);
+}
+
+RS_API rs_status RS_CALL rs_frame_read_pass_into(rs_session* s, rs_pass pass, float* dst, size_t stride,
+                                                 uint32_t capacity_width, uint32_t capacity_height,
+                                                 uint32_t* out_channels, rs_frame_info* out_info) {
+    RS_READ(ReadKind::Pass, pass, dst, stride, capacity_width, capacity_height, true, out_channels, out_info);
+}
+
+} // extern "C"

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- netstandard2.0 so the Rhino 8 plugin can load it on .NET Framework 4.8 and on modern .NET. -->
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RootNamespace>Rhinoscape.Protocol</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+  </PropertyGroup>
+
+  <!-- Deliberately no package references: the Rhino 8 plugin must not pull System.Memory & co.
+       into Rhino's .NET Framework process. XxHash64 is implemented in Xxh64.cs. -->
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Rhinoscape.Protocol.Tests" />
+  </ItemGroup>
+
+</Project>

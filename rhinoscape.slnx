@@ -1,0 +1,26 @@
+<Solution>
+  <Folder Name="/app/">
+    <Project Path="app/src/Rhinoscape.App/Rhinoscape.App.csproj" />
+    <Project Path="app/tests/Rhinoscape.App.Tests/Rhinoscape.App.Tests.csproj" />
+  </Folder>
+  <Folder Name="/plugin/" />
+  <Folder Name="/plugin/src/">
+    <Project Path="plugin/src/Rhinoscape.Plugin.Core/Rhinoscape.Plugin.Core.csproj" />
+    <Project Path="plugin/src/Rhinoscape.Plugin/Rhinoscape.Plugin.csproj" />
+  </Folder>
+  <Folder Name="/plugin/tests/">
+    <Project Path="plugin/tests/rhino-smoke/SmokeClient/SmokeClient.csproj" />
+    <Project Path="plugin/tests/Rhinoscape.Plugin.Core.Tests/Rhinoscape.Plugin.Core.Tests.csproj" />
+  </Folder>
+  <Folder Name="/protocol/" />
+  <Folder Name="/protocol/src/">
+    <Project Path="protocol/src/Rhinoscape.Protocol/Rhinoscape.Protocol.csproj" />
+  </Folder>
+  <Folder Name="/protocol/tests/">
+    <Project Path="protocol/tests/Rhinoscape.Protocol.Tests/Rhinoscape.Protocol.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/" />
+  <Folder Name="/tools/sim/">
+    <Project Path="tools/sim/Rhinoscape.Sim.csproj" />
+  </Folder>
+</Solution>

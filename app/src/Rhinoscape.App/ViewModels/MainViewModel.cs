@@ -1,0 +1,226 @@
+using System.Globalization;
+using Avalonia.Media;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Rhinoscape.App.Interop;
+using Rhinoscape.App.Look;
+using Rhinoscape.App.Rendering;
+
+namespace Rhinoscape.App.ViewModels;
+
+public enum SyncStatus { Demo, Connecting, Connected, Disconnected }
+
+public sealed class PresetItem(Preset preset)
+{
+    public Preset Preset { get; } = preset;
+    public string Name => Preset.Name;
+
+    /// <summary>
+    /// Sky-to-ground gradient standing in for a thumbnail. Created lazily because
+    /// brushes are thread-affine and only the UI thread should touch them.
+    /// </summary>
+    public IBrush Swatch => _swatch ??= new LinearGradientBrush
+    {
+        StartPoint = new Avalonia.RelativePoint(0, 0, Avalonia.RelativeUnit.Relative),
+        EndPoint = new Avalonia.RelativePoint(0, 1, Avalonia.RelativeUnit.Relative),
+        GradientStops =
+        {
+            new GradientStop(Color.Parse(Preset.Swatch.Top), 0),
+            new GradientStop(Color.Parse(Preset.Swatch.Bottom), 1),
+        },
+    };
+
+    private IBrush? _swatch;
+}
+
+public partial class MainViewModel : ObservableObject
+{
+    private readonly IRenderHost? _host;
+    private bool _suppressPush;
+
+    public MainViewModel(IRenderHost? host, SyncStatus syncStatus, string? startupMessage = null)
+    {
+        _host = host;
+        _syncStatus = syncStatus;
+        _statusMessage = startupMessage;
+        PresetItems = Presets.All.Select(p => new PresetItem(p)).ToList();
+        _selectedPresetItem = PresetItems[0];
+        _timeOfDay = Presets.Default.DefaultHour;
+
+        var info = host?.SessionInfo;
+        RenderDevice = info is null ? "No core loaded" : $"{info.DeviceName} ({info.Device}, {info.Backend})";
+        DenoiseDevice = info is null ? "–" : info.Denoiser.ToString();
+
+        if (host is not null) host.FrameUpdated += OnFrameUpdated;
+    }
+
+    // ---- left rail ----
+
+    public IReadOnlyList<ViewMode> Modes { get; } = Enum.GetValues<ViewMode>();
+    public IReadOnlyList<PresetItem> PresetItems { get; }
+
+    [ObservableProperty] private ViewMode _selectedMode = ViewMode.Photo;
+    [ObservableProperty] private PresetItem _selectedPresetItem;
+    [ObservableProperty] private double _timeOfDay;
+    [ObservableProperty] private double _exposureEv;
+
+    public Preset SelectedPreset => SelectedPresetItem.Preset;
+    public double MinHour => Presets.MinHour;
+    public double MaxHour => Presets.MaxHour;
+
+    public string TimeOfDayText
+    {
+        get
+        {
+            var t = TimeSpan.FromHours(TimeOfDay);
+            return $"{(int)t.TotalHours:00}:{t.Minutes:00}";
+        }
+    }
+
+    public string ExposureText => ExposureEv.ToString("+0.0;−0.0;0.0", CultureInfo.InvariantCulture) + " EV";
+
+    // ---- bottom bar ----
+
+    [ObservableProperty] private SyncStatus _syncStatus;
+    [ObservableProperty] private bool _cameraLocked;
+    [ObservableProperty] private string? _statusMessage;
+    [ObservableProperty] private string _sampleText = "";
+    [ObservableProperty] private IImage? _frame;
+
+    [ObservableProperty] private string? _documentName;
+
+    public string SyncText => SyncStatus == SyncStatus.Connected && !string.IsNullOrEmpty(DocumentName)
+        ? $"Connected · {DocumentName}"
+        : SyncStatus.ToString();
+
+    /// <summary>Connection state from the protocol client (call on the UI thread).</summary>
+    public void SetSync(SyncStatus status, string? documentName = null)
+    {
+        if (documentName is not null) DocumentName = documentName;
+        SyncStatus = status;
+        OnPropertyChanged(nameof(SyncText));
+        if (status == SyncStatus.Connected && StatusMessage is { } m && m.StartsWith("Not connected", StringComparison.Ordinal))
+            StatusMessage = null;
+    }
+    public IReadOnlyList<ExportSize> ExportSizes { get; } = ExportSize.Standard;
+    [ObservableProperty] private ExportSize _selectedExportSize = ExportSize.Standard[0];
+    [ObservableProperty] private bool _isExporting;
+
+    /// <summary>Set by the view: asks the user for a .png path (null = cancelled).</summary>
+    public Func<Task<string?>>? PickExportPath { get; set; }
+
+    // ---- right drawer (Advanced) ----
+
+    [ObservableProperty] private bool _isAdvancedOpen;
+    [ObservableProperty] private decimal? _maxSamples = 256; // decimal? to match NumericUpDown.Value
+    [ObservableProperty] private double _resolutionScale = 1.0;
+    public string RenderDevice { get; }
+    public string DenoiseDevice { get; }
+    public string ResolutionScaleText => $"{ResolutionScale:0.00}×";
+
+    public bool HasCore => _host is not null;
+
+    /// <summary>Pushes the full initial state (default preset, Photo mode) to the renderer.</summary>
+    public void Initialize()
+    {
+        PushEnvironment();
+        PushLook();
+        PushRenderOptions();
+    }
+
+    // ---- change handlers ----
+
+    partial void OnSelectedPresetItemChanged(PresetItem value)
+    {
+        // A preset sets light and look together and resets the two user knobs.
+        _suppressPush = true;
+        try
+        {
+            TimeOfDay = value.Preset.DefaultHour;
+            ExposureEv = 0;
+        }
+        finally { _suppressPush = false; }
+        OnPropertyChanged(nameof(SelectedPreset));
+        PushEnvironment();
+        PushLook();
+    }
+
+    partial void OnTimeOfDayChanged(double value)
+    {
+        OnPropertyChanged(nameof(TimeOfDayText));
+        if (!_suppressPush) PushEnvironment();
+    }
+
+    partial void OnExposureEvChanged(double value)
+    {
+        OnPropertyChanged(nameof(ExposureText));
+        if (!_suppressPush) PushLook();
+    }
+
+    partial void OnSelectedModeChanged(ViewMode value)
+    {
+        PushRenderOptions();
+        PushLook();
+    }
+
+    partial void OnMaxSamplesChanged(decimal? value) => PushRenderOptions();
+
+    partial void OnResolutionScaleChanged(double value)
+    {
+        OnPropertyChanged(nameof(ResolutionScaleText));
+        PushRenderOptions();
+    }
+
+    partial void OnSyncStatusChanged(SyncStatus value) => OnPropertyChanged(nameof(SyncText));
+
+    partial void OnCameraLockedChanged(bool value) => _host?.SetCameraLocked(value);
+
+    public RenderParams CurrentRenderOptions => new(SelectedMode, (uint)Math.Clamp(Math.Round(MaxSamples ?? 0), 0, 1_000_000), Math.Clamp(ResolutionScale, 0.1, 4));
+
+    private void PushEnvironment() => _host?.SetEnvironment(SelectedPreset.Environment(TimeOfDay));
+    private void PushLook() => _host?.SetLook(Presets.ComposeLook(SelectedPreset, SelectedMode, ExposureEv));
+    private void PushRenderOptions() => _host?.SetRenderOptions(CurrentRenderOptions);
+
+    // ---- commands ----
+
+    [RelayCommand]
+    private void ToggleAdvanced() => IsAdvancedOpen = !IsAdvancedOpen;
+
+    [RelayCommand]
+    private async Task ExportAsync()
+    {
+        if (_host is null || IsExporting) return;
+        var path = PickExportPath is null ? null : await PickExportPath();
+        if (string.IsNullOrEmpty(path)) return;
+        IsExporting = true;
+        try
+        {
+            var progress = new Progress<string>(s => StatusMessage = s);
+            await _host.ExportPngAsync(path, SelectedExportSize, progress);
+            StatusMessage = $"Saved {Path.GetFileName(path)}";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = "Export failed: " + ex.Message;
+        }
+        finally { IsExporting = false; }
+    }
+
+    // ---- viewport input (from the view) ----
+
+    public void Navigate(NavigateKind kind, double dx, double dy, double viewHeight)
+    {
+        if (CameraLocked || _host is null) return;
+        _host.Navigate(kind, dx, dy, viewHeight);
+    }
+
+    public void ViewportResized(double width, double height) => _host?.SetViewportSize(width, height);
+
+    private void OnFrameUpdated(IImage image, rs_frame_info info)
+    {
+        Frame = image;
+        uint max = CurrentRenderOptions.MaxSamples;
+        string samples = max > 0 ? $"{info.samples} / {max}" : $"{info.samples}";
+        SampleText = $"{samples} spp" + (info.denoised != 0 ? " · denoised" : "") + $" · {info.width}×{info.height}";
+    }
+}
