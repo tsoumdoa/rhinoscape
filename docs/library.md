@@ -1,20 +1,15 @@
 # Material library (F8)
 
-Design doc F8: a curated library of about 30 CC0 materials at real-world scale,
-applied by drag and drop. The app shows the library; the Rhino plugin writes a
-Rhino **Physically Based** material into the open .3dm and assigns it, as one
-undoable step. Nothing is saved: the model changes in memory like any other
-edit, and you save it in Rhino if you want to keep the change.
+The library contains 32 CC0 materials. The plugin writes a Rhino PBR
+material into the open model. Use Undo in Rhino to revert an assignment
+and save the .3dm in Rhino to keep it.
 
 ## Using it
 
-The **Materials** drawer sits in the side panel above *Third-party notices*.
+Open **Materials** in the bottom bar of a connected session.
 
 - Pick a category or *All*, then a swatch. The details line shows the tile size
   and the source.
-- **Drag a swatch onto the rendered image.** The object under the pointer gets
-  the material. For geometry inside a block the whole outermost block instance
-  gets it (its content shows the material where that content uses *By Parent*).
 - **Drag a swatch onto a layer** in the layer list, or select a layer and click
   **Apply to layer**. This sets the layer's render material; objects whose
   material source is *By Layer* show it.
@@ -29,12 +24,14 @@ model. It is recognised by the first line of the material's notes,
 library entry changes, and then a new material is created. You can rename the
 material in Rhino; keep the first notes line if you want it to be reused.
 
-Requests are refused, with a message in the drawer and nothing changed, when:
-nothing is selected, the drop is not on an object, the object or its layer is
-locked, the layer was renamed or deleted since the list was sent, a Rhino
-command is running, the app and plugin have different libraries, the
-library's files are missing or changed, or the Rhino session ended. The app
-sends one request at a time and gives up after 15 s without an answer.
+The plugin validates the session, catalogue, texture hashes and target
+before editing the model. Select unlocked geometry or an unlocked layer,
+finish any active Rhino command and make sure Undo is enabled. A renamed
+or deleted layer requires a new selection. If Rhino accepts only some
+objects, the result reports how many changed and how to undo them.
+
+The app sends one request at a time. If there is no reply after 15 seconds,
+check the model before trying again.
 
 ## Materials
 
@@ -143,10 +140,11 @@ plugin:
    that material's folder) and verifies each file's SHA-256 before Rhino sees
    the path.
 
-A viewport drop sends a ray (origin and direction in scene metres), not an
-object id. The plugin picks against the scene it last committed to the app, so
-the hit is what the app shows, sections included. Layer targets carry the
-session layer id and the full path the app showed; a renamed layer is refused.
+A layer request carries the session layer ID and full path. Renaming or
+locking that layer invalidates the target. The protocol retains a ray
+target for compatibility and integration tests. The app does not offer
+image drops because an old preview could identify a different object
+in the current scene.
 
 ### Protocol: messages 60–64
 
@@ -179,9 +177,9 @@ for a layer the number of objects on it that use the layer material.
 | `plugin/src/Rhinoscape.Plugin.Core/MaterialLibrary/` | `ScenePicker` (ray picking), `MaterialLibraryPlanner` (validation, plans, markers) |
 | `plugin/src/Rhinoscape.Plugin.Core/SceneStore.MaterialLibrary.cs` | Committed-scene visit, instance → root object, layer id → Rhino layer |
 | `plugin/src/Rhinoscape.Plugin/MaterialLibraryLink.cs` | Rhino side: UI thread, undo, material creation, selection count |
-| `app/src/Rhinoscape.App/Library/` | Catalogue loading, viewport rays, layer list, drag data |
+| `app/src/Rhinoscape.App/Library/` | Catalogue loading, layer list, drag data |
 | `app/src/Rhinoscape.App/ViewModels/MaterialLibraryViewModel.cs` | Drawer state, one request at a time |
-| `app/src/Rhinoscape.App/Views/MaterialLibraryView.axaml`, `MaterialDrop.cs` | Drawer and viewport drop |
+| `app/src/Rhinoscape.App/Views/MaterialLibraryView.axaml`, `MaterialLibraryView.axaml.cs` | Drawer and layer drop |
 | `app/src/Rhinoscape.App/Sync/MaterialLibrarySession.cs` | Wires the drawer to the protocol client |
 
 Tests: `MaterialLibraryTests.cs` in the protocol, plugin core and app test
@@ -193,12 +191,12 @@ its digest, every folder is catalogued, every source URL is in `SOURCES.txt`.
 `plugin/tests/rhino-materials/run-materials.ps1 -Model <model.3dm>` copies the
 model to a temp folder, opens only the copy in Rhino 8 and plays the app with
 `MaterialClient`: refusals, selection assignment with reuse and two undos, a
-layer assignment and undo, a viewport drop that must change only the object
+locked-layer refusal, layer assignment and undo, a protocol ray that must change only the object
 hit, and a miss. Rhino quits without saving, and the script checks the copy is
 unchanged on disk. It needs the plug-in built and a licensed Rhino.
 
 Check scale by eye as well, on a model copy in millimetres and one in metres:
-drop *Red brick* on a wall and compare the brick size in Rhino's Rendered
+select a wall, apply *Red brick* and compare the brick size in Rhino's Rendered
 viewport with the app's image. They must match in both units.
 
 ## Rebuilding the library
@@ -220,7 +218,7 @@ library is about 6.4 MB.
 - Box mapping, not UV: long thin boards keep the scan's grain direction in
   world X/Y/Z, not along the object.
 - Scans whose source gives no size (cork, marble) are estimated.
-- A drop on block content assigns to the outermost block instance; content
+- Assigning to a selected block affects the instance. Content
   with its own material does not change. Edit the block to change it.
 - The texture paths are absolute to this installation. Moving or uninstalling
   the app leaves the .3dm's textures missing unless they were embedded.

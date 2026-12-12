@@ -17,7 +17,7 @@ revision, and any gap is repaired by a full snapshot, never by guessing.
   focused instead.
 - The **app is the client**. It connects, sends `Hello`, and reconnects with
   back-off if the pipe breaks. A broken pipe is shown in the UI as
-  "Disconnected", never silently ignored.
+  "Disconnected". An intentional Goodbye closes the linked window.
 - One connection = one **session** (`SessionId`, a GUID minted by the plugin per
   accepted connection). Reconnecting always starts a new session and a fresh
   snapshot.
@@ -49,7 +49,7 @@ ViewSettingsApply 73, ViewSettingsResult 74.
 | # | Direction | Message | Fields |
 |---|-----------|---------|--------|
 | 1 | app → plugin | `Hello` | `ProtocolVersion` (u32, =2), `AppVersion` |
-| 2 | plugin → app | `Welcome` | `ProtocolVersion`, `SessionId`, `DocumentId` (GUID, stable per .3dm), `DocumentName`, `RhinoVersion`, `UnitScaleToMetres` |
+| 2 | plugin → app | `Welcome` | `ProtocolVersion`, `SessionId`, `DocumentId` (GUID from a legacy tag, the saved path or an unsaved session), `DocumentName`, `RhinoVersion`, `UnitScaleToMetres` |
 | 2' | plugin → app | `Error` + close | if versions differ: `Code=VersionMismatch` |
 
 Then the plugin immediately sends a snapshot.

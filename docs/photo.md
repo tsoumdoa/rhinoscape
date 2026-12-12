@@ -20,13 +20,15 @@ package hashes and the outstanding Raytraced comparison.
 
 ## Edit the model
 
-- The [material library](library.md) has 32 entries. Select objects in Rhino or use
-  a layer or viewport drop in the app. The plugin writes PBR materials to the
+- Open **Materials** in the bottom bar for the [32 library materials](library.md).
+  Apply to the Rhino selection or choose a layer by full path. You can also
+  drag a swatch onto a layer. The plugin writes PBR materials to the
   document in an undo record. Save the document in Rhino to retain them. Keep
   the image files with the project when moving a model to another machine.
 - **Ghost layer as glass** temporarily overrides a single layer in the app.
   Select **No override** to restore its finish. Line retains its ink treatment.
-- [Named views](named-views.md) store the mode, preset, light source, time,
+- **Advanced → Named view settings** saves a look for a [named view](named-views.md).
+  It stores the mode, preset, light source, time,
   rotation, exposure, shadow and transparency switches, sample count and scale.
   Saving does not write the file to disk. Ghosting and the three document
   lighting switches below are session controls.

@@ -1,7 +1,7 @@
 # Settings per named view (F10)
 
-Design doc F10: the app's settings are remembered per Rhino named view and
-stored in the .3dm. When you go back to a named view, its image comes back.
+Save a set of render settings for a Rhino named view. The settings live in
+the .3dm. Recall updates the look while Rhino controls the camera.
 
 ## What is stored
 
@@ -22,7 +22,7 @@ options and the Rhino-lights checkboxes are not stored.
 
 ## Using it
 
-**Advanced → Named view** (below Resolution scale):
+Open **Advanced → Named view settings** during a live session.
 
 - The picker lists the model's named views. **•** marks a view with saved
   settings, and *(current)* marks the view the active Rhino viewport shows now.
@@ -33,7 +33,7 @@ options and the Rhino-lights checkboxes are not stored.
 - **Recall** applies the selected view's saved settings. It does not move the
   Rhino camera.
 - **Forget** removes the selected view's settings from the model.
-- **Recall when restored in Rhino** (on by default): restoring a named view
+- **Auto-recall settings** (on by default): restoring a named view
   with saved settings in Rhino applies those settings in the app. When the app
   first connects and the active viewport already shows such a view, the app
   starts with its settings. After a reconnect in the same app process, the app
@@ -57,8 +57,8 @@ Attribute User Text panel does not show them.
   id moves its name entry to the id key.
 - The value is a percent-escaped `key=value` list with a version:
   `v=1;view=Entrance;mode=Clay;preset=golden-hour;lighting=sunset;rotation=135;hour=17.5;ev=-0.7;shadows=0;transparent=1;samples=1024;scale=0.75`.
-  Readers ignore unknown keys. Values that cannot be read count as "no
-  settings" and are never overwritten silently.
+  Version 1 ignores unknown keys. Save and Forget refuse unreadable or
+  unsupported versions, including legacy entries during migration.
 - The plugin writes only when the app sends **Save** or **Forget**, and skips
   the write when the stored value is already identical. Listing, matching,
   recall and polling only read. The plugin never saves the file.
@@ -69,9 +69,10 @@ RhinoCommon has no "named view restored" event, so the plugin compares the
 active viewport's camera with every named view every 250 ms while an app is
 connected. A view matches when camera location, direction, up vector and
 projection are equal within a small tolerance. The location tolerance is
-relative to its distance from the origin, at least 1e-6 model units. Lens and
+relative to the distance from the origin, bounded between 1e-6 and 0.01 model units. Lens and
 frustum are not compared, because Rhino refits them to the target viewport on
-restore. Any orbit, pan or dolly ends the match.
+restore. Returning from an unnamed view to the last matched view preserves
+unsaved adjustments. Use **Recall** to reapply that view’s saved settings.
 
 ### Protocol: messages 70–74
 
@@ -164,7 +165,8 @@ should appear once per action.
    −0.5 EV and Shadows off come back, and the status reads "Applied the settings
    of 'Street'." Restore `Street` once more without moving the camera. Expected:
    nothing happens, because the matched view has not changed. Orbit slightly and
-   restore it again. Expected: the settings apply again. Try the Named Views
+   restore it again. Your adjustments should remain. Switch to another named
+   view and back to trigger auto-recall. Try the Named Views
    panel (double-click) and an animated restore as well. Both should match once
    the animation ends.
 4. **No echo.** While Rhino shows `Street`, change the exposure in the app and
@@ -193,8 +195,7 @@ should appear once per action.
 10. **Untouched without saving.** Open a model that has named views, connect,
     browse the views and recall some settings, then close the model. Expected:
     if you made no save or forget, Rhino does not ask to save changes because of
-    rhinoscape. The plugin's existing document id tag on an untagged file is a
-    separate, pre-existing write.
+    Rhinoscape. Opening a session reads any existing document ID without writing a tag.
 11. **Undo** (informational). Run Undo after a **Save** and record whether Rhino
     reverts the document string and whether the **•** disappears. The poll
     reflects the result either way.
@@ -216,8 +217,8 @@ for i in range(sc.doc.NamedViews.Count):
 
 - A named view counts as restored only while the camera is unchanged. To return
   to saved settings after tweaking them on the same view, click **Recall**.
-- Two named views with the same camera both match. The first one that has
-  settings wins.
+- If several named views match the same pose, choose a view manually and
+  use **Recall**. Automatic recall skips ambiguous poses.
 - Views without a unique id (very old files, copied views) are keyed by name. If
   you rename such a view, it loses its settings until you save them again.
 - Layout detail viewports are not matched. Only the active model viewport is

@@ -2,9 +2,11 @@
 
 # rhinoscape
 
-An open-source renderer for Rhino (working name). A separate app, live-linked to
-Rhino, built on Cycles, aimed at tasteful realistic stills and clean diagrams
-with almost no setup. Private until v0.
+Rhinoscape renders architectural stills and diagrams in a separate window
+that follows the active Rhino view. The project name and public licence
+are pending review.
+
+[Design](docs/design-doc.md) · [Release plan](docs/plan.md) · [Validation report](docs/bench/2026-12-12-photo.md)
 
 **Private Windows 0.1.0 candidate.** [Photo](docs/photo.md) and
 [Clay, Line, Paper and Muted](docs/v0.md) render live in Rhino 8.
@@ -22,7 +24,7 @@ rendered all three prepared views within the preview budget and recovered
 the edited scene after an app restart. [Results and repeat instructions](docs/bench/2026-12-12-m0.md).
 
 - [Initial implementation audit](docs/implementation-audit.md) · [Small-scene evidence](docs/bench/rhino-8-live/)
-- [Design doc](docs/design-doc.md) and the [reviews](docs/reviews/)
+- [Original design reviews](docs/reviews/)
 - [M0 spike scope and decisions](docs/m0.md)
 - [Plugin ↔ app protocol](docs/protocol.md)
 
@@ -52,4 +54,6 @@ For live sync, load `plugin/src/Rhinoscape.Plugin/bin/Release/net7.0/Rhinoscape.
 in Rhino 8. Run `RhinoscapeOpen`, then `RhinoscapeStatus` for diagnostics or
 `RhinoscapeClose` to stop sync. The plugin looks for the app in the build tree.
 Set `RHINOSCAPE_APP_PATH` before launching Rhino to select a specific executable.
-Opening a session adds a document ID to Rhino's string table, so use a copy for testing.
+Opening the renderer leaves the document untouched. Applying a material or
+saving or forgetting named-view settings edits the Rhino document in memory.
+Save in Rhino to keep the change.
