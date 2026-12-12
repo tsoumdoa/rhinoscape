@@ -1,0 +1,127 @@
+#requires -Version 7.4
+param(
+    [Parameter(Mandatory)][string]$House,
+    [string]$Tower,
+    [ValidateSet('interior','exterior','section','sync','all','diagrams')][string]$Case = 'all',
+    [string]$Rhino = 'C:\Program Files\Rhino 8\System\Rhino.exe'
+)
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path "$PSScriptRoot\..\..").Path
+$work = [IO.Directory]::CreateTempSubdirectory('rs-m0-').FullName
+Write-Host "Evidence in $work"
+$gpu = Get-CimInstance Win32_VideoController | Where-Object Name -like '*8060S*' | Select-Object -First 1
+if (!$gpu) { throw 'M0 requires the Radeon 8060S' }
+@{ driver = $gpu.DriverVersion; rhino = (Get-Item $Rhino).VersionInfo.FileVersion } |
+    ConvertTo-Json | Set-Content "$work\host.json" -Encoding utf8
+if ($work -match ' ') { throw 'Use a space-free TEMP directory for /runscript' }
+Copy-Item -LiteralPath $House -Destination "$work\house.3dm"
+if ($Case -in 'all','sync','exterior') {
+    if (!$Tower) { throw 'Supply -Tower for the exterior fixture' }
+    Copy-Item -LiteralPath $Tower -Destination "$work\tower.3dm"
+}
+Copy-Item -LiteralPath "$PSScriptRoot\step.py" -Destination "$work\s.py"
+dotnet build "$repo\plugin\src\Rhinoscape.Plugin" -c Release -v q
+if ($LASTEXITCODE) { throw 'Plugin build failed' }
+dotnet publish "$repo\app\src\Rhinoscape.App" -c Release -o "$work\app" -v q
+if ($LASTEXITCODE -or !(Test-Path "$work\app\rhinoscape_core.dll")) { throw 'Native publish failed' }
+$exe = "$work\app\Rhinoscape.App.exe"
+$environment = @{
+    RS_M0_DIR = $work
+    RS_SMOKE_RHP = "$repo\plugin\src\Rhinoscape.Plugin\bin\Release\net7.0\Rhinoscape.rhp"
+    RHINOSCAPE_APP_PATH = $exe
+    RHINOSCAPE_CORE_DIR = "$work\app"
+}
+$commands = [Text.StringBuilder]::new()
+$steps = [Collections.Generic.List[string]]::new()
+function Add-RhinoCommand([string]$command) { [void]$commands.Append("$command ") }
+function Add-Step([string]$step) {
+    $steps.Add($step)
+    Add-RhinoCommand "_-RunPythonScript $work\s.py"
+}
+function Add-Load([string]$file, [string]$kind, [string]$label) {
+    Add-Step "open $label"
+    Add-RhinoCommand "_-Open $work\$file.3dm"
+    Add-Step "check $file $kind"
+    Add-RhinoCommand '_RhinoscapeOpen'
+    Add-Step "capture $label"
+}
+function Add-Update([string]$label) {
+    Add-RhinoCommand '_RhinoscapeStatus'
+    Add-Step "capture $label"
+}
+Add-Step 'init plugin'
+$fixtures = switch ($Case) {
+    'all' { 'interior','exterior','section' }
+    'sync' { 'exterior','interior' }
+    'diagrams' { 'section' }
+    default { $Case }
+}
+foreach ($kind in $fixtures) {
+    $inputFile = if ($kind -eq 'exterior') { 'tower' } else { 'house' }
+    Add-RhinoCommand "_-Open $work\$inputFile.3dm"
+    Add-Step "prepare $kind"
+}
+if ($Case -eq 'diagrams') {
+    foreach ($mode in 'Clay','Line') {
+        Add-Load section section $mode
+        Add-RhinoCommand '_RhinoscapeClose'
+    }
+} elseif ($Case -ne 'sync') {
+    foreach ($kind in $fixtures) {
+        Add-Load $kind $kind $kind
+        foreach ($n in 1..20) {
+            Add-Step "camera $kind $n"
+            Add-Update "$kind-$n"
+        }
+        if ($kind -eq 'section') {
+            Add-Step 'unclip section'
+            Add-Update 'unclipped'
+        }
+        Add-RhinoCommand '_RhinoscapeClose'
+    }
+}
+if ($Case -in 'sync','all') {
+    Add-Load exterior exterior baseline
+    Add-Step 'move exterior'
+    Add-Update move
+    Add-Step 'save moved'
+    Add-Step 'before undo'
+    Add-RhinoCommand '_Undo'
+    Add-Update undo
+    Add-Step 'hide exterior'
+    Add-Update hide
+    Add-Step 'save hidden'
+    Add-Step 'block exterior'
+    Add-Update block
+    Add-Step 'save edited'
+    Add-Step 'kill reconnect'
+    Add-RhinoCommand '_RhinoscapeOpen'
+    Add-Step 'capture reconnect'
+    # Leave the session active during the document switch to exercise CloseDocument.
+    Add-Load interior interior switched
+    Add-Load exterior exterior restored
+    Add-Load moved exterior fresh-move
+    Add-Load hidden exterior fresh-hide
+    Add-Load edited exterior fresh-block
+    Add-RhinoCommand '_RhinoscapeClose'
+}
+Add-Step 'finish run'
+Add-RhinoCommand '_-Exit _No'
+$steps | Set-Content -LiteralPath "$work\steps.txt" -Encoding ascii
+if ($commands.Length -gt 31000) { throw 'Command line too long' }
+$p = Start-Process -FilePath $Rhino -ArgumentList @('/nosplash', "/runscript=`"$commands`"") -WindowStyle Hidden -Environment $environment -PassThru
+try {
+    $deadline = [datetime]::UtcNow.AddMinutes(6)
+    while (!$p.WaitForExit(500)) {
+        if (Test-Path "$work\failure.txt") { throw (Get-Content "$work\failure.txt" -Raw) }
+        if (Test-Path "$work\finished") { [void]$p.WaitForExit(6000); break }
+        if ([datetime]::UtcNow -gt $deadline) { throw 'Rhino timeout' }
+    }
+    if (!(Test-Path "$work\finished")) { throw "Rhino stopped early. See $work\run.log" }
+} finally {
+    if (!$p.HasExited) { Stop-Process -InputObject $p }
+    Get-Process -Name Rhinoscape.App -ErrorAction SilentlyContinue | Where-Object Path -eq $exe |
+        ForEach-Object { [void]$_.CloseMainWindow() }
+}
+python "$PSScriptRoot\verify.py" $work --case $Case
+if ($LASTEXITCODE) { throw "M0 check failed. See $work" }

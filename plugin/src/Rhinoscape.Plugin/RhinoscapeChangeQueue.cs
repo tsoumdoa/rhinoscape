@@ -3,6 +3,7 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render.ChangeQueue;
 using Rhinoscape.Plugin.Core;
+using CqClippingPlane = Rhino.Render.ChangeQueue.ClippingPlane;
 using CqLight = Rhino.Render.ChangeQueue.Light;
 using CqMaterial = Rhino.Render.ChangeQueue.Material;
 using CqMesh = Rhino.Render.ChangeQueue.Mesh;
@@ -22,6 +23,8 @@ internal sealed class RhinoscapeChangeQueue : ChangeQueue
     private readonly SceneStore _store;
     private readonly Action _changesAvailable;
     private readonly Dictionary<string, long> _calls = new();
+    private readonly Dictionary<Guid, ClipSource> _clippingPlanes = new();
+    private Guid _loggedSectionId;
     private const int SubMeshIndex = 0;
     private static readonly bool Verbose = System.Environment.GetEnvironmentVariable("RHINOSCAPE_VERBOSE") == "1";
 
@@ -70,7 +73,7 @@ internal sealed class RhinoscapeChangeQueue : ChangeQueue
 
     protected override bool ProvideOriginalObject() => false;
 
-    // Textures are out of M0 scope; baking procedurals would only cost time.
+    // Forward file-backed bitmaps without baking procedural textures.
     protected override BakingFunctions BakeFor() => BakingFunctions.None;
 
     protected override void NotifyBeginUpdates() => Count(nameof(NotifyBeginUpdates));
@@ -158,6 +161,61 @@ internal sealed class RhinoscapeChangeQueue : ChangeQueue
             }
             Count("instances", addedOrChanged.Count);
         });
+
+    /// <summary>A clipping plane as the queue last reported it (copied: the queue's objects are transient).</summary>
+    private sealed class ClipSource
+    {
+        public ClipSource(bool enabled, SectionPlane plane, Guid[] viewIds) { Enabled = enabled; Plane = plane; ViewIds = viewIds; }
+        public bool Enabled { get; }
+        public SectionPlane Plane { get; }
+        public Guid[] ViewIds { get; }
+    }
+
+    protected override void ApplyClippingPlaneChanges(Guid[] deleted, List<CqClippingPlane> addedOrModified) =>
+        Guard(nameof(ApplyClippingPlaneChanges), () =>
+        {
+            foreach (var id in deleted) _clippingPlanes.Remove(id);
+            foreach (var cp in addedOrModified) StoreClippingPlane(cp);
+        });
+
+    protected override void ApplyDynamicClippingPlaneChanges(List<CqClippingPlane> changed) =>
+        Guard(nameof(ApplyDynamicClippingPlaneChanges), () =>
+        {
+            foreach (var cp in changed) StoreClippingPlane(cp);
+        });
+
+    private void StoreClippingPlane(CqClippingPlane cp)
+    {
+        var plane = cp.Plane;
+        var views = cp.ViewIds?.ToArray() ?? Array.Empty<Guid>();
+        _clippingPlanes[cp.Id] = new ClipSource(cp.IsEnabled, new SectionPlane(RhinoConvert.ToVec(plane.Origin), RhinoConvert.ToVec(plane.ZAxis)), views);
+        if (Verbose) Log.Info($"  clipping plane {cp.Id}: enabled {cp.IsEnabled}, origin {plane.Origin}, normal {plane.ZAxis}, views [{string.Join(",", views)}]", commandLine: false);
+    }
+
+    /// <summary>
+    /// The one section plane for a viewport (model units): the enabled clipping plane that clips
+    /// it. M0 supports a single plane; with several, the lowest id wins and the rest are logged
+    /// and ignored. Plane depth and participation lists are ignored (infinite, global).
+    /// </summary>
+    public SectionPlane? SectionFor(Guid viewportId)
+    {
+        Guid bestId = Guid.Empty;
+        SectionPlane? best = null;
+        int count = 0;
+        foreach (var pair in _clippingPlanes)
+        {
+            var c = pair.Value;
+            if (!c.Enabled || !c.Plane.IsValid || Array.IndexOf(c.ViewIds, viewportId) < 0) continue;
+            count++;
+            if (best == null || pair.Key.CompareTo(bestId) < 0) { best = c.Plane; bestId = pair.Key; }
+        }
+        if (count > 1 && bestId != _loggedSectionId)
+        {
+            Log.Info($"{count} clipping planes clip the active viewport; only {bestId} is used (M0 supports one section plane)");
+            _loggedSectionId = bestId;
+        }
+        return best;
+    }
 
     private void EnsureMaterial(uint key, MeshInstance? mi)
     {

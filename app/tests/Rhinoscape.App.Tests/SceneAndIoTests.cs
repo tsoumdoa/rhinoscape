@@ -156,6 +156,8 @@ public class SceneAndIoTests
         Assert.Equal(RsBackendKind.Reference, o.Backend);
         Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--bogus"]));
         Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--samples"]));
+        Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--deltas", "-1"]));
+        Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--timeout", "NaN"]));
     }
 
     [Fact]

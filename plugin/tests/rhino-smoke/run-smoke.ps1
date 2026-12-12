@@ -28,14 +28,13 @@ if ($LASTEXITCODE -ne 0) { throw 'SmokeClient build failed' }
 $clientExe = Join-Path $PSScriptRoot "SmokeClient\bin\$Configuration\net10.0\Rhinoscape.SmokeClient.exe"
 
 # /runscript cannot quote paths with spaces reliably: stage the scripts in a space-free temp dir.
-$work = Join-Path ([IO.Path]::GetTempPath()) 'rhinoscape-smoke'
-if (Test-Path $work) { Remove-Item $work -Recurse -Force }
-New-Item -ItemType Directory -Force $work | Out-Null
+$work = [IO.Directory]::CreateTempSubdirectory('rhinoscape-smoke-').FullName
+Write-Host "Smoke evidence in $work"
 Copy-Item "$PSScriptRoot\*.py" $work -Force
 if ($work -match ' ') { throw "Temp path contains spaces: $work" }
 
 $pluginLog = Join-Path $env:LOCALAPPDATA 'rhinoscape\logs\plugin.log'
-Remove-Item $pluginLog -ErrorAction SilentlyContinue
+$oldLines = @(Get-Content $pluginLog -ErrorAction SilentlyContinue).Count
 $env:RS_SMOKE_DIR = $work
 $env:RS_SMOKE_LOG = Join-Path $work 'script.log'
 $env:RS_SMOKE_RHP = $rhp
@@ -51,11 +50,11 @@ $cmds = (Py 'scene.py') + '_RhinoscapeOpen ' + (Py 'wait.py') +
         (Py 'camera.py') + '_RhinoscapeStatus ' + (Py 'wait.py') +
         (Py 'wait.py') + '_RhinoscapeClose ' + (Py 'quit.py')
 
-$p = Start-Process -FilePath $Rhino -ArgumentList @('/nosplash', "/runscript=`"$cmds`"") -PassThru
+$p = Start-Process -FilePath $Rhino -WindowStyle Hidden -ArgumentList @('/nosplash', "/runscript=`"$cmds`"") -PassThru
 if (-not $p.WaitForExit($TimeoutSeconds * 1000)) {
     Stop-Process -Id $p.Id -Force
     # RhinoApp.Exit() from a script occasionally leaves Rhino open; that is not a plug-in failure.
-    if ((Test-Path $pluginLog) -and (Select-String -Path $pluginLog -Pattern 'session closed' -Quiet)) {
+    if (Get-Content $pluginLog -ErrorAction SilentlyContinue | Select-Object -Skip $oldLines | Select-String 'session closed' -Quiet) {
         Write-Warning 'Rhino did not exit by itself after the test finished; it was closed.'
     } else {
         Write-Warning "Rhino did not finish within $TimeoutSeconds s (a dialog may be blocking it)."
@@ -67,7 +66,7 @@ for ($i = 0; $i -lt 100 -and -not (Test-Path $done); $i++) { Start-Sleep -Millis
 Write-Host '--- script log'; Get-Content (Join-Path $work 'script.log') -ErrorAction SilentlyContinue
 Write-Host '--- client log'; Get-Content (Join-Path $work 'client.log') -ErrorAction SilentlyContinue
 Write-Host '--- plugin log (summary)'
-$log = @(Get-Content $pluginLog -ErrorAction SilentlyContinue)
+$log = @(Get-Content $pluginLog -ErrorAction SilentlyContinue | Select-Object -Skip $oldLines)
 $log | Select-String -Pattern 'plugin loaded|launched app|app connected|app disconnected|Delta #|session closed|ERROR' | ForEach-Object { $_.Line }
 
 $failed = 0

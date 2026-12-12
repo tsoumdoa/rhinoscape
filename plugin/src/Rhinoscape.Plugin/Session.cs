@@ -116,6 +116,7 @@ internal sealed class Session : IDisposable
         store.SetLayers(RhinoConvert.Layers(doc));
         var vp = doc.Views.ActiveView?.ActiveViewport;
         if (vp != null) store.SetCamera(CameraMath.ToCamera(RhinoConvert.Camera(vp), store.MetresPerUnit));
+        store.SetSection(vp != null ? queue.SectionFor(vp.Id) : null);
         store.Commit(_log); // complete scene, before any app can connect
 
         var bridge = new ProtocolBridge(store, PipeName, new SceneServerOptions
@@ -325,6 +326,9 @@ internal sealed class Session : IDisposable
                 _cameraDirty = false;
                 _lastCameraMs = now;
             }
+            // Section follows the active viewport (cheap; SetSection ignores an unchanged plane).
+            var activeVp = doc.Views.ActiveView?.ActiveViewport;
+            _store.SetSection(activeVp != null ? _queue.SectionFor(activeVp.Id) : null);
             _bridge.Commit();
             _consecutiveRebuilds = 0;
         }

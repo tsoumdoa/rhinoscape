@@ -61,12 +61,12 @@ public partial class App : Application
             if (connected)
             {
                 _renderer = RenderController.CreateConnected(session);
-                session.SetLook(Presets.ComposeLook(preset, ViewMode.Photo, 0).ToNative());
+                session.SetLook(Presets.ComposeLook(preset, o.Mode, 0).ToNative());
             }
             else if (o.Demo)
             {
                 _renderer = RenderController.CreateDemo(session, preset.Environment(preset.DefaultHour),
-                    Presets.ComposeLook(preset, ViewMode.Photo, 0));
+                    Presets.ComposeLook(preset, o.Mode, 0));
             }
             else
             {
@@ -77,9 +77,25 @@ public partial class App : Application
                 connected ? SyncStatus.Connecting : o.Demo ? SyncStatus.Demo : SyncStatus.Disconnected,
                 connected ? $"Connecting to {o.Pipe}…" : o.Demo ? null : "Not connected to Rhino. Run RhinoscapeOpen in Rhino, or start with --demo.");
             _renderer.Error += msg => vm.StatusMessage = msg;
+            string? lastRenderError = null;
+            _renderer.RenderErrorChanged += error =>
+            {
+                if (error != null) vm.StatusMessage = lastRenderError = "Render stopped: " + error;
+                else if (vm.StatusMessage == lastRenderError) vm.StatusMessage = null;
+            };
+            vm.SelectedMode = o.Mode;
+            var diagram = Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM");
+            if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null && diagram is "Clay" or "Line")
+            {
+                vm.SelectedMode = Enum.Parse<ViewMode>(diagram);
+                vm.MaxSamples = 16;
+            }
             vm.Initialize();
 
-            if (connected) StartClient(o.Pipe!, vm);
+            if (connected)
+            {
+                StartClient(o.Pipe!, vm);
+            }
             return vm;
         }
         catch (CoreException ex)
@@ -92,7 +108,10 @@ public partial class App : Application
 
     private void StartClient(string pipe, MainViewModel vm)
     {
-        var client = new SceneClient(pipe, _renderer!.Remote!, new SceneClientOptions
+        ISceneSink sink = _renderer!.Remote!;
+        if (Environment.GetEnvironmentVariable("RS_SMOKE_RENDER_DIR") is { Length: > 0 } dir)
+            sink = Smoke.LiveFrameProbe.Attach(_renderer, dir);
+        var client = new SceneClient(pipe, sink, new SceneClientOptions
         {
             AppVersion = typeof(App).Assembly.GetName().Version?.ToString() ?? "0.0.1",
             Log = s => System.Diagnostics.Trace.WriteLine("protocol: " + s),
@@ -117,6 +136,11 @@ public partial class App : Application
         client.ErrorReceived += e => Ui(() => vm.StatusMessage = $"Rhino: {e.Code} {e.Message}");
         client.Committed += (_, snapshot) => { if (snapshot) Ui(() => vm.StatusMessage = null); };
         _client = client;
+        if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null)
+            client.Disconnected += d =>
+            {
+                if (d.Clean) Ui(() => (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown());
+            };
         client.Start();
     }
 }

@@ -1,0 +1,153 @@
+"""Check M0 evidence from run.ps1. Keep model paths, images and GUIDs local."""
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+
+CAMERAS = {"interior": (-2.55, .026), "exterior": (43.7, .62), "section": (16.5, .35)}
+SYNC = ("baseline", "move", "undo", "hide", "block", "reconnect", "switched",
+        "restored", "fresh-move", "fresh-hide", "fresh-block")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def close(a, b):
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(close(a[k], b[k]) for k in a)
+    return math.isclose(a, b, abs_tol=1e-7)
+
+
+def verify(root, case):
+    host = json.loads((root / "host.json").read_text())
+    require(host["driver"] and host["rhino"].startswith("8."), "Missing driver or wrong Rhino version")
+    fixtures = list(CAMERAS) if case == "all" else ([] if case in ("sync", "diagrams") else [case])
+    labels = []
+    for name in fixtures:
+        labels.extend([name] + [f"{name}-{n}" for n in range(1, 21)])
+        if name == "section":
+            labels.append("unclipped")
+    if case in ("all", "sync"):
+        labels.extend(SYNC)
+    if case == "diagrams":
+        labels.extend(["Clay", "Line"])
+    data = [json.loads(line) for line in (root / "results.jsonl").read_text().splitlines()]
+    require([r["label"] for r in data] == labels, "Missing, duplicate or out-of-order captures")
+    rows = {r["label"]: r for r in data}
+    images = {}
+    for label, r in rows.items():
+        require((r["backend"], r["device"], r["denoise"]) == ("Cycles", "Hip", "Gpu")
+                and "8060S" in r["gpu"], f"{label}: unexpected device or fallback")
+        require(r["size"] == "1280x720" and r["samples"] >= 1 and 0 < r["hits"] <= 1280 * 720
+                and r["Scene"]["Instances"] > 0, f"{label}: empty or wrong size")
+        require(r["ms"] > 0 and r["PeakWorkingSet64"] > 0 and r["FailedCommits"] == 0
+                and r["CamerasApplied"] > 0 and close(r["FrustumAspect"], 16 / 9),
+                f"{label}: bad commit, camera or timing")
+        png = (root / (r["frame"] + ".png")).read_bytes()
+        require(png.startswith(b"\x89PNG\r\n\x1a\n") and png[16:24] == b"\x00\x00\x05\x00\x00\x00\x02\xd0",
+                f"{label}: missing or wrong bitmap")
+        images[label] = hashlib.sha256(png).digest()
+
+    if case == "diagrams":
+        # Pillow is only needed for comparing decoded export pixels.
+        from PIL import Image, ImageChops
+        for label, row in rows.items():
+            name = row["frame"]
+            require(row["AppliedCamera"]["Projection"] == 1, f"{label}: wrong projection")
+            with Image.open(root / (name + ".png")) as actual, Image.open(root / (name + "-shown.png")) as saved:
+                require(all(channel.getbbox() is None for channel in
+                            ImageChops.difference(actual.convert("RGBA"), saved.convert("RGBA")).split()),
+                        f"{label}: As shown differs from preview")
+            with Image.open(root / (name + "-large.png")) as large:
+                require(large.size == (1920, 1080) and large.convert("L").getextrema()[0] < 200,
+                        f"{label}: wrong or empty high resolution image")
+        require(images["Clay"] != images["Line"], "Diagram modes rendered identically")
+        require(rows["Clay"]["Scene"] == rows["Line"]["Scene"] and
+                close(rows["Clay"]["AppliedCamera"], rows["Line"]["AppliedCamera"]),
+                "Diagram comparison changed the scene or camera")
+    summary = dict(host, case=case, device=data[0]["gpu"], denoiser="GPU OIDN",
+                   captures=len(data), samples=sorted(set(r["samples"] for r in data)),
+                   peak_app_working_set_bytes=max(r["PeakWorkingSet64"] for r in data), fixtures={})
+    if case == "diagrams":
+        summary["diagrams"] = {
+            label: dict(open_ms=row["ms"], preview_hits=row["hits"], preview_size=row["size"],
+                        shown_pixels_match=True, export_size="1920x1080",
+                        export_bytes=(root / (row["frame"] + "-large.png")).stat().st_size)
+            for label, row in rows.items()
+        }
+    # Check every scene and recovery pair even if a launch was slow.
+    timing_errors = []
+    for name in fixtures:
+        group = [rows[name]] + [rows[f"{name}-{n}"] for n in range(1, 21)]
+        first = group[0]
+        scene = first["Scene"]
+        if first["ms"] > 10000:
+            timing_errors.append(f"{name}: file open {first['ms']} ms exceeded 10 s")
+        require(len({images[r["label"]] for r in group}) == 21, f"{name}: repeated frame")
+        x0, dx = CAMERAS[name]
+        for n, r in enumerate(group):
+            cam = r["AppliedCamera"]
+            require(r["Id"] == first["Id"] and r["Scene"] == scene and
+                    cam["Projection"] == int(name == "section") and close(cam["Eye"]["X"], x0 + n * dx),
+                    f"{r['label']}: stale camera, restart or unexpected scene change")
+        edits = [r["ms"] for r in group[1:]]
+        p95 = sorted(edits)[18]  # nearest rank ceil(0.95 * 20)
+        if p95 > 1000:
+            timing_errors.append(f"{name}: p95 {p95} ms exceeds 1 s")
+        summary["fixtures"][name] = dict(open_ms=first["ms"], edits_ms=edits, p95_ms=p95,
+                                         first_frame_hits=first["hits"],
+                                         peak_app_working_set_bytes=max(r["PeakWorkingSet64"] for r in group),
+                                         scene={k: v for k, v in scene.items() if k != "Hash"})
+
+    if "interior" in fixtures:
+        interior = rows["interior"]["Scene"]
+        require(interior["Mapped"] and interior["Transmissive"], "Missing UV-mapped finish or glazing")
+    if "exterior" in fixtures:
+        exterior = rows["exterior"]["Scene"]
+        require(exterior["Instances"] > exterior["Meshes"] and exterior["Transmissive"],
+                "Missing exterior instancing or glass facade")
+    if "section" in fixtures:
+        cut, full = rows["section-20"], rows["unclipped"]
+        require(close(cut["AppliedCamera"], full["AppliedCamera"]) and
+                cut["Scene"]["Instances"] < full["Scene"]["Instances"] and
+                cut["hits"] != full["hits"], "Section removal had no effect at the same camera")
+        summary["section_instances_after_removing_plane"] = full["Scene"]["Instances"]
+
+    if case in ("all", "sync"):
+        pairs = [("baseline", "undo"), ("baseline", "restored"), ("move", "fresh-move"),
+                 ("hide", "fresh-hide"), ("block", "reconnect"), ("block", "fresh-block")]
+        if case == "all":
+            pairs.extend([("interior", "switched"), ("exterior", "baseline")])
+        for a, b in pairs:
+            require(rows[a]["Scene"] == rows[b]["Scene"] and
+                    close(rows[a]["AppliedCamera"], rows[b]["AppliedCamera"]) and
+                    rows[a]["hits"] == rows[b]["hits"], f"{a} differs from {b}")
+        require(len({rows[k]["Scene"]["Hash"] for k in ("baseline", "move", "hide", "block", "switched")}) == 5,
+                "Edit or switch had no effect")
+        require(rows["hide"]["Scene"]["Instances"] < rows["undo"]["Scene"]["Instances"],
+                "Hiding layer removed no geometry")
+        require(len({rows[k]["Id"] for k in SYNC[:5]}) == 1 and
+                rows["block"]["Id"] != rows["reconnect"]["Id"], "Unexpected session lifetime")
+        summary["matches"] = pairs
+        summary["sync"] = {k: dict(ms=rows[k]["ms"], instances=rows[k]["Scene"]["Instances"],
+                                   hits=rows[k]["hits"], hash=rows[k]["Scene"]["Hash"]) for k in SYNC}
+    if timing_errors:
+        summary["timing_errors"] = timing_errors
+        (root / "failed-timing.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        raise ValueError("Scene checks passed. Timing failed. " + ", ".join(timing_errors))
+    return summary
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("--case", default="all", choices=[*CAMERAS, "all", "sync", "diagrams"])
+    args = parser.parse_args()
+    result = verify(args.root, args.case)
+    (args.root / "summary.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    print(f"PASS ({args.case}), {result['captures']} denoised frames")
+    for fixture, stats in result["fixtures"].items():
+        print(f"{fixture}: open {stats['open_ms']} ms, edit p95 {stats['p95_ms']} ms")

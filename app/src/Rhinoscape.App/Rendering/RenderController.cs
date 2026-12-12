@@ -11,8 +11,8 @@ using Rhinoscape.App.Sync;
 namespace Rhinoscape.App.Rendering;
 
 /// <summary>
-/// Owns the UI side of one core session. All session calls happen on the UI
-/// thread; the core's frame callback only bumps a counter. A ~30 fps tick
+/// Owns the UI side of one core session. Protocol commits run on the pipe
+/// thread and share a scene lock with UI edits. A ~30 fps tick
 /// coalesces pending edits (camera, environment, look, restarts) and pulls the
 /// newest display frame into one of two WriteableBitmaps (double-buffered so
 /// the Image always gets a new Source and never shows a half-written bitmap).
@@ -31,6 +31,7 @@ public sealed class RenderController : IRenderHost, IDisposable
     private readonly DispatcherTimer _resizeDebounce;
 
     private ulong _revision;
+    private long _commitCount;
     private volatile bool _hasScene;
     private EnvironmentData? _environment;
     private double? _aspect;
@@ -40,7 +41,9 @@ public sealed class RenderController : IRenderHost, IDisposable
     private volatile bool _restartPending;
     private RenderParams _options = new(ViewMode.Photo, 256, 1.0);
     private Size _viewport;
+    internal Size? BenchmarkViewport { get; set; }
     private bool _exporting;
+    private string? _renderError;
 
     private WriteableBitmap? _front, _back;
     private byte[]? _buffer;
@@ -50,6 +53,7 @@ public sealed class RenderController : IRenderHost, IDisposable
 
     /// <summary>Raised when a core call fails; the message is user-facing.</summary>
     public event Action<string>? Error;
+    public event Action<string?>? RenderErrorChanged;
 
     public SessionInfo? SessionInfo { get; }
     public CoreSession Session => _session;
@@ -67,6 +71,7 @@ public sealed class RenderController : IRenderHost, IDisposable
         _sink.Committed += rev =>
         {
             Volatile.Write(ref _revision, rev);
+            Interlocked.Increment(ref _commitCount);
             if (!_hasScene) { _hasScene = true; _restartPending = true; }
         };
         _orbit = orbit;
@@ -76,7 +81,10 @@ public sealed class RenderController : IRenderHost, IDisposable
             {
                 EnvironmentProvider = () => _environment ?? Look.Presets.Default.Environment(Look.Presets.Default.DefaultHour),
             };
-            _remote.FrustumAspectChanged += a => { _aspect = a; _restartPending = true; };
+            _remote.Committing += (_, _, _) =>
+            {
+                if (!_remote.CameraLocked) ApplyAspect(_remote.FrustumAspect);
+            };
         }
         SessionInfo = session.GetInfo();
         _tick = new DispatcherTimer(TickInterval, DispatcherPriority.Render, (_, _) => Tick());
@@ -113,7 +121,14 @@ public sealed class RenderController : IRenderHost, IDisposable
         if (_remote is null) return; // demo: the view model already blocks navigation
         _remote.CameraLocked = locked;
         // Unlocking catches up with wherever Rhino's camera went meanwhile.
-        if (!locked && _remote.LatestRemoteCamera is { } cam && cam != _remote.AppliedCamera) _pendingCamera = cam;
+        _pendingCamera = locked ? null : _remote.LatestRemoteCamera;
+    }
+
+    private void ApplyAspect(double? aspect)
+    {
+        if (_aspect == aspect) return;
+        _aspect = aspect;
+        _restartPending = true;
     }
 
     public void SetLook(LookData look) => _pendingLook = look;
@@ -154,7 +169,16 @@ public sealed class RenderController : IRenderHost, IDisposable
     {
         try
         {
-            if (!_exporting) ApplyPending();
+            if (!_exporting)
+            {
+                ApplyPending();
+                var error = _session.GetRenderError();
+                if (error != _renderError)
+                {
+                    _renderError = error;
+                    RenderErrorChanged?.Invoke(error);
+                }
+            }
             PumpFrame();
         }
         catch (CoreException ex)
@@ -163,7 +187,7 @@ public sealed class RenderController : IRenderHost, IDisposable
         }
     }
 
-    private void ApplyPending()
+    private void ApplyPending(bool restart = true)
     {
         if ((_pendingCamera is not null || _pendingEnvironment is not null) && _hasScene) CommitPendingScene();
         if (_pendingLook is { } look)
@@ -171,11 +195,18 @@ public sealed class RenderController : IRenderHost, IDisposable
             _session.SetLook(look.ToNative()); // fires the frame callback (API 0.2), so the pump re-reads
             _pendingLook = null;
         }
-        if (_restartPending && _hasScene && _viewport.Width >= 1 && _viewport.Height >= 1)
+        if (restart && _restartPending && _hasScene && _viewport.Width >= 1 && _viewport.Height >= 1
+            && Monitor.TryEnter(_sceneLock))
         {
-            _restartPending = false;
-            var (w, h) = RenderSize(_viewport.Width, _viewport.Height, _options.ResolutionScale, _aspect);
-            Start(w, h, _options.MaxSamples);
+            try
+            {
+                if (_remote is { NeedsSnapshot: true }) return;
+                _restartPending = false;
+                var viewport = BenchmarkViewport ?? _viewport;
+                var (w, h) = RenderSize(viewport.Width, viewport.Height, _options.ResolutionScale, _aspect);
+                Start(w, h, _options.MaxSamples);
+            }
+            finally { Monitor.Exit(_sceneLock); }
         }
     }
 
@@ -193,6 +224,11 @@ public sealed class RenderController : IRenderHost, IDisposable
         {
             if (_pendingCamera is { } cam)
             {
+                if (_remote != null)
+                {
+                    cam = _remote.LatestRemoteCamera ?? cam;
+                    ApplyAspect(_remote.FrustumAspect);
+                }
                 _sink.SetCamera(cam);
                 _remote?.NoteAppliedCamera(cam);
                 _pendingCamera = null;
@@ -221,7 +257,7 @@ public sealed class RenderController : IRenderHost, IDisposable
         return ((uint)Math.Max(16, Math.Round(w * scale)), (uint)Math.Max(16, Math.Round(h * scale)));
     }
 
-    private void Start(uint width, uint height, uint maxSamples)
+    private long Start(uint width, uint height, uint maxSamples)
     {
         var s = rs_render_settings.Create();
         s.width = width;
@@ -230,8 +266,10 @@ public sealed class RenderController : IRenderHost, IDisposable
         s.max_samples = maxSamples;
         s.preview_scale = 1f;
         s.ao_distance = 1f;
-        try { _session.CancelRender(); } catch (CoreException) { /* not running yet */ }
+        _session.CancelRender();
+        long before = _session.FrameCounter;
         _session.StartRender(s);
+        return before;
     }
 
     private void PumpFrame()
@@ -266,48 +304,88 @@ public sealed class RenderController : IRenderHost, IDisposable
 
     // ---- export ----
 
-    public async Task<string> ExportPngAsync(string path, ExportSize size, IProgress<string>? progress = null)
+    public async Task<string> ExportPngAsync(string path, ExportSize size, IProgress<string>? progress = null,
+                                             CancellationToken cancellationToken = default)
     {
         if (_exporting) throw new InvalidOperationException("An export is already running.");
-        if (size.IsCurrentFrame)
-        {
-            if (!_session.TryReadDisplay(ref _buffer, out int stride, out var info) || info.width == 0)
-                throw new InvalidOperationException("No frame to export yet.");
-            var copy = _buffer!.AsSpan(0, stride * (int)info.height).ToArray();
-            await Task.Run(() => PngWriter.Write(path, copy, (int)info.width, (int)info.height, stride));
-            return path;
-        }
-
+        cancellationToken.ThrowIfCancellationRequested();
         _exporting = true;
+        bool started = false;
         try
         {
-            ApplyPending(); // export the scene as currently edited
-            uint samples = _options.MaxSamples == 0 ? 256 : _options.MaxSamples;
-            ulong revision = Revision;
-            // Keep Rhino's framing: the export width wins, the height follows the viewport aspect.
-            if (_aspect is > 0 and var aspect) size = size with { Height = (uint)Math.Max(16, Math.Round(size.Width / aspect)) };
-            Start(size.Width, size.Height, samples);
-            var deadline = DateTime.UtcNow + TimeSpan.FromMinutes(30);
-            while (true)
+            if (size.IsCurrentFrame)
             {
-                await Task.Delay(100);
-                var f = _session.LatestFrame;
-                // When connected, Rhino may commit meanwhile: any revision >= ours is fine.
-                bool ours = f.width == size.Width && f.height == size.Height && f.scene_revision >= revision;
-                if (ours) progress?.Report($"Exporting {f.samples}/{samples}");
-                if (ours && (f.converged != 0 || f.samples >= samples)) break;
-                if (DateTime.UtcNow > deadline) throw new TimeoutException("Export did not finish in 30 minutes.");
+                // The core can already be several samples ahead of the UI.
+                if (_front is null) throw new InvalidOperationException("No frame to export yet.");
+                var pixels = _front.PixelSize;
+                int row = pixels.Width * 4;
+                var copy = new byte[row * pixels.Height];
+                using (var fb = _front.Lock())
+                    for (int y = 0; y < pixels.Height; y++)
+                        System.Runtime.InteropServices.Marshal.Copy(fb.Address + y * fb.RowBytes, copy, y * row, row);
+                await Task.Run(() => PngWriter.Write(path, copy, pixels.Width, pixels.Height, row, cancellationToken));
+                return path;
             }
-            byte[]? buffer = null;
-            if (!_session.TryReadDisplay(ref buffer, out int stride, out var info))
-                throw new InvalidOperationException("The export frame could not be read.");
-            await Task.Run(() => PngWriter.Write(path, buffer, (int)info.width, (int)info.height, stride));
-            return path;
+
+            uint samples = _options.MaxSamples == 0 ? 256 : _options.MaxSamples;
+            long generation, before;
+            ulong revision;
+            if (!Monitor.TryEnter(_sceneLock))
+                throw new InvalidOperationException("Rhino is syncing. Try exporting again when it finishes.");
+            try
+            {
+                if (!_hasScene || _remote is { NeedsSnapshot: true })
+                    throw new InvalidOperationException("Waiting for a complete scene from Rhino.");
+                ApplyPending(restart: false);
+                revision = Revision;
+                generation = Interlocked.Read(ref _commitCount);
+                size = size.Fit(_aspect ?? (_viewport.Height > 0 ? _viewport.Width / _viewport.Height : null));
+                started = true;
+                before = Start(size.Width, size.Height, samples);
+            }
+            finally { Monitor.Exit(_sceneLock); }
+
+            void CheckScene()
+            {
+                // A reconnect can reuse or rewind revision numbers.
+                if (_remote is { NeedsSnapshot: true } || Interlocked.Read(ref _commitCount) != generation)
+                    throw new OperationCanceledException("Scene changed in Rhino. Export cancelled.");
+            }
+
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            while (elapsed.Elapsed < TimeSpan.FromMinutes(30))
+            {
+                await Task.Delay(60, cancellationToken);
+                CheckScene();
+                if (_session.GetRenderError() is { } error) throw new InvalidOperationException(error);
+                if (_session.FrameCounter == before) continue;
+                var f = _session.LatestFrame;
+                if (f.width != size.Width || f.height != size.Height || f.scene_revision != revision) continue;
+                progress?.Report($"Exporting {f.samples}/{samples}");
+                if (f.samples < samples) continue;
+
+                // Keep the lock only for the final copy. Rhino stays live while rendering and encoding.
+                byte[]? buffer = null;
+                int stride;
+                if (!Monitor.TryEnter(_sceneLock)) continue;
+                try
+                {
+                    CheckScene();
+                    if (!_session.TryReadDisplay(ref buffer, out stride, out var info)
+                        || info.scene_revision != revision || info.width != size.Width || info.height != size.Height
+                        || info.samples < samples)
+                        throw new InvalidOperationException("The export frame could not be read.");
+                }
+                finally { Monitor.Exit(_sceneLock); }
+                await Task.Run(() => PngWriter.Write(path, buffer, (int)size.Width, (int)size.Height, stride, cancellationToken));
+                return path;
+            }
+            throw new TimeoutException("Export did not finish in 30 minutes.");
         }
         finally
         {
             _exporting = false;
-            _restartPending = true; // back to the viewport
+            if (started) _restartPending = true;
         }
     }
 

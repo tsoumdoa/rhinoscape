@@ -42,6 +42,7 @@ add_library(rs_core_obj OBJECT
   src/api.cpp
   src/session.cpp
   src/look/look.cpp
+  src/look/diagram.cpp
   src/backends/reference/bvh.cpp
   src/backends/reference/reference_backend.cpp)
 target_link_libraries(rs_core_obj PUBLIC rs_core_headers)
@@ -80,6 +81,7 @@ if(RS_BUILD_TESTS)
     tests/test_main.cpp
     tests/test_api.cpp
     tests/test_look.cpp
+    tests/test_diagram.cpp
     tests/test_reference.cpp)
   if(TARGET rs_backend_cycles)
     target_sources(rs_core_tests PRIVATE tests/test_cycles.cpp)

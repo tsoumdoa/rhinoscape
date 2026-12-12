@@ -23,7 +23,7 @@ public sealed record SessionOptions(
     uint Threads = 0);
 
 /// <summary>
-/// Safe owner of one rs_session. Every call except frame reads is serialised by
+/// Safe owner of one rs_session. Every call except frame and status reads is serialised by
 /// an internal lock (core.h requires callers to serialise per session); frame
 /// reads are concurrency-safe in the core and, per core.h, must NOT be made under
 /// that lock (blocking calls wait for an in-flight frame callback). Every non-OK
@@ -48,6 +48,7 @@ public sealed unsafe class CoreSession : IDisposable
     private GCHandle _self;
     private rs_frame_info _latest;
     private long _frameCounter;
+    private readonly bool _hasRenderStatus;
 
     /// <summary>Raised on the render thread whenever the core reports a new frame.</summary>
     public event Action<rs_frame_info>? FrameAvailable;
@@ -55,6 +56,7 @@ public sealed unsafe class CoreSession : IDisposable
     private CoreSession(nint handle)
     {
         _handle = handle;
+        _hasRenderStatus = ApiVersion.Minor >= 3;
         _self = GCHandle.Alloc(this, GCHandleType.Normal);
         Check(NativeMethods.rs_set_frame_callback(_handle, &OnFrame, (void*)GCHandle.ToIntPtr(_self)), "rs_set_frame_callback");
     }
@@ -211,6 +213,21 @@ public sealed unsafe class CoreSession : IDisposable
     }
 
     public void CancelRender() { lock (_gate) Check(NativeMethods.rs_render_cancel(Handle), "rs_render_cancel"); }
+
+    /// <summary>Read failures that happen after StartRender returns. API 0.2 has no status probe.</summary>
+    public string? GetRenderError()
+    {
+        _readers.EnterReadLock();
+        try
+        {
+            var handle = Handle;
+            if (!_hasRenderStatus) return null;
+            var status = rs_render_status.Create();
+            Check(NativeMethods.rs_render_get_status(handle, &status), "rs_render_get_status");
+            return status.Error;
+        }
+        finally { _readers.ExitReadLock(); }
+    }
 
     public void SetLook(in rs_look_desc desc)
     {

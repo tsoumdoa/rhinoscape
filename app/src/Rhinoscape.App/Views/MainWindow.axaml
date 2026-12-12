@@ -21,8 +21,12 @@
             </ListBox.ItemsPanel>
           </ListBox>
 
-          <TextBlock Classes="caption" Text="Preset" />
-          <ListBox Classes="tiles" ItemsSource="{Binding PresetItems}" SelectedItem="{Binding SelectedPresetItem}">
+          <TextBlock Classes="caption" Text="Layer colours" IsVisible="{Binding !UsesLighting}" />
+          <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RsMutedTextBrush}"
+                     Text="Line uses the model’s layer colours and soft contact shadows." IsVisible="{Binding !UsesLighting}" />
+          <TextBlock Classes="caption" Text="Preset" IsVisible="{Binding UsesLighting}" />
+          <ListBox Classes="tiles" ItemsSource="{Binding PresetItems}" SelectedItem="{Binding SelectedPresetItem}"
+                   IsVisible="{Binding UsesLighting}">
             <ListBox.ItemsPanel>
               <ItemsPanelTemplate><UniformGrid Columns="2" /></ItemsPanelTemplate>
             </ListBox.ItemsPanel>
@@ -36,11 +40,11 @@
             </ListBox.ItemTemplate>
           </ListBox>
 
-          <Grid ColumnDefinitions="*,Auto">
+          <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding UsesLighting}">
             <TextBlock Classes="caption" Text="Time of day" />
             <TextBlock Grid.Column="1" Classes="value" Margin="0,14,0,6" Text="{Binding TimeOfDayText}" />
           </Grid>
-          <Slider Minimum="{Binding MinHour}" Maximum="{Binding MaxHour}" Value="{Binding TimeOfDay}"
+          <Slider Minimum="{Binding MinHour}" Maximum="{Binding MaxHour}" Value="{Binding TimeOfDay}" IsVisible="{Binding UsesLighting}"
                   SmallChange="0.25" LargeChange="1" Margin="0,-10,0,0" />
 
           <Grid ColumnDefinitions="*,Auto">
@@ -107,13 +111,15 @@
                    FontSize="11" Foreground="{StaticResource RsMutedTextBrush}" VerticalAlignment="Center"
                    Margin="16,0" TextTrimming="CharacterEllipsis" />
 
-        <Button Grid.Column="3" Classes="flat" Content="Export" IsEnabled="{Binding HasCore}">
+        <Button Grid.Column="3" Classes="flat" Content="Cancel export" IsVisible="{Binding IsExporting}"
+                Command="{Binding ExportCancelCommand}" />
+        <Button Grid.Column="3" Classes="flat" Content="Export" IsEnabled="{Binding HasCore}" IsVisible="{Binding !IsExporting}">
           <Button.Flyout>
             <Flyout Placement="TopEdgeAlignedRight">
               <StackPanel Spacing="10" Width="200">
                 <TextBlock Text="Resolution" FontSize="11" Foreground="{StaticResource RsMutedTextBrush}" />
                 <ComboBox ItemsSource="{Binding ExportSizes}" SelectedItem="{Binding SelectedExportSize}" HorizontalAlignment="Stretch" />
-                <TextBlock Text="Format: PNG (EXR later)" FontSize="11" Foreground="{StaticResource RsMutedTextBrush}" />
+                <TextBlock Text="Keeps the current view’s proportions." TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource RsMutedTextBrush}" />
                 <Button Content="Save PNG…" Command="{Binding ExportCommand}" HorizontalAlignment="Stretch"
                         HorizontalContentAlignment="Center" />
               </StackPanel>

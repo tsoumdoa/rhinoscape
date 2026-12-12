@@ -1,4 +1,5 @@
 using Rhinoscape.App.Interop;
+using Rhinoscape.App.Look;
 
 namespace Rhinoscape.App;
 
@@ -6,6 +7,7 @@ namespace Rhinoscape.App;
 public sealed class AppOptions
 {
     public bool Demo { get; set; }
+    public ViewMode Mode { get; set; } = ViewMode.Photo;
     public string? CoreDir { get; set; }
     public string? Pipe { get; set; }
     public string? SmokeOutput { get; set; }
@@ -23,7 +25,8 @@ public sealed class AppOptions
     public const string Usage = """
         Rhinoscape.App [options]
           --demo                 open the built-in demo scene (no Rhino needed)
-          --pipe <name>          connect to the Rhino plugin (phase 2)
+          --mode <mode>          photo | clay | line | paper | muted (default photo)
+          --pipe <name>          connect to the Rhino plugin
           --core <dir>           folder containing rhinoscape_core.dll
           --backend <b>          auto | reference | cycles
           --device <d>           auto | cpu | hip | hiprt | cuda | optix
@@ -31,7 +34,7 @@ public sealed class AppOptions
                                  the Rhino/sim scene), save PNG, print timings, exit
           --samples <n>          smoke: samples to render (default 64)
           --size <w>x<h>         smoke: image size (default 1280x720)
-          --deltas <k>           pipe smoke: deltas to apply before the final render (default 5)
+          --deltas <k>           pipe smoke: edits to wait for (0 = initial snapshot, default 5)
           --timeout <seconds>    smoke: give up after this long (default 300)
         """;
 
@@ -45,6 +48,11 @@ public sealed class AppOptions
             switch (a)
             {
                 case "--demo": o.Demo = true; break;
+                case "--mode":
+                    if (!Enum.TryParse<ViewMode>(Next(), true, out var mode) || !Enum.IsDefined(mode))
+                        throw new ArgumentException("Unknown render mode");
+                    o.Mode = mode;
+                    break;
                 case "--core": o.CoreDir = Next(); break;
                 case "--pipe": o.Pipe = Next(); break;
                 case "--smoke": o.SmokeOutput = Next(); break;
@@ -66,6 +74,9 @@ public sealed class AppOptions
             }
         }
         if (o.Samples == 0) throw new ArgumentException("--samples must be at least 1");
+        if (o.Deltas < 0) throw new ArgumentException("--deltas must be non-negative");
+        if (!double.IsFinite(o.TimeoutSeconds) || o.TimeoutSeconds <= 0 || o.TimeoutSeconds > int.MaxValue / 1000.0)
+            throw new ArgumentException("--timeout must be a positive duration within the timer range");
         if (o.Width == 0 || o.Height == 0) throw new ArgumentException("--size must be non-zero");
         return o;
     }

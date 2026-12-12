@@ -34,7 +34,8 @@ public sealed record LookData(
 /// <summary>
 /// A preset sets light and look together (design doc, "Look pipeline and
 /// presets"); the user then only adjusts time of day and exposure. No HDRIs
-/// ship yet, so the HDRI-based presets use a uniform sky as a stand-in.
+/// ship yet. Overcast uses the physical sky without direct sunlight so
+/// untextured faces have shading even in a model without a ground plane.
 /// White balance: the K value of the light being neutralised, so values above
 /// 6500 warm the image (Lightroom convention) — to be confirmed with the core.
 /// </summary>
@@ -62,8 +63,8 @@ public static class Presets
         Id = "overcast-soft",
         Name = "Overcast soft",
         DefaultHour = 12,
-        Kind = EnvironmentKind.Uniform,
-        Environment = h => new EnvironmentData(EnvironmentKind.Uniform, new Rgb(0.82f, 0.85f, 0.9f),
+        Kind = EnvironmentKind.SunSky,
+        Environment = h => new EnvironmentData(EnvironmentKind.SunSky, new Rgb(0.82f, 0.85f, 0.9f),
             Strength: 0.35f + 0.75f * (float)Sun.Daylight(h), Sun.Direction(h), SunStrength: 0f),
         Look = new LookData(0f, WhiteBalanceK: 6500f, Contrast: 0.9f, Saturation: 0.95f, Vignette: 0.08f),
         Swatch = ("#C9CED6", "#8E949C"),
@@ -127,8 +128,12 @@ public static class Presets
     /// </summary>
     public static LookData ComposeLook(Preset preset, ViewMode mode, double userExposureEv)
     {
+        // Line uses unlit layer colours. Framing more white paper should never
+        // make the layer swatches darker or add a time-of-day colour cast.
+        if (mode == ViewMode.Line)
+            return new LookData((float)userExposureEv, AutoExposure: false, View: RsViewTransform.Standard);
         var look = preset.Look with { ExposureEv = preset.Look.ExposureEv + (float)userExposureEv };
-        if (mode is ViewMode.Clay or ViewMode.Line or ViewMode.Paper)
+        if (mode is ViewMode.Clay or ViewMode.Paper)
             look = look with { Grain = 0f, Vignette = 0f };
         return look;
     }

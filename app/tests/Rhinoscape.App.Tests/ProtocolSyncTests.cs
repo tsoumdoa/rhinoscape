@@ -41,6 +41,24 @@ public class ProtocolSyncTests
     private static string UniquePipe() => "rhinoscape-apptest-" + Guid.NewGuid().ToString("N")[..8];
 
     [Fact]
+    public void Pipe_smoke_with_zero_deltas_waits_for_the_initial_scene()
+    {
+        if (!CoreLibrary.TryLoad()) Assert.Skip("rhinoscape_core.dll not found: " + CoreLibrary.LastLoadError);
+        string pipe = UniquePipe();
+        using var server = new P.SceneServer(pipe, FillSnapshot, new P.SceneServerOptions { DocumentName = "tiny.3dm" });
+        server.Start();
+        var path = Path.Combine(Path.GetTempPath(), pipe + ".png");
+        try
+        {
+            var options = AppOptions.Parse(["--pipe", pipe, "--smoke", path, "--deltas", "0",
+                "--backend", "reference", "--samples", "1", "--size", "96x64", "--timeout", "10"]);
+            Assert.Equal(SmokeRunner.ExitOk, PipeSmokeRunner.Run(options, System.Diagnostics.Stopwatch.StartNew()));
+            Assert.True(new FileInfo(path).Length > 100);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task In_process_server_scene_reaches_the_core_and_renders()
     {
         if (!CoreLibrary.TryLoad()) Assert.Skip("rhinoscape_core.dll not found: " + CoreLibrary.LastLoadError);
@@ -154,6 +172,38 @@ public class ProtocolSyncTests
             if (FailCommit) throw new CoreException(RsStatus.InvalidArg, "rs_scene_commit", "dangling mesh");
             Calls.Add($"commit {revision}");
         }
+    }
+
+    [Fact]
+    public void Scene_probe_ignores_allocation_order_but_detects_real_changes()
+    {
+        static SceneProbe Snapshot(uint id, bool reverse)
+        {
+            var probe = new SceneProbe(new ProtocolSceneSink(new Recorder()));
+            probe.SetLayer(new P.LayerUpsert { LayerId = id, FullPath = "Site" });
+            probe.SetMaterial(new P.MaterialUpsert { MaterialId = id, Name = "Stone" });
+            foreach (var (key, mesh) in new[] { (1u, Tri), (2u, Cube) }.OrderBy(t => reverse ? -t.Item1 : t.Item1))
+            {
+                var meshId = P.MeshHasher.Compute(mesh);
+                probe.SetMesh(meshId, mesh);
+                probe.SetInstance(new P.InstanceUpsert { InstanceId = key, MeshId = meshId,
+                    ObjectIndex = key + id, LayerId = id, MaterialId = id });
+            }
+            probe.Commit(1);
+            return probe;
+        }
+
+        var expected = Snapshot(1, false).Describe();
+        var later = Snapshot(8, true);
+        Assert.Equal(expected, later.Describe());
+        later.SetMaterial(new P.MaterialUpsert { MaterialId = 8, Name = "Stone", Transmission = 0.5f });
+        Assert.NotEqual(expected.Hash, later.Describe().Hash);
+        Assert.Equal(2, later.Describe().Transmissive);
+        later.SetMaterial(new P.MaterialUpsert { MaterialId = 8, Name = "Stone" });
+        Assert.Equal(expected, later.Describe());
+        later.RemoveInstance(1);
+        Assert.NotEqual(expected.Hash, later.Describe().Hash);
+        Assert.Equal(1, later.Describe().Meshes);
     }
 
     [Fact]

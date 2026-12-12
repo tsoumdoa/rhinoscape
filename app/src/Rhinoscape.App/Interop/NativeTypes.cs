@@ -204,6 +204,24 @@ public struct rs_render_settings
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public unsafe struct rs_render_status
+{
+    public uint struct_size;
+    public int failed;
+    public fixed byte message[512];
+
+    public static rs_render_status Create() => new() { struct_size = (uint)sizeof(rs_render_status) };
+    public string? Error
+    {
+        get
+        {
+            if (failed == 0) return null;
+            fixed (byte* p = message) return message[0] == 0 ? "Unknown render failure" : NativeString.FromFixed(p, 512);
+        }
+    }
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public struct rs_frame_info
 {
     public uint struct_size;

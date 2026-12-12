@@ -14,3 +14,4 @@ external/
 # benchmark scratch renders (results markdown/json are committed)
 tools/bench/out/
 *.log
+__pycache__/

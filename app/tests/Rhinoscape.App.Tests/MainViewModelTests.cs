@@ -25,7 +25,8 @@ public class MainViewModelTests
         public void Navigate(NavigateKind kind, double dx, double dy, double viewHeight) => Navigations.Add(kind);
         public List<bool> CameraLocks { get; } = [];
         public void SetCameraLocked(bool locked) => CameraLocks.Add(locked);
-        public Task<string> ExportPngAsync(string path, ExportSize size, IProgress<string>? progress = null) => Task.FromResult(path);
+        public Task<string> ExportPngAsync(string path, ExportSize size, IProgress<string>? progress = null,
+                                           CancellationToken cancellationToken = default) => Task.FromResult(path);
 
         public void Reset() { Environments.Clear(); Looks.Clear(); Options.Clear(); Navigations.Clear(); }
     }
@@ -39,6 +40,19 @@ public class MainViewModelTests
     }
 
     [Fact]
+    public void Line_keeps_layer_colours_independent_of_lighting_and_restores_the_preset()
+    {
+        var (vm, host) = Create();
+        vm.SelectedPresetItem = vm.PresetItems.Single(p => p.Preset == Presets.GoldenHour);
+        vm.SelectedMode = ViewMode.Line;
+        Assert.False(vm.UsesLighting);
+        Assert.Equal(new LookData(0, AutoExposure: false, View: RsViewTransform.Standard), host.Looks[^1]);
+        vm.SelectedMode = ViewMode.Photo;
+        Assert.True(vm.UsesLighting);
+        Assert.Equal(Presets.GoldenHour.Look, host.Looks[^1]);
+    }
+
+    [Fact]
     public void First_run_is_Photo_with_Overcast_soft_and_pushes_everything_once()
     {
         var (vm, host) = Create();
@@ -49,7 +63,8 @@ public class MainViewModelTests
         Assert.Single(host.Environments);
         Assert.Single(host.Looks);
         Assert.Single(host.Options);
-        Assert.Equal(EnvironmentKind.Uniform, host.Environments[0].Kind);
+        Assert.Equal(EnvironmentKind.SunSky, host.Environments[0].Kind);
+        Assert.Equal(0, host.Environments[0].SunStrength);
         Assert.Equal(ViewMode.Photo, host.Options[0].Mode);
         Assert.False(vm.IsAdvancedOpen);
         Assert.Equal("Test CPU (Cpu, Reference)", vm.RenderDevice);

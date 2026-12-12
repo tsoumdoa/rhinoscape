@@ -61,6 +61,7 @@ public class CoreInteropTests
 
         var frame = await done.Task.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
         Assert.Equal(7ul, frame.scene_revision);
+        Assert.Null(session.GetRenderError());
 
         byte[]? buffer = null;
         Assert.True(session.TryReadDisplay(ref buffer, out int stride, out var shown));
@@ -112,6 +113,7 @@ public class CoreInteropTests
             var counts = await Task.WhenAll(readers).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
             Assert.All(counts, c => Assert.True(c > 0));
             Assert.True(session.IsDisposed);
+            Assert.Throws<ObjectDisposedException>(() => session.GetRenderError());
         }
         finally
         {

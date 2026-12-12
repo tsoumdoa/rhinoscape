@@ -1,6 +1,7 @@
 #include "session.h"
 
 #include "look/look.h"
+#include "look/diagram.h"
 
 #include <cstring>
 
@@ -53,10 +54,13 @@ void rs_session::restart_render(clock::time_point t0) {
     backend->set_settings(settings);
     render_revision.store(committed->revision);
     render_t0_ns.store(std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count());
-    backend->start([this](const rs::FrameBuffers& fb) { on_frame(fb); });
+    // The previous frame remains readable during a restart. Project its
+    // linework with the camera and geometry that produced that frame.
+    backend->start([this, scene = settings.mode == RS_MODE_LINE ? committed : nullptr]
+                   (const rs::FrameBuffers& fb) { on_frame(fb, scene); });
 }
 
-void rs_session::on_frame(const rs::FrameBuffers& fb) {
+void rs_session::on_frame(const rs::FrameBuffers& fb, const std::shared_ptr<const rs::SceneSnapshot>& scene) {
     std::lock_guard<std::mutex> cb_lock(callback_mutex);
     rs_frame_callback cb;
     void* user;
@@ -76,6 +80,8 @@ void rs_session::on_frame(const rs::FrameBuffers& fb) {
     {
         std::lock_guard<std::mutex> lock(frame_mutex);
         std::swap(frame, spare); // no-throw; the old frame becomes next time's spare
+        frame_mode = settings.mode;
+        line_scene = scene;
         frame_info.struct_size = sizeof(rs_frame_info);
         frame_info.width = fb.width;
         frame_info.height = fb.height;
@@ -98,9 +104,14 @@ void rs_session::ensure_display_locked() {
     if (display_valid || !have_frame) return;
     const size_t bytes = size_t(frame.width) * frame.height * 4;
     display.resize(bytes);
-    if (frame.color.size() >= size_t(frame.width) * frame.height * 4)
-        rs::look::apply(frame.color.data(), frame.width, frame.height, look, display.data(), size_t(frame.width) * 4);
+    // Line has an unoccluded layer-colour pass. Apply bounded, filtered
+    // contact shading to it instead of crushing back-facing surfaces to black.
+    const auto& source = line_scene && frame.albedo.size() == frame.color.size() ? frame.albedo : frame.color;
+    if (source.size() >= size_t(frame.width) * frame.height * 4)
+        rs::look::apply(source.data(), frame.width, frame.height, look, display.data(), size_t(frame.width) * 4);
     else
         std::memset(display.data(), 0, bytes);
+    if (frame_mode == RS_MODE_LINE && line_scene) rs::diagram::line(*line_scene, frame, display);
+    if (frame_mode == RS_MODE_CLAY) rs::diagram::clay(frame, display);
     display_valid = true;
 }

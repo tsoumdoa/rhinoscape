@@ -25,6 +25,7 @@ public class StructLayoutTests
         { typeof(rs_environment_desc), 72 }, // 4+4 + 3f@8 + f@20 + 3d@24 + 2f@48 + ptr@56 + f@64 + i32@68
         { typeof(rs_look_desc), 36 },
         { typeof(rs_render_settings), 28 },
+        { typeof(rs_render_status), 520 },
         { typeof(rs_frame_info), 40 },       // 6 x 4 + u64@24 + double@32
     };
 
@@ -84,6 +85,7 @@ public class StructLayoutTests
         { typeof(rs_look_desc), "vignette", 32 },
         { typeof(rs_render_settings), "mode", 12 },
         { typeof(rs_render_settings), "ao_distance", 24 },
+        { typeof(rs_render_status), "message", 8 },
         { typeof(rs_frame_info), "converged", 20 },
         { typeof(rs_frame_info), "scene_revision", 24 },
         { typeof(rs_frame_info), "elapsed_ms", 32 },
@@ -108,6 +110,7 @@ public class StructLayoutTests
         Assert.Equal(72u, rs_environment_desc.Create().struct_size);
         Assert.Equal(36u, rs_look_desc.Create().struct_size);
         Assert.Equal(28u, rs_render_settings.Create().struct_size);
+        Assert.Equal(520u, rs_render_status.Create().struct_size);
         Assert.Equal(40u, rs_frame_info.Create().struct_size);
     }
 
@@ -121,6 +124,17 @@ public class StructLayoutTests
         Assert.Equal(7, (int)RsDeviceKind.Metal);
         Assert.Equal(4, (int)RsMode.Muted);
         Assert.Equal(4, (int)RsPass.ObjectId);
+    }
+
+    [Fact]
+    public unsafe void Render_error_is_only_reported_for_failed_renders()
+    {
+        var status = rs_render_status.Create();
+        ReadOnlySpan<byte> bytes = "GPU failure µ"u8;
+        for (int i = 0; i < bytes.Length; i++) status.message[i] = bytes[i];
+        Assert.Null(status.Error);
+        status.failed = 1;
+        Assert.Equal("GPU failure µ", status.Error);
     }
 
     [Fact]

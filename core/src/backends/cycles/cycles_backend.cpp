@@ -1062,6 +1062,11 @@ void CyclesBackend::sync_camera(const Camera& c, uint32_t W, uint32_t H) {
     }
     cam->set_nearclip(float(std::max(1e-5, c.near_clip)));
     cam->set_farclip(float(c.far_clip > c.near_clip && c.far_clip < 1e30 ? c.far_clip : 1e30));
+    // Cancellation can land after Camera::update clears its modified bits
+    // but before Scene copies the constants to the device. A second Rhino
+    // update may round to identical float sockets. Force Scene::need_update()
+    // to run even then, or the next revision can show the previous view.
+    cam->tag_modified();
     cam->need_flags_update = true;
     cam->need_device_update = true;
 

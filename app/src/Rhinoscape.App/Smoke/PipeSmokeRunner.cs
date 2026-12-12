@@ -15,7 +15,7 @@ namespace Rhinoscape.App.Smoke;
 /// Connects to the plugin (or tools/sim), renders continuously while snapshots
 /// and deltas arrive, and measures connect → first frame and, per commit,
 /// commit → first frame carrying that revision. After K deltas it says Goodbye,
-/// re-renders the final scene to N samples, exports a PNG and exits.
+/// waits for that live render to reach N samples, exports a PNG and exits.
 /// Exit codes as <see cref="SmokeRunner"/>.
 /// </summary>
 public static class PipeSmokeRunner
@@ -43,7 +43,7 @@ public static class PipeSmokeRunner
             {
                 EnvironmentProvider = () => preset.Environment(preset.DefaultHour),
             };
-            session.SetLook(Presets.ComposeLook(preset, ViewMode.Photo, 0).ToNative());
+            session.SetLook(Presets.ComposeLook(preset, o.Mode, 0).ToNative());
 
             // ---- measurement state (written from pipe and render threads) ----
             var pending = new ConcurrentDictionary<ulong, Pending>();
@@ -84,6 +84,7 @@ public static class PipeSmokeRunner
                 {
                     Interlocked.Increment(ref snapshots);
                     Console.WriteLine($"smoke: snapshot r{rev} applied ({remote.InstancesSet} instance sets so far)");
+                    if (o.Deltas == 0) enoughDeltas.TrySetResult();
                 }
                 else if (Interlocked.Increment(ref deltas) >= o.Deltas) enoughDeltas.TrySetResult();
             };
@@ -91,39 +92,38 @@ public static class PipeSmokeRunner
             // Render from the start (an empty scene until the snapshot lands), so each
             // commit's latency is measured on a live progressive render as in the UI.
             var settings = rs_render_settings.Create();
-            settings.width = o.Width; settings.height = o.Height; settings.mode = RsMode.Photo;
+            settings.width = o.Width; settings.height = o.Height; settings.mode = (RsMode)o.Mode;
             settings.max_samples = o.Samples; settings.preview_scale = 1f; settings.ao_distance = 1f;
             session.StartRender(settings);
 
             Console.WriteLine($"smoke: connecting to pipe '{o.Pipe}', waiting for {o.Deltas} deltas");
             client.Start();
-            if (o.Deltas > 0 && !enoughDeltas.Task.Wait(TimeSpan.FromSeconds(o.TimeoutSeconds)))
+            if (!SmokeRunner.WaitFor(session, enoughDeltas.Task, TimeSpan.FromSeconds(o.TimeoutSeconds)))
             {
                 Console.Error.WriteLine($"smoke: TIMEOUT waiting for deltas: state {client.State}, {deltas}/{o.Deltas} deltas, {snapshots} snapshots");
                 return SmokeRunner.ExitTimeout;
             }
-            client.StopAsync("smoke done").Wait(TimeSpan.FromSeconds(5));
-            if (Volatile.Read(ref snapshots) == 0)
+            if (!client.StopAsync("smoke done").Wait(TimeSpan.FromSeconds(5)))
             {
-                Console.Error.WriteLine("smoke: FAILED, no snapshot was applied");
-                return SmokeRunner.ExitFailure;
+                Console.Error.WriteLine("smoke: TIMEOUT stopping the pipe");
+                return SmokeRunner.ExitTimeout;
             }
 
-            // Final image: restart on the frozen scene and render to N samples.
+            // A separate render would mask a broken live update. A small scene
+            // may already have converged while we were closing the connection.
             ulong finalRev = Volatile.Read(ref lastRevision);
-            var done = new TaskCompletionSource<rs_frame_info>(TaskCreationOptions.RunContinuationsAsynchronously);
-            session.FrameAvailable += f => { if (f.scene_revision == finalRev && (f.samples >= o.Samples || f.converged != 0)) done.TrySetResult(f); };
-            var tFinal = Stopwatch.StartNew();
-            session.StartRender(settings);
-            if (!done.Task.Wait(TimeSpan.FromSeconds(o.TimeoutSeconds)))
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool Complete(rs_frame_info f) => f.scene_revision == finalRev && (f.samples >= o.Samples || f.converged != 0);
+            void Observe(rs_frame_info f) { if (Complete(f)) done.TrySetResult(); }
+            session.FrameAvailable += Observe;
+            Observe(session.LatestFrame);
+            if (!SmokeRunner.WaitFor(session, done.Task, TimeSpan.FromSeconds(o.TimeoutSeconds)))
             {
                 Console.Error.WriteLine($"smoke: TIMEOUT rendering the final frame (last {session.LatestFrame.samples} spp)");
                 return SmokeRunner.ExitTimeout;
             }
-            double finalMs = tFinal.Elapsed.TotalMilliseconds;
-
             byte[]? buffer = null;
-            if (!session.TryReadDisplay(ref buffer, out int stride, out var shown) || shown.width == 0)
+            if (!session.TryReadDisplay(ref buffer, out int stride, out var shown) || !Complete(shown))
             {
                 Console.Error.WriteLine("smoke: FAILED, no display frame");
                 return SmokeRunner.ExitFailure;
@@ -139,7 +139,7 @@ public static class PipeSmokeRunner
             int unframed = snapshots + deltas - snapshotLatencies.Count - deltaLatencies.Count;
             if (unframed > 0)
                 Console.WriteLine($"smoke: note: {unframed} commit(s) got no frame of their own (superseded by the next commit within one sample, or the render had converged)");
-            Console.WriteLine($"smoke: final r{finalRev}: {shown.samples} spp in {Ms(finalMs)} at {shown.width}x{shown.height}");
+            Console.WriteLine($"smoke: final live r{finalRev}: {shown.samples} spp in {Ms(shown.elapsed_ms)} at {shown.width}x{shown.height}, denoised {shown.denoised != 0}");
             Console.WriteLine($"smoke: wrote {Path.GetFullPath(o.SmokeOutput!)} (mean luma {stats.MeanLuma:F1}/255, {stats.DistinctSample} distinct colours sampled)");
             if (stats.MeanLuma < 1 || stats.DistinctSample < 4)
             {

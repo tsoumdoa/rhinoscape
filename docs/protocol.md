@@ -125,12 +125,16 @@ The header keeps meshes whose concatenated buffers happen to coincide apart.
 | `Camera` | fields of `rs_camera_desc` + `ViewportName`, `NamedView`, `FrustumAspect` | Sent when the active viewport changes. `FrustumAspect` (f64) = width / height of the Rhino viewport, so the app can match framing; 0 = unknown. |
 | `Environment` | fields of `rs_environment_desc` (sun from Rhino's Sun) | |
 
-**Visibility.** Rhino's ChangeQueue already drops hidden objects (including
-objects on hidden layers): they reach the app as `InstanceRemove`, and come
-back as `InstanceUpsert` when shown. So `InstanceUpsert.Visible` is
-effectively always true, and `LayerUpsert.Visible` is informational (layer
-panel, UI). The app must **not** additionally hide instances by layer
-visibility.
+**Visibility.** The plugin sends `InstanceRemove` for hidden objects and
+`InstanceUpsert` when they return. Rhino 8 sometimes reports a parent layer
+change without removing the affected instances from the ChangeQueue. The
+plugin also checks effective layer visibility, retaining those sources for
+show and undo. The app treats `LayerUpsert.Visible` as informational.
+
+**Sections.** The plugin handles one infinite clipping plane for the active
+viewport. It removes excluded instances and defines new meshes for cuts.
+Clearing the plane restores the source meshes through ordinary deltas.
+The receiver needs no special clipping message.
 
 Within a batch the plugin orders messages: mesh defines, material and layer
 upserts, instance upserts/removes, mesh releases, material and layer removes,

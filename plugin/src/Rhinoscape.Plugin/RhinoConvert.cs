@@ -111,6 +111,11 @@ internal static class RhinoConvert
         if (rm == null) return new MaterialSource { Kind = MaterialKind.Default, Name = "Rhino default" };
         var kind = KindOf(rm.TypeId);
         using var m = rm.ToMaterial(RenderTexture.TextureGeneration.Skip);
+        // Skip avoids baking procedurals and can omit the bitmap from the
+        // simulated material. Read the active file slot directly in that case.
+        var slot = m.IsPhysicallyBased ? RenderMaterial.StandardChildSlots.PbrBaseColor
+                                       : RenderMaterial.StandardChildSlots.Diffuse;
+        var texture = rm.GetTextureOnFromUsage(slot) ? rm.GetTextureFromUsage(slot)?.Filename : null;
         var src = new MaterialSource
         {
             Name = rm.Name ?? "",
@@ -123,7 +128,7 @@ internal static class RhinoConvert
             Shine = m.Shine,
             Transparency = m.Transparency,
             Ior = m.IndexOfRefraction,
-            DiffuseTexturePath = m.GetBitmapTexture()?.FileReference?.FullPath,
+            DiffuseTexturePath = string.IsNullOrEmpty(texture) ? m.GetBitmapTexture()?.FileReference?.FullPath : texture,
         };
         if (m.IsPhysicallyBased && m.PhysicallyBased is { } pbr)
         {

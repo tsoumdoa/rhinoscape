@@ -325,6 +325,35 @@ TEST_CASE("cycles: a scene edit and commit re-renders with the change") {
     rs_session_destroy(s);
 }
 
+TEST_CASE("cycles: back-to-back camera commits render the last view even when float sockets match") {
+    rs_session* s = cycles_session(have_hip() ? RS_DEVICE_HIP : RS_DEVICE_CPU);
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    constexpr uint32_t W = 96, H = 64;
+    Frame previous = render(s, w, 1, W, H, RS_MODE_PHOTO, 1);
+    for (int i = 0; i < 12; ++i) {
+        w.reset();
+        const uint64_t rev = 2 + 2 * i;
+        // Alternate between the box and an empty patch of sky. Simulate
+        // Rhino's second update during scene upload with sub-float jitter.
+        auto cam = perspective({6, -8, 5}, {0, 0, i % 2 ? 1.0 : 30.0}, 40);
+        REQUIRE(rs_camera_set(s, &cam) == RS_OK);
+        REQUIRE(rs_scene_commit(s, rev) == RS_OK);
+        std::this_thread::sleep_for(std::chrono::microseconds(150 * (i % 6)));
+        cam.eye[0] += 1e-9;
+        REQUIRE(rs_camera_set(s, &cam) == RS_OK);
+        REQUIRE(rs_scene_commit(s, rev + 1) == RS_OK);
+        REQUIRE(w.wait_converged(rev + 1));
+        Frame current = read_frame(s, W, H);
+        CHECK(id_agreement(previous, current) < 0.95);
+        previous = std::move(current);
+    }
+    rs_session_destroy(s);
+}
+
 TEST_CASE("cycles: CPU denoising produces denoised frames") {
     rs_session* s = cycles_session(RS_DEVICE_CPU, RS_DENOISE_CPU);
     REQUIRE(s);

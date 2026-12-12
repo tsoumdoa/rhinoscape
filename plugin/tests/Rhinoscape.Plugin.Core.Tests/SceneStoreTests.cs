@@ -266,6 +266,38 @@ public class SceneStoreTests
     }
 
     [Fact]
+    public void Parent_layer_hide_and_undo_work_without_queue_removals()
+    {
+        var store = NewStore();
+        var sink = new ModelSink();
+        void SetVisible(bool visible)
+        {
+            store.SetLayers(new[] {
+                new LayerSource { Id = Layer0, Visible = visible },
+                new LayerSource { Id = Layer1, ParentId = Layer0 }
+            });
+            store.Commit(sink);
+            var fresh = new ModelSink();
+            store.WriteCommittedSnapshot(fresh);
+            ModelSink.AssertSameScene(sink, fresh);
+        }
+
+        store.SetMesh(Box, 0, Tri());
+        store.UpsertInstance(1, Inst(Box) with { LayerId = Layer1 });
+        SetVisible(false);
+        Assert.Empty(sink.Instances);
+        Assert.Equal(0, store.Stats.PendingInstances);
+        SetVisible(true);
+        var box = Assert.Single(sink.Instances.Values);
+        Assert.Equal("wall", sink.Materials[box.MaterialId].Name);
+        SetVisible(false);
+        Assert.Empty(sink.Instances);
+        Assert.Empty(sink.Meshes);
+        SetVisible(true);
+        Assert.Equal(box, Assert.Single(sink.Instances.Values));
+    }
+
+    [Fact]
     public void Purged_layers_are_removed_once_unused_and_leave_snapshots()
     {
         var store = NewStore();
@@ -351,8 +383,12 @@ public class SceneStoreTests
         Step(() => { store.SetMesh(Box, 0, Tri()); store.UpsertInstance(4, Inst(Box)); }); // undo
         Step(() => store.SetMesh(Chair, 0, Tri(5)));                                       // block edit
         Step(() => { store.RemoveInstance(2); store.RemoveInstance(3); });                 // hide layer: queue drops them
+        Assert.Single(live.Instances);
+        Assert.Single(live.Meshes);
         Step(() => store.SetLayers(new[] { new LayerSource { Id = Layer0, Visible = false } }));
-
+        Assert.Empty(live.Instances);
+        Assert.Empty(live.Meshes);
+        Step(() => store.SetLayers(new[] { new LayerSource { Id = Layer0, Visible = true } }));
         Assert.Single(live.Instances);
         Assert.Single(live.Meshes);
     }

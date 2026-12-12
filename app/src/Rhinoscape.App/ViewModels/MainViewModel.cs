@@ -60,6 +60,7 @@ public partial class MainViewModel : ObservableObject
     public IReadOnlyList<PresetItem> PresetItems { get; }
 
     [ObservableProperty] private ViewMode _selectedMode = ViewMode.Photo;
+    public bool UsesLighting => SelectedMode != ViewMode.Line;
     [ObservableProperty] private PresetItem _selectedPresetItem;
     [ObservableProperty] private double _timeOfDay;
     [ObservableProperty] private double _exposureEv;
@@ -159,6 +160,7 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnSelectedModeChanged(ViewMode value)
     {
+        OnPropertyChanged(nameof(UsesLighting));
         PushRenderOptions();
         PushLook();
     }
@@ -186,8 +188,8 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void ToggleAdvanced() => IsAdvancedOpen = !IsAdvancedOpen;
 
-    [RelayCommand]
-    private async Task ExportAsync()
+    [RelayCommand(IncludeCancelCommand = true)]
+    private async Task ExportAsync(CancellationToken cancellationToken)
     {
         if (_host is null || IsExporting) return;
         var path = PickExportPath is null ? null : await PickExportPath();
@@ -195,9 +197,14 @@ public partial class MainViewModel : ObservableObject
         IsExporting = true;
         try
         {
-            var progress = new Progress<string>(s => StatusMessage = s);
-            await _host.ExportPngAsync(path, SelectedExportSize, progress);
+            StatusMessage = "Preparing PNG…";
+            var progress = new Progress<string>(s => { if (IsExporting) StatusMessage = s; });
+            await _host.ExportPngAsync(path, SelectedExportSize, progress, cancellationToken);
             StatusMessage = $"Saved {Path.GetFileName(path)}";
+        }
+        catch (OperationCanceledException ex)
+        {
+            StatusMessage = cancellationToken.IsCancellationRequested ? "Export cancelled" : ex.Message;
         }
         catch (Exception ex)
         {

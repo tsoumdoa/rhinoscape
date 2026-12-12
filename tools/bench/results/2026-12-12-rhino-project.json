@@ -1,0 +1,1236 @@
+{
+ "started": "2026-12-12T14:35:12",
+ "machine": {
+  "platform": "Windows-11-10.0.26300-SP0",
+  "cpu_count_logical": 32,
+  "cpu_count_physical": 16,
+  "ram_total_gb": 63.6,
+  "gpu": {
+   "Name": "AMD Radeon(TM) 8060S Graphics",
+   "DriverVersion": "32.0.32029.2010",
+   "DriverDate": "/Date(1794960000000)/",
+   "AdapterRAM": 4293918720
+  },
+  "cpu": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+  "blender_version": [
+   "Blender 5.2.2 LTS",
+   "build date: 2026-09-15",
+   "build time: 01:37:04",
+   "build commit date: 2026-09-14",
+   "build commit time: 15:14",
+   "build hash: d13f752e3b9c",
+   "build branch: blender-v5.2-release",
+   "build platform: Windows"
+  ]
+ },
+ "source": "local Rhino 8 project (anonymised)",
+ "export": {
+  "objects_total": 2249,
+  "geometry_types": {
+   "Brep": 2249
+  },
+  "skipped_hidden": 0,
+  "skipped_no_render_mesh": 2,
+  "skipped_not_renderable": 0,
+  "unit": "Millimeters",
+  "materials": 27,
+  "layers": 35,
+  "instance_definitions": 0,
+  "objects_exported": 2247,
+  "vertices": 107485,
+  "triangles": 88884,
+  "bbox_size_m": [
+   18.0,
+   14.4,
+   6.3
+  ],
+  "read_s": 0.28,
+  "export_s": 0.65,
+  "rhino3dm": "8.35.0",
+  "archive_version": 80,
+  "source_mb": 39.6
+ },
+ "configs": [
+  {
+   "device": "HIP",
+   "denoise": "gpu",
+   "merged_by_material": false,
+   "returncode": 0,
+   "info": {
+    "requested_device": "HIP",
+    "requested_denoise": "gpu",
+    "prefs_devices": [
+     {
+      "name": "AMD RYZEN AI MAX+ 395",
+      "type": "CPU",
+      "use": false
+     },
+     {
+      "name": "AMD Radeon(TM) 8060S Graphics",
+      "type": "HIP",
+      "use": true
+     }
+    ],
+    "prefs_use_hiprt": false,
+    "has_oidn_gpu_devices": true,
+    "objects": 2247,
+    "triangles": 88884,
+    "merged_by_material": false,
+    "scene_build_s": 0.2684807777404785,
+    "t_script_start": 1797057318.647275,
+    "blender": "5.2.2 LTS",
+    "build_hash": "d13f752e3b9c"
+   },
+   "renders": [
+    {
+     "tag": "rhino_HIP_gpu_720p_1spp",
+     "res": [
+      1280,
+      720
+     ],
+     "spp": 1,
+     "wall_s": 1.0819346999924164,
+     "t_end": 1797057319.9988194,
+     "image": true,
+     "peak_working_set_mb": 941.09765625,
+     "blender_sync_s": 0.0200429,
+     "cycles_total_s": 0.717274,
+     "cycles_render_no_sync_s": 0.190372,
+     "path_tracing_s": 0.037895,
+     "denoise_s": 0.129251,
+     "main_loop_s": 0.190202,
+     "sys_mem_usage_bytes": 85240416,
+     "sys_mem_peak_bytes": 387175140,
+     "sync_incl_bvh_s": 0.526902,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "Off",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:02.140  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:02.140  cycles           | Using AVX2 CPU kernels.",
+      "00:02.437  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:02.437  cycles           | Using precompiled kernel.",
+      "00:02.484  cycles           | Using BVH2 layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: Off",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: Off",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 17.7,
+      "blender_cpu_pct": 10.5,
+      "other_cpu_pct": 7.2,
+      "n_samples": 2
+     }
+    },
+    {
+     "tag": "rhino_HIP_gpu_720p_4spp",
+     "res": [
+      1280,
+      720
+     ],
+     "spp": 4,
+     "wall_s": 0.6667175999900792,
+     "t_end": 1797057320.7415626,
+     "image": true,
+     "peak_working_set_mb": 1024.8125,
+     "blender_sync_s": 0.0192678,
+     "cycles_total_s": 0.435504,
+     "cycles_render_no_sync_s": 0.179994,
+     "path_tracing_s": 0.055036,
+     "denoise_s": 0.10369,
+     "main_loop_s": 0.179871,
+     "sys_mem_usage_bytes": 85240416,
+     "sys_mem_peak_bytes": 387175140,
+     "sync_incl_bvh_s": 0.25551,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "Off",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:03.172  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:03.172  cycles           | Using AVX2 CPU kernels.",
+      "00:03.234  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:03.234  cycles           | Using precompiled kernel.",
+      "00:03.265  cycles           | Using BVH2 layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: Off",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: Off",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 22.2,
+      "blender_cpu_pct": 9.4,
+      "other_cpu_pct": 12.8,
+      "n_samples": 2
+     }
+    },
+    {
+     "tag": "rhino_HIP_gpu_1080p_1spp_r0",
+     "res": [
+      1920,
+      1080
+     ],
+     "spp": 1,
+     "wall_s": 0.9307339999941178,
+     "t_end": 1797057321.684595,
+     "image": true,
+     "peak_working_set_mb": 1070.06640625,
+     "blender_sync_s": 0.0189086,
+     "cycles_total_s": 0.679413,
+     "cycles_render_no_sync_s": 0.311512,
+     "path_tracing_s": 0.033266,
+     "denoise_s": 0.233013,
+     "main_loop_s": 0.311367,
+     "sys_mem_usage_bytes": 85240416,
+     "sys_mem_peak_bytes": 387175140,
+     "sync_incl_bvh_s": 0.36790100000000003,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "Off",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:03.859  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:03.859  cycles           | Using AVX2 CPU kernels.",
+      "00:03.937  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:03.937  cycles           | Using precompiled kernel.",
+      "00:03.953  cycles           | Using BVH2 layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: Off",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: Off",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 34.7,
+      "blender_cpu_pct": 6.7,
+      "other_cpu_pct": 27.9,
+      "n_samples": 2
+     }
+    },
+    {
+     "tag": "rhino_HIP_gpu_1080p_1spp_r1",
+     "res": [
+      1920,
+      1080
+     ],
+     "spp": 1,
+     "wall_s": 0.7342586000158917,
+     "t_end": 1797057322.4425564,
+     "image": false,
+     "peak_working_set_mb": 1107.3359375,
+     "blender_sync_s": 0.0181743,
+     "cycles_total_s": 0.535341,
+     "cycles_render_no_sync_s": 0.281051,
+     "path_tracing_s": 0.032516,
+     "denoise_s": 0.203094,
+     "main_loop_s": 0.280916,
+     "sys_mem_usage_bytes": 85240416,
+     "sys_mem_peak_bytes": 387175140,
+     "sync_incl_bvh_s": 0.25428999999999996,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "Off",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:04.765  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:04.765  cycles           | Using AVX2 CPU kernels.",
+      "00:04.828  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:04.828  cycles           | Using precompiled kernel.",
+      "00:04.859  cycles           | Using BVH2 layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: Off",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: Off",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 25.5,
+      "blender_cpu_pct": 11.2,
+      "other_cpu_pct": 14.3,
+      "n_samples": 1
+     }
+    },
+    {
+     "tag": "rhino_HIP_gpu_1080p_1spp_r2",
+     "res": [
+      1920,
+      1080
+     ],
+     "spp": 1,
+     "wall_s": 0.7216526000120211,
+     "t_end": 1797057323.1644928,
+     "image": false,
+     "peak_working_set_mb": 1107.3359375,
+     "blender_sync_s": 0.0161624,
+     "cycles_total_s": 0.537825,
+     "cycles_render_no_sync_s": 0.278743,
+     "path_tracing_s": 0.031336,
+     "denoise_s": 0.205598,
+     "main_loop_s": 0.27859,
+     "sys_mem_usage_bytes": 85240416,
+     "sys_mem_peak_bytes": 387175140,
+     "sync_incl_bvh_s": 0.259082,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "Off",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:05.484  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:05.484  cycles           | Using AVX2 CPU kernels.",
+      "00:05.547  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:05.547  cycles           | Using precompiled kernel.",
+      "00:05.578  cycles           | Using BVH2 layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: Off",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: Off",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 21.1,
+      "blender_cpu_pct": 8.5,
+      "other_cpu_pct": 12.6,
+      "n_samples": 1
+     }
+    }
+   ],
+   "preamble_device_lines": [
+    "00:01.765  cycles           | WARNING CUEW initialization failed: Error opening the library",
+    "00:01.781  cycles           | HIPEW initialization succeeded",
+    "00:01.797  cycles           | Found precompiled kernels",
+    "00:01.797  cycles           | Added device \"AMD Radeon(TM) 8060S Graphics\" with id \"HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00\".",
+    "00:01.797  cycles           | Device with id \"HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00\" supports OpenImageDenoise.",
+    "BENCH_INFO {\"requested_device\": \"HIP\", \"requested_denoise\": \"gpu\", \"prefs_devices\": [{\"name\": \"AMD RYZEN AI MAX+ 395\", \"type\": \"CPU\", \"use\": false}, {\"name\": \"AMD Radeon(TM) 8060S Graphics\", \"type\": \"HIP\", \"use\": true}], \"prefs_use_hiprt\": false, \"has_oidn_gpu_devices\": true, \"objects\": 2247, \"triangles\": 88884, \"merged_by_material\": false, \"scene_build_s\": 0.2684807777404785, \"t_script_start\": 1797057318.647275, \"blender\": \"5.2.2 LTS\", \"build_hash\": \"d13f752e3b9c\"}"
+   ],
+   "error_lines": [],
+   "process_wall_s": 6.445055961608887,
+   "process_peak_working_set_mb_psutil": 1107.3,
+   "load_before_top_other_processes": [
+    {
+     "name": "Rhino.exe",
+     "cpu_pct_of_machine": 3.9
+    },
+    {
+     "name": "MsMpEng.exe",
+     "cpu_pct_of_machine": 1.7
+    },
+    {
+     "name": "python.exe",
+     "cpu_pct_of_machine": 1.4
+    },
+    {
+     "name": "System",
+     "cpu_pct_of_machine": 0.3
+    },
+    {
+     "name": "pwsh.exe",
+     "cpu_pct_of_machine": 0.2
+    }
+   ],
+   "load_whole_run": {
+    "system_cpu_pct": 21.6,
+    "blender_cpu_pct": 7.5,
+    "other_cpu_pct": 14.2,
+    "n_samples": 12
+   },
+   "time_to_first_image_s": 2.934185266494751
+  },
+  {
+   "device": "HIPRT",
+   "denoise": "gpu",
+   "merged_by_material": false,
+   "returncode": 0,
+   "info": {
+    "requested_device": "HIPRT",
+    "requested_denoise": "gpu",
+    "prefs_devices": [
+     {
+      "name": "AMD RYZEN AI MAX+ 395",
+      "type": "CPU",
+      "use": false
+     },
+     {
+      "name": "AMD Radeon(TM) 8060S Graphics",
+      "type": "HIP",
+      "use": true
+     }
+    ],
+    "prefs_use_hiprt": true,
+    "has_oidn_gpu_devices": true,
+    "objects": 2247,
+    "triangles": 88884,
+    "merged_by_material": false,
+    "scene_build_s": 0.30135583877563477,
+    "t_script_start": 1797057328.3689919,
+    "blender": "5.2.2 LTS",
+    "build_hash": "d13f752e3b9c"
+   },
+   "renders": [
+    {
+     "tag": "rhino_HIPRT_gpu_720p_1spp",
+     "res": [
+      1280,
+      720
+     ],
+     "spp": 1,
+     "wall_s": 11.771572900004685,
+     "t_end": 1797057340.4433355,
+     "image": true,
+     "peak_working_set_mb": 951.01171875,
+     "blender_sync_s": 0.0267731,
+     "cycles_total_s": 11.2108,
+     "cycles_render_no_sync_s": 0.180916,
+     "path_tracing_s": 0.031863,
+     "denoise_s": 0.12575,
+     "main_loop_s": 0.180777,
+     "sys_mem_usage_bytes": 82009032,
+     "sys_mem_peak_bytes": 383943756,
+     "sync_incl_bvh_s": 11.029884000000001,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "On",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:02.422  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:02.735  cycles           | Using AVX2 CPU kernels.",
+      "00:02.828  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_rt_gfx1151.hipfb.zst.",
+      "00:02.828  cycles           | Using precompiled kernel.",
+      "00:02.844  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:02.844  cycles           | Using precompiled kernel.",
+      "00:13.297  cycles           | Using HIPRT layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: On",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: On",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 19.6,
+      "blender_cpu_pct": 5.6,
+      "other_cpu_pct": 14.1,
+      "n_samples": 24
+     }
+    },
+    {
+     "tag": "rhino_HIPRT_gpu_720p_4spp",
+     "res": [
+      1280,
+      720
+     ],
+     "spp": 4,
+     "wall_s": 6.716282000008505,
+     "t_end": 1797057347.235191,
+     "image": true,
+     "peak_working_set_mb": 1037.09765625,
+     "blender_sync_s": 0.0163284,
+     "cycles_total_s": 6.50656,
+     "cycles_render_no_sync_s": 0.165631,
+     "path_tracing_s": 0.045325,
+     "denoise_s": 0.097874,
+     "main_loop_s": 0.165468,
+     "sys_mem_usage_bytes": 82009032,
+     "sys_mem_peak_bytes": 383943756,
+     "sync_incl_bvh_s": 6.340929,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "On",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:13.922  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:13.922  cycles           | Using AVX2 CPU kernels.",
+      "00:13.985  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_rt_gfx1151.hipfb.zst.",
+      "00:13.985  cycles           | Using precompiled kernel.",
+      "00:14.000  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:14.000  cycles           | Using precompiled kernel.",
+      "00:20.125  cycles           | Using HIPRT layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: On",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: On",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 10.6,
+      "blender_cpu_pct": 7.1,
+      "other_cpu_pct": 3.5,
+      "n_samples": 13
+     }
+    },
+    {
+     "tag": "rhino_HIPRT_gpu_1080p_1spp_r0",
+     "res": [
+      1920,
+      1080
+     ],
+     "spp": 1,
+     "wall_s": 6.786662200000137,
+     "t_end": 1797057354.032492,
+     "image": true,
+     "peak_working_set_mb": 1076.09765625,
+     "blender_sync_s": 0.0159866,
+     "cycles_total_s": 6.5759,
+     "cycles_render_no_sync_s": 0.283481,
+     "path_tracing_s": 0.025248,
+     "denoise_s": 0.217678,
+     "main_loop_s": 0.283321,
+     "sys_mem_usage_bytes": 82009032,
+     "sys_mem_peak_bytes": 383943756,
+     "sync_incl_bvh_s": 6.292419,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "On",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:20.641  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:20.641  cycles           | Using AVX2 CPU kernels.",
+      "00:20.703  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_rt_gfx1151.hipfb.zst.",
+      "00:20.703  cycles           | Using precompiled kernel.",
+      "00:20.719  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:20.719  cycles           | Using precompiled kernel.",
+      "00:26.797  cycles           | Using HIPRT layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: On",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: On",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 10.4,
+      "blender_cpu_pct": 7.5,
+      "other_cpu_pct": 2.9,
+      "n_samples": 13
+     }
+    },
+    {
+     "tag": "rhino_HIPRT_gpu_1080p_1spp_r1",
+     "res": [
+      1920,
+      1080
+     ],
+     "spp": 1,
+     "wall_s": 7.023423899983754,
+     "t_end": 1797057361.0819716,
+     "image": false,
+     "peak_working_set_mb": 1110.23828125,
+     "blender_sync_s": 0.0191394,
+     "cycles_total_s": 6.81401,
+     "cycles_render_no_sync_s": 0.257163,
+     "path_tracing_s": 0.026261,
+     "denoise_s": 0.189513,
+     "main_loop_s": 0.257036,
+     "sys_mem_usage_bytes": 82009032,
+     "sys_mem_peak_bytes": 383943756,
+     "sync_incl_bvh_s": 6.556846999999999,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "On",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:27.453  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:27.453  cycles           | Using AVX2 CPU kernels.",
+      "00:27.532  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_rt_gfx1151.hipfb.zst.",
+      "00:27.532  cycles           | Using precompiled kernel.",
+      "00:27.532  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:27.532  cycles           | Using precompiled kernel.",
+      "00:33.875  cycles           | Using HIPRT layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: On",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: On",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 12.9,
+      "blender_cpu_pct": 7.1,
+      "other_cpu_pct": 5.8,
+      "n_samples": 14
+     }
+    },
+    {
+     "tag": "rhino_HIPRT_gpu_1080p_1spp_r2",
+     "res": [
+      1920,
+      1080
+     ],
+     "spp": 1,
+     "wall_s": 7.120941499975743,
+     "t_end": 1797057368.2033138,
+     "image": false,
+     "peak_working_set_mb": 1110.9453125,
+     "blender_sync_s": 0.0169514,
+     "cycles_total_s": 6.90633,
+     "cycles_render_no_sync_s": 0.25422,
+     "path_tracing_s": 0.025364,
+     "denoise_s": 0.188762,
+     "main_loop_s": 0.254046,
+     "sys_mem_usage_bytes": 82009032,
+     "sys_mem_peak_bytes": 383943756,
+     "sync_incl_bvh_s": 6.6521099999999995,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "On",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:34.485  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:34.485  cycles           | Using AVX2 CPU kernels.",
+      "00:34.563  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_rt_gfx1151.hipfb.zst.",
+      "00:34.563  cycles           | Using precompiled kernel.",
+      "00:34.563  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:34.563  cycles           | Using precompiled kernel.",
+      "00:40.985  cycles           | Using HIPRT layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: On",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: On",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 16.4,
+      "blender_cpu_pct": 7.4,
+      "other_cpu_pct": 9.0,
+      "n_samples": 14
+     }
+    }
+   ],
+   "preamble_device_lines": [
+    "00:01.875  cycles           | WARNING CUEW initialization failed: Error opening the library",
+    "00:01.891  cycles           | HIPEW initialization succeeded",
+    "00:01.907  cycles           | Found precompiled kernels",
+    "00:01.907  cycles           | Added device \"AMD Radeon(TM) 8060S Graphics\" with id \"HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00\".",
+    "00:01.907  cycles           | Device with id \"HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00\" supports OpenImageDenoise.",
+    "BENCH_INFO {\"requested_device\": \"HIPRT\", \"requested_denoise\": \"gpu\", \"prefs_devices\": [{\"name\": \"AMD RYZEN AI MAX+ 395\", \"type\": \"CPU\", \"use\": false}, {\"name\": \"AMD Radeon(TM) 8060S Graphics\", \"type\": \"HIP\", \"use\": true}], \"prefs_use_hiprt\": true, \"has_oidn_gpu_devices\": true, \"objects\": 2247, \"triangles\": 88884, \"merged_by_material\": false, \"scene_build_s\": 0.30135583877563477, \"t_script_start\": 1797057328.3689919, \"blender\": \"5.2.2 LTS\", \"build_hash\": \"d13f752e3b9c\"}"
+   ],
+   "error_lines": [],
+   "process_wall_s": 41.81469941139221,
+   "process_peak_working_set_mb_psutil": 1110.9,
+   "load_before_top_other_processes": [
+    {
+     "name": "MsMpEng.exe",
+     "cpu_pct_of_machine": 3.5
+    },
+    {
+     "name": "python.exe",
+     "cpu_pct_of_machine": 1.6
+    },
+    {
+     "name": "Rhino.exe",
+     "cpu_pct_of_machine": 1.6
+    },
+    {
+     "name": "System",
+     "cpu_pct_of_machine": 0.8
+    },
+    {
+     "name": "RadeonSoftware.exe",
+     "cpu_pct_of_machine": 0.6
+    }
+   ],
+   "load_whole_run": {
+    "system_cpu_pct": 14.8,
+    "blender_cpu_pct": 6.6,
+    "other_cpu_pct": 8.2,
+    "n_samples": 81
+   },
+   "time_to_first_image_s": 13.736390113830566
+  },
+  {
+   "device": "HIP",
+   "denoise": "gpu",
+   "merged_by_material": true,
+   "returncode": 0,
+   "info": {
+    "requested_device": "HIP",
+    "requested_denoise": "gpu",
+    "prefs_devices": [
+     {
+      "name": "AMD RYZEN AI MAX+ 395",
+      "type": "CPU",
+      "use": false
+     },
+     {
+      "name": "AMD Radeon(TM) 8060S Graphics",
+      "type": "HIP",
+      "use": true
+     }
+    ],
+    "prefs_use_hiprt": false,
+    "has_oidn_gpu_devices": true,
+    "objects": 27,
+    "triangles": 88884,
+    "merged_by_material": true,
+    "scene_build_s": 0.2069997787475586,
+    "t_script_start": 1797057373.4360628,
+    "blender": "5.2.2 LTS",
+    "build_hash": "d13f752e3b9c"
+   },
+   "renders": [
+    {
+     "tag": "rhino_HIP_gpu_720p_1spp",
+     "res": [
+      1280,
+      720
+     ],
+     "spp": 1,
+     "wall_s": 0.6448971000208985,
+     "t_end": 1797057374.2891784,
+     "image": true,
+     "peak_working_set_mb": 746.52734375,
+     "blender_sync_s": 0.0037312,
+     "cycles_total_s": 0.622273,
+     "cycles_render_no_sync_s": 0.186607,
+     "path_tracing_s": 0.036004,
+     "denoise_s": 0.128469,
+     "main_loop_s": 0.186419,
+     "sys_mem_usage_bytes": 84217040,
+     "sys_mem_peak_bytes": 386169524,
+     "sync_incl_bvh_s": 0.435666,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "Off",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:01.688  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:01.688  cycles           | Using AVX2 CPU kernels.",
+      "00:01.907  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:01.907  cycles           | Using precompiled kernel.",
+      "00:01.954  cycles           | Using BVH2 layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: Off",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: Off",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 10.0,
+      "blender_cpu_pct": 8.2,
+      "other_cpu_pct": 1.8,
+      "n_samples": 1
+     }
+    },
+    {
+     "tag": "rhino_HIP_gpu_720p_4spp",
+     "res": [
+      1280,
+      720
+     ],
+     "spp": 4,
+     "wall_s": 0.3664745000132825,
+     "t_end": 1797057374.7308712,
+     "image": true,
+     "peak_working_set_mb": 812.87109375,
+     "blender_sync_s": 0.0017992,
+     "cycles_total_s": 0.351105,
+     "cycles_render_no_sync_s": 0.172505,
+     "path_tracing_s": 0.054226,
+     "denoise_s": 0.098158,
+     "main_loop_s": 0.172376,
+     "sys_mem_usage_bytes": 84217040,
+     "sys_mem_peak_bytes": 386169524,
+     "sync_incl_bvh_s": 0.1786,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "Off",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:02.407  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:02.407  cycles           | Using AVX2 CPU kernels.",
+      "00:02.407  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:02.407  cycles           | Using precompiled kernel.",
+      "00:02.438  cycles           | Using BVH2 layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: Off",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: Off",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 10.3,
+      "blender_cpu_pct": 6.2,
+      "other_cpu_pct": 4.2,
+      "n_samples": 1
+     }
+    },
+    {
+     "tag": "rhino_HIP_gpu_1080p_1spp_r0",
+     "res": [
+      1920,
+      1080
+     ],
+     "spp": 1,
+     "wall_s": 0.49633759999414906,
+     "t_end": 1797057375.239708,
+     "image": true,
+     "peak_working_set_mb": 874.66796875,
+     "blender_sync_s": 0.0017094,
+     "cycles_total_s": 0.46915,
+     "cycles_render_no_sync_s": 0.291995,
+     "path_tracing_s": 0.031194,
+     "denoise_s": 0.219043,
+     "main_loop_s": 0.291826,
+     "sys_mem_usage_bytes": 84217040,
+     "sys_mem_peak_bytes": 386169524,
+     "sync_incl_bvh_s": 0.177155,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "Off",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:02.782  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:02.782  cycles           | Using AVX2 CPU kernels.",
+      "00:02.797  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:02.797  cycles           | Using precompiled kernel.",
+      "00:02.813  cycles           | Using BVH2 layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: Off",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: Off",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 10.1,
+      "blender_cpu_pct": 8.0,
+      "other_cpu_pct": 2.1,
+      "n_samples": 1
+     }
+    },
+    {
+     "tag": "rhino_HIP_gpu_1080p_1spp_r1",
+     "res": [
+      1920,
+      1080
+     ],
+     "spp": 1,
+     "wall_s": 0.4584043999784626,
+     "t_end": 1797057375.7234273,
+     "image": false,
+     "peak_working_set_mb": 874.66796875,
+     "blender_sync_s": 0.0019428,
+     "cycles_total_s": 0.438466,
+     "cycles_render_no_sync_s": 0.259463,
+     "path_tracing_s": 0.030626,
+     "denoise_s": 0.189441,
+     "main_loop_s": 0.259306,
+     "sys_mem_usage_bytes": 84217040,
+     "sys_mem_peak_bytes": 386169524,
+     "sync_incl_bvh_s": 0.17900300000000002,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "Off",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:03.297  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:03.297  cycles           | Using AVX2 CPU kernels.",
+      "00:03.313  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:03.313  cycles           | Using precompiled kernel.",
+      "00:03.344  cycles           | Using BVH2 layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: Off",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: Off",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 12.1,
+      "blender_cpu_pct": 10.1,
+      "other_cpu_pct": 2.0,
+      "n_samples": 1
+     }
+    },
+    {
+     "tag": "rhino_HIP_gpu_1080p_1spp_r2",
+     "res": [
+      1920,
+      1080
+     ],
+     "spp": 1,
+     "wall_s": 0.4548959999810904,
+     "t_end": 1797057376.17858,
+     "image": false,
+     "peak_working_set_mb": 874.66796875,
+     "blender_sync_s": 0.0016523,
+     "cycles_total_s": 0.436863,
+     "cycles_render_no_sync_s": 0.258545,
+     "path_tracing_s": 0.0302,
+     "denoise_s": 0.188389,
+     "main_loop_s": 0.258407,
+     "sys_mem_usage_bytes": 84217040,
+     "sys_mem_peak_bytes": 386169524,
+     "sync_incl_bvh_s": 0.17831799999999998,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "Off",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:03.766  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:03.766  cycles           | Using AVX2 CPU kernels.",
+      "00:03.766  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:03.766  cycles           | Using precompiled kernel.",
+      "00:03.797  cycles           | Using BVH2 layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: Off",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: Off",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 11.7,
+      "blender_cpu_pct": 5.9,
+      "other_cpu_pct": 5.8,
+      "n_samples": 1
+     }
+    }
+   ],
+   "preamble_device_lines": [
+    "00:01.641  cycles           | WARNING CUEW initialization failed: Error opening the library",
+    "00:01.657  cycles           | HIPEW initialization succeeded",
+    "00:01.672  cycles           | Found precompiled kernels",
+    "00:01.672  cycles           | Added device \"AMD Radeon(TM) 8060S Graphics\" with id \"HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00\".",
+    "00:01.672  cycles           | Device with id \"HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00\" supports OpenImageDenoise.",
+    "BENCH_INFO {\"requested_device\": \"HIP\", \"requested_denoise\": \"gpu\", \"prefs_devices\": [{\"name\": \"AMD RYZEN AI MAX+ 395\", \"type\": \"CPU\", \"use\": false}, {\"name\": \"AMD Radeon(TM) 8060S Graphics\", \"type\": \"HIP\", \"use\": true}], \"prefs_use_hiprt\": false, \"has_oidn_gpu_devices\": true, \"objects\": 27, \"triangles\": 88884, \"merged_by_material\": true, \"scene_build_s\": 0.2069997787475586, \"t_script_start\": 1797057373.4360628, \"blender\": \"5.2.2 LTS\", \"build_hash\": \"d13f752e3b9c\"}"
+   ],
+   "error_lines": [],
+   "process_wall_s": 5.518249750137329,
+   "process_peak_working_set_mb_psutil": 874.7,
+   "load_before_top_other_processes": [
+    {
+     "name": "python.exe",
+     "cpu_pct_of_machine": 1.3
+    },
+    {
+     "name": "T3 Code (Nightly).exe",
+     "cpu_pct_of_machine": 0.4
+    },
+    {
+     "name": "MsMpEng.exe",
+     "cpu_pct_of_machine": 0.3
+    },
+    {
+     "name": "System",
+     "cpu_pct_of_machine": 0.2
+    }
+   ],
+   "load_whole_run": {
+    "system_cpu_pct": 8.6,
+    "blender_cpu_pct": 6.0,
+    "other_cpu_pct": 2.5,
+    "n_samples": 8
+   },
+   "time_to_first_image_s": 3.394341468811035
+  },
+  {
+   "device": "HIPRT",
+   "denoise": "gpu",
+   "merged_by_material": true,
+   "returncode": 0,
+   "info": {
+    "requested_device": "HIPRT",
+    "requested_denoise": "gpu",
+    "prefs_devices": [
+     {
+      "name": "AMD RYZEN AI MAX+ 395",
+      "type": "CPU",
+      "use": false
+     },
+     {
+      "name": "AMD Radeon(TM) 8060S Graphics",
+      "type": "HIP",
+      "use": true
+     }
+    ],
+    "prefs_use_hiprt": true,
+    "has_oidn_gpu_devices": true,
+    "objects": 27,
+    "triangles": 88884,
+    "merged_by_material": true,
+    "scene_build_s": 0.1638941764831543,
+    "t_script_start": 1797057380.2696035,
+    "blender": "5.2.2 LTS",
+    "build_hash": "d13f752e3b9c"
+   },
+   "renders": [
+    {
+     "tag": "rhino_HIPRT_gpu_720p_1spp",
+     "res": [
+      1280,
+      720
+     ],
+     "spp": 1,
+     "wall_s": 0.836644900002284,
+     "t_end": 1797057381.2711885,
+     "image": true,
+     "peak_working_set_mb": 744.5859375,
+     "blender_sync_s": 0.0037211,
+     "cycles_total_s": 0.814585,
+     "cycles_render_no_sync_s": 0.185447,
+     "path_tracing_s": 0.03537,
+     "denoise_s": 0.128408,
+     "main_loop_s": 0.185269,
+     "sys_mem_usage_bytes": 80710376,
+     "sys_mem_peak_bytes": 382662860,
+     "sync_incl_bvh_s": 0.629138,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "On",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:01.609  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:01.859  cycles           | Using AVX2 CPU kernels.",
+      "00:01.875  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_rt_gfx1151.hipfb.zst.",
+      "00:01.875  cycles           | Using precompiled kernel.",
+      "00:01.875  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:01.875  cycles           | Using precompiled kernel.",
+      "00:02.094  cycles           | Using HIPRT layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: On",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: On",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 11.0,
+      "blender_cpu_pct": 7.2,
+      "other_cpu_pct": 3.8,
+      "n_samples": 2
+     }
+    },
+    {
+     "tag": "rhino_HIPRT_gpu_720p_4spp",
+     "res": [
+      1280,
+      720
+     ],
+     "spp": 4,
+     "wall_s": 0.5396390999958385,
+     "t_end": 1797057381.885413,
+     "image": true,
+     "peak_working_set_mb": 808.72265625,
+     "blender_sync_s": 0.0017555,
+     "cycles_total_s": 0.52204,
+     "cycles_render_no_sync_s": 0.168424,
+     "path_tracing_s": 0.047303,
+     "denoise_s": 0.100181,
+     "main_loop_s": 0.168307,
+     "sys_mem_usage_bytes": 80710376,
+     "sys_mem_peak_bytes": 382662860,
+     "sync_incl_bvh_s": 0.35361599999999993,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "On",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:02.531  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:02.531  cycles           | Using AVX2 CPU kernels.",
+      "00:02.531  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_rt_gfx1151.hipfb.zst.",
+      "00:02.531  cycles           | Using precompiled kernel.",
+      "00:02.547  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:02.547  cycles           | Using precompiled kernel.",
+      "00:02.750  cycles           | Using HIPRT layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: On",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: On",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 10.6,
+      "blender_cpu_pct": 8.5,
+      "other_cpu_pct": 2.1,
+      "n_samples": 1
+     }
+    },
+    {
+     "tag": "rhino_HIPRT_gpu_1080p_1spp_r0",
+     "res": [
+      1920,
+      1080
+     ],
+     "spp": 1,
+     "wall_s": 0.6799370000080671,
+     "t_end": 1797057382.5775137,
+     "image": true,
+     "peak_working_set_mb": 866.50390625,
+     "blender_sync_s": 0.0017626,
+     "cycles_total_s": 0.655102,
+     "cycles_render_no_sync_s": 0.307788,
+     "path_tracing_s": 0.026595,
+     "denoise_s": 0.234448,
+     "main_loop_s": 0.307666,
+     "sys_mem_usage_bytes": 80710376,
+     "sys_mem_peak_bytes": 382662860,
+     "sync_incl_bvh_s": 0.34731399999999996,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "On",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:03.078  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:03.078  cycles           | Using AVX2 CPU kernels.",
+      "00:03.078  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_rt_gfx1151.hipfb.zst.",
+      "00:03.078  cycles           | Using precompiled kernel.",
+      "00:03.094  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:03.094  cycles           | Using precompiled kernel.",
+      "00:03.297  cycles           | Using HIPRT layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: On",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: On",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 10.1,
+      "blender_cpu_pct": 8.8,
+      "other_cpu_pct": 1.3,
+      "n_samples": 1
+     }
+    },
+    {
+     "tag": "rhino_HIPRT_gpu_1080p_1spp_r1",
+     "res": [
+      1920,
+      1080
+     ],
+     "spp": 1,
+     "wall_s": 0.6988752999750432,
+     "t_end": 1797057383.3033319,
+     "image": false,
+     "peak_working_set_mb": 866.50390625,
+     "blender_sync_s": 0.0019385,
+     "cycles_total_s": 0.676053,
+     "cycles_render_no_sync_s": 0.274014,
+     "path_tracing_s": 0.027527,
+     "denoise_s": 0.204369,
+     "main_loop_s": 0.273881,
+     "sys_mem_usage_bytes": 80710376,
+     "sys_mem_peak_bytes": 382662860,
+     "sync_incl_bvh_s": 0.40203900000000004,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "On",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:03.781  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:03.781  cycles           | Using AVX2 CPU kernels.",
+      "00:03.797  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_rt_gfx1151.hipfb.zst.",
+      "00:03.797  cycles           | Using precompiled kernel.",
+      "00:03.797  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:03.797  cycles           | Using precompiled kernel.",
+      "00:04.031  cycles           | Using HIPRT layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: On",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: On",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 25.4,
+      "blender_cpu_pct": 5.7,
+      "other_cpu_pct": 19.7,
+      "n_samples": 1
+     }
+    },
+    {
+     "tag": "rhino_HIPRT_gpu_1080p_1spp_r2",
+     "res": [
+      1920,
+      1080
+     ],
+     "spp": 1,
+     "wall_s": 0.6867366000078619,
+     "t_end": 1797057383.9903395,
+     "image": false,
+     "peak_working_set_mb": 866.50390625,
+     "blender_sync_s": 0.0018184,
+     "cycles_total_s": 0.662988,
+     "cycles_render_no_sync_s": 0.287021,
+     "path_tracing_s": 0.028453,
+     "denoise_s": 0.215135,
+     "main_loop_s": 0.286884,
+     "sys_mem_usage_bytes": 80710376,
+     "sys_mem_peak_bytes": 382662860,
+     "sync_incl_bvh_s": 0.375967,
+     "path_tracing_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "path_tracing_hwrt": "On",
+     "denoising_on": "AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+     "denoiser_use": "True",
+     "denoiser_type": "OpenImageDenoise",
+     "device_lines": [
+      "00:04.484  cycles           | Mapped host memory limit set to 64,045,780,992 bytes. (59.65G)",
+      "00:04.484  cycles           | Using AVX2 CPU kernels.",
+      "00:04.484  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_rt_gfx1151.hipfb.zst.",
+      "00:04.484  cycles           | Using precompiled kernel.",
+      "00:04.500  cycles           | Testing for pre-compiled kernel C:\\Program Files\\Blender Foundation\\Blender 5.2\\5.2\\scripts\\addons_core\\cycles\\lib/kernel_gfx1151.fatbin.zst.",
+      "00:04.500  cycles           | Using precompiled kernel.",
+      "00:04.719  cycles           | Using HIPRT layout.",
+      "                            | Path tracing on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                      Hardware Ray-Tracing: On",
+      "                            | Denoising on: AMD Radeon(TM) 8060S Graphics (HIP) [HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00]",
+      "                            |                   Hardware Ray-Tracing: On",
+      "                            |   Type: OpenImageDenoise"
+     ],
+     "load": {
+      "system_cpu_pct": 21.9,
+      "blender_cpu_pct": 5.5,
+      "other_cpu_pct": 16.3,
+      "n_samples": 2
+     }
+    }
+   ],
+   "preamble_device_lines": [
+    "00:01.578  cycles           | WARNING CUEW initialization failed: Error opening the library",
+    "00:01.594  cycles           | HIPEW initialization succeeded",
+    "00:01.609  cycles           | Found precompiled kernels",
+    "00:01.609  cycles           | Added device \"AMD Radeon(TM) 8060S Graphics\" with id \"HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00\".",
+    "00:01.609  cycles           | Device with id \"HIP_AMD Radeon(TM) 8060S Graphics_0000:c4:00\" supports OpenImageDenoise.",
+    "BENCH_INFO {\"requested_device\": \"HIPRT\", \"requested_denoise\": \"gpu\", \"prefs_devices\": [{\"name\": \"AMD RYZEN AI MAX+ 395\", \"type\": \"CPU\", \"use\": false}, {\"name\": \"AMD Radeon(TM) 8060S Graphics\", \"type\": \"HIP\", \"use\": true}], \"prefs_use_hiprt\": true, \"has_oidn_gpu_devices\": true, \"objects\": 27, \"triangles\": 88884, \"merged_by_material\": true, \"scene_build_s\": 0.1638941764831543, \"t_script_start\": 1797057380.2696035, \"blender\": \"5.2.2 LTS\", \"build_hash\": \"d13f752e3b9c\"}"
+   ],
+   "error_lines": [],
+   "process_wall_s": 5.526156663894653,
+   "process_peak_working_set_mb_psutil": 866.5,
+   "load_before_top_other_processes": [
+    {
+     "name": "python.exe",
+     "cpu_pct_of_machine": 1.3
+    },
+    {
+     "name": "System",
+     "cpu_pct_of_machine": 0.3
+    },
+    {
+     "name": "T3 Code (Nightly).exe",
+     "cpu_pct_of_machine": 0.2
+    }
+   ],
+   "load_whole_run": {
+    "system_cpu_pct": 12.5,
+    "blender_cpu_pct": 5.8,
+    "other_cpu_pct": 6.7,
+    "n_samples": 10
+   },
+   "time_to_first_image_s": 2.499542236328125
+  }
+ ],
+ "finished": "2026-12-12T14:36:24"
+}

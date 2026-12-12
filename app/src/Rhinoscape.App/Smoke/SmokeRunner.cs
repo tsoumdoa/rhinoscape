@@ -17,6 +17,19 @@ public static class SmokeRunner
 {
     public const int ExitOk = 0, ExitFailure = 1, ExitNoCore = 2, ExitTimeout = 3;
 
+    internal static bool WaitFor(CoreSession session, Task completion, TimeSpan timeout)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!completion.IsCompleted)
+        {
+            if (session.GetRenderError() is { } error) throw new InvalidOperationException(error);
+            var left = timeout - clock.Elapsed;
+            if (left <= TimeSpan.Zero) return false;
+            completion.Wait(TimeSpan.FromMilliseconds(Math.Min(100, left.TotalMilliseconds)));
+        }
+        return true;
+    }
+
     public static int Run(AppOptions o, Stopwatch sinceProcessStart)
     {
         static string Ms(double ms) => ms.ToString("F0", CultureInfo.InvariantCulture) + " ms";
@@ -53,7 +66,7 @@ public static class SmokeRunner
             var preset = Presets.Default;
             var sink = new CoreSceneSink(session);
             DemoScene.Build(sink, new OrbitCamera().ToCameraData(), preset.Environment(preset.DefaultHour));
-            session.SetLook(Presets.ComposeLook(preset, ViewMode.Photo, 0).ToNative());
+            session.SetLook(Presets.ComposeLook(preset, o.Mode, 0).ToNative());
             sink.Commit(revision);
             double sceneMs = tScene.Elapsed.TotalMilliseconds;
             Console.WriteLine($"smoke: demo scene {DemoScene.InstanceCount} instances staged+committed in {Ms(sceneMs)}");
@@ -61,7 +74,7 @@ public static class SmokeRunner
             var settings = rs_render_settings.Create();
             settings.width = o.Width;
             settings.height = o.Height;
-            settings.mode = RsMode.Photo;
+            settings.mode = (RsMode)o.Mode;
             settings.max_samples = o.Samples;
             settings.preview_scale = 1f;
             settings.ao_distance = 1f;
@@ -69,7 +82,7 @@ public static class SmokeRunner
             session.StartRender(settings);
 
             var timeout = TimeSpan.FromSeconds(o.TimeoutSeconds);
-            if (!done.Task.Wait(timeout))
+            if (!WaitFor(session, done.Task, timeout))
             {
                 var last = session.LatestFrame;
                 Console.Error.WriteLine($"smoke: TIMEOUT after {o.TimeoutSeconds}s; first frame: {(firstFrame.Task.IsCompleted ? Ms(firstFrame.Task.Result.Ms) : "never")}, last samples {last.samples}");

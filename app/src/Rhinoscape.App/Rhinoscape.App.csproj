@@ -32,19 +32,22 @@
   </ItemGroup>
 
   <!--
-    Copy the native core next to the app when a dev build exists under
-    core/build. Preference: core/build/release-cycles, then any Release, then
-    RelWithDebInfo, then any match. All DLLs in that folder are copied too
-    (Cycles/OIDN/TBB dependencies). At run time CoreLibrary also searches
-    core/build, so this step is a convenience only.
+    Stage the native core (rhinoscape_core.dll + its Cycles/OIDN/TBB/... DLLs and
+    the Cycles GPU kernels in lib/) from a dev build under core/build.
+    Preference: core/build/release-cycles, then any Release, then RelWithDebInfo,
+    then any match. The files are added as None items with CopyToOutputDirectory
+    and CopyToPublishDirectory, so both `dotnet build` and `dotnet publish` copy
+    them (incrementally, and `clean` removes them). When no native build exists
+    the app still builds; publish warns, because a published app outside the repo
+    cannot fall back to core/build at run time.
   -->
   <PropertyGroup>
     <RsRepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../../'))</RsRepoRoot>
     <RsCoreBuildDir>$(RsRepoRoot)core/build/</RsCoreBuildDir>
   </PropertyGroup>
 
-  <Target Name="RsCopyNativeCore" AfterTargets="Build" Condition="Exists('$(RsCoreBuildDir)')">
-    <ItemGroup>
+  <Target Name="RsStageNativeCore" BeforeTargets="AssignTargetPaths">
+    <ItemGroup Condition="Exists('$(RsCoreBuildDir)')">
       <RsCoreCycles Include="$(RsCoreBuildDir)release-cycles/**/rhinoscape_core.dll" />
       <RsCoreRelease Include="$(RsCoreBuildDir)**/Release/rhinoscape_core.dll" />
       <RsCoreRelWithDebInfo Include="$(RsCoreBuildDir)**/RelWithDebInfo/rhinoscape_core.dll" />
@@ -56,17 +59,19 @@
       <RsCoreCandidates Condition="'$(RsCoreCandidates)' == ''">@(RsCoreRelWithDebInfo)</RsCoreCandidates>
       <RsCoreCandidates Condition="'$(RsCoreCandidates)' == ''">@(RsCoreAny)</RsCoreCandidates>
       <RsCoreDll Condition="'$(RsCoreCandidates)' != ''">$(RsCoreCandidates.Split(';')[0])</RsCoreDll>
-      <RsCoreDllDir Condition="'$(RsCoreDll)' != ''">$([System.IO.Path]::GetDirectoryName('$(RsCoreDll)'))</RsCoreDllDir>
+      <RsCoreDllDir Condition="'$(RsCoreDll)' != ''">$([System.IO.Path]::GetDirectoryName('$(RsCoreDll)'))/</RsCoreDllDir>
     </PropertyGroup>
     <ItemGroup Condition="'$(RsCoreDllDir)' != ''">
-      <RsCoreFiles Include="$(RsCoreDllDir)/*.dll;$(RsCoreDllDir)/*.pdb" />
-      <!-- Cycles GPU kernels (lib/kernel_<arch>.fatbin.zst): Cycles looks for them in
-           <folder of rhinoscape_core.dll>/lib, so keep the folder structure. -->
-      <RsCoreKernelFiles Include="$(RsCoreDllDir)/lib/**/*" />
+      <RsCoreDlls Include="$(RsCoreDllDir)*.dll" />
+      <RsCorePdbs Include="$(RsCoreDllDir)*.pdb" />
+      <!-- Cycles looks for GPU kernels in <folder of rhinoscape_core.dll>/lib. -->
+      <RsCoreKernels Include="$(RsCoreDllDir)lib/**/*" />
+      <None Include="@(RsCoreDlls)" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+      <None Include="@(RsCorePdbs)" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" Visible="false" />
+      <None Include="@(RsCoreKernels)" Link="lib/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
     </ItemGroup>
-    <Copy Condition="'$(RsCoreDllDir)' != ''" SourceFiles="@(RsCoreFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" ContinueOnError="true" />
-    <Copy Condition="'@(RsCoreKernelFiles)' != ''" SourceFiles="@(RsCoreKernelFiles)" DestinationFiles="@(RsCoreKernelFiles->'$(OutDir)lib/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" ContinueOnError="true" />
-    <Message Condition="'$(RsCoreDll)' != ''" Importance="high" Text="rhinoscape: copied native core from $(RsCoreDllDir)" />
+    <Message Condition="'$(RsCoreDll)' != ''" Importance="high" Text="rhinoscape: staging native core from $(RsCoreDllDir) (@(RsCoreDlls->Count()) DLLs, @(RsCoreKernels->Count()) kernel files)" />
+    <Warning Condition="'$(RsCoreDll)' == '' and '$(_IsPublishing)' == 'true'" Text="rhinoscape: no native core found under $(RsCoreBuildDir); the published app will not contain rhinoscape_core.dll. Build core/ first (preset release-cycles)." />
   </Target>
 
 </Project>

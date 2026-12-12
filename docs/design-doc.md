@@ -87,7 +87,7 @@ The render core is `rhiscape-core`, a native C++ library that wraps Cycles and I
 - **Embree** is used inside Cycles for the CPU path and Intel GPUs. Calling it directly is unnecessary, because it only finds where rays hit; it has no materials, lights or sampling.
 - **Denoising:** OIDN 2.x on the GPU (CUDA, HIP, SYCL, Metal), guided by albedo and normal passes, with the CPU as fallback.
 - **Progressive rendering:** while the camera moves, it renders at reduced resolution, about 1 sample per pixel, denoised. Once the camera stops, it refines at full resolution with adaptive sampling. The light tree keeps scenes with many lights affordable.
-- **Strix Halo note:** ROCm lists gfx1151 as supported, and one report shows Blender's HIP rendering working on Windows on Strix Halo. That is secondhand, so M0 week 1 tests HIP, HIP RT and OIDN on your machine before any code is written. The large unified memory is an advantage for big scenes.
+- **Strix Halo.** The [Blender benchmark](bench/2026-12-12-rhino-project-blender.md) confirmed HIP, HIP RT and GPU OIDN on the 8060S. Use HIP with BVH2 for interactive rendering. Building the HIP RT acceleration structure took several seconds on a project with many small objects.
 
 ## Look pipeline and presets
 
@@ -223,14 +223,19 @@ The diagram modes ship first, as v0, and become the public MIT release. The phot
 
 Each gate's condition must be true to pass. "Preferred over Raytraced" means that, in a blind side-by-side test, people pick Rhiscape's image over Rhino's own Raytraced render of the same scene.
 
+The [v0 implementation notes](v0.md) track the first working Clay, Line and PNG path, test coverage and remaining release work.
+
 **M0 checklist**
 
-- [ ] Week 1: export a real Rhino project to the current Blender LTS and render it with HIP, HIP RT and OIDN on the Strix Halo; record times and any failures
-- [ ] Week 1: build Cycles from source on Windows with HIP, using Blender's precompiled libraries
-- [ ] Week 2: `rhiscape-core` C API that creates a session, adds a mesh, sets the camera and renders into a buffer
-- [ ] Week 2: an Avalonia window that shows that buffer
-- [ ] Week 3: Rhino plugin that runs a ChangeQueue outside a display mode and sends meshes and the camera over a named pipe
-- [ ] Week 4: a live edit in Rhino updates the image; write up the go/no-go decision
+**Go, 12 December 2026.** The [initial audit](implementation-audit.md) and
+[published-app measurements](bench/2026-12-12-m0.md) support keeping this architecture.
+
+- [x] Week 1 — [Render an exported Rhino project in Blender 5.2 LTS with HIP, HIP RT and OIDN](bench/2026-12-12-rhino-project-blender.md)
+- [x] Week 1: build Cycles from source on Windows with HIP, using Blender's precompiled libraries
+- [x] Week 2: `rhiscape-core` C API that creates a session, adds a mesh, sets the camera and renders into a buffer
+- [x] Week 2: an Avalonia window that shows that buffer
+- [x] Week 3: Rhino plugin that runs a ChangeQueue outside a display mode and sends meshes and the camera over a named pipe
+- [x] Week 4 — Live edits updated all three fixtures and the [recovery checks](bench/2026-12-12-m0.md#recovery-and-freshness) passed.
 
 ## Decisions log
 
@@ -250,9 +255,9 @@ Every decision below was made on 2026-12-11.
 ## Open questions
 
 - [ ] Is "Rhiscape" safe to use publicly, or do we pick another name before v0 goes public?
-- [ ] Which 2 to 3 real projects become the test corpus (ideally a glazed interior and an exterior massing model)?
+- [x] The [M0 test corpus](bench/2026-12-12-m0.md#how-the-check-works) uses local copies of a glazed house and a repeated-block tower.
 - [ ] Who can test on NVIDIA and Apple Silicon before v0 (colleagues, a community, or cloud machines)?
-- [ ] Which Cycles version do we pin (the one in Blender's current LTS release)?
+- [x] Cycles 5.2.3, [pinned with the dependency bundle](cycles-build.md).
 
 ## Context not in the doc
 
