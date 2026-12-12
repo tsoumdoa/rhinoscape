@@ -3,7 +3,9 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.png binary
+*.r8 binary
 *.exr binary
 *.hdr binary
 *.3dm binary
 *.patch text eol=lf
+notices/** -text

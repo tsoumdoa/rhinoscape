@@ -266,6 +266,7 @@ public sealed class RenderController : IRenderHost, IDisposable
         s.max_samples = maxSamples;
         s.preview_scale = 1f;
         s.ao_distance = 1f;
+        s.flags = _options.Flags;
         _session.CancelRender();
         long before = _session.FrameCounter;
         _session.StartRender(s);
@@ -304,10 +305,15 @@ public sealed class RenderController : IRenderHost, IDisposable
 
     // ---- export ----
 
-    public async Task<string> ExportPngAsync(string path, ExportSize size, IProgress<string>? progress = null,
-                                             CancellationToken cancellationToken = default)
+    public Task<string> ExportPngAsync(string path, ExportSize size, IProgress<string>? progress = null,
+                                       CancellationToken cancellationToken = default) =>
+        ExportAsync(path, size, false, progress, cancellationToken);
+
+    public async Task<string> ExportAsync(string path, ExportSize size, bool exr, IProgress<string>? progress = null,
+                                          CancellationToken cancellationToken = default)
     {
         if (_exporting) throw new InvalidOperationException("An export is already running.");
+        if (exr && size.IsCurrentFrame) throw new ArgumentException("Choose a width for an EXR render.");
         cancellationToken.ThrowIfCancellationRequested();
         _exporting = true;
         bool started = false;
@@ -366,18 +372,28 @@ public sealed class RenderController : IRenderHost, IDisposable
 
                 // Keep the lock only for the final copy. Rhino stays live while rendering and encoding.
                 byte[]? buffer = null;
-                int stride;
+                int stride = 0;
+                IReadOnlyList<ExrChannel>? channels = null;
                 if (!Monitor.TryEnter(_sceneLock)) continue;
                 try
                 {
                     CheckScene();
-                    if (!_session.TryReadDisplay(ref buffer, out stride, out var info)
+                    if (exr)
+                    {
+                        _session.CancelRender(); // freeze all passes at the same sample
+                        channels = ExrCapture.Read(_session, f, cancellationToken);
+                    }
+                    else if (!_session.TryReadDisplay(ref buffer, out stride, out var info)
                         || info.scene_revision != revision || info.width != size.Width || info.height != size.Height
                         || info.samples < samples)
                         throw new InvalidOperationException("The export frame could not be read.");
                 }
                 finally { Monitor.Exit(_sceneLock); }
-                await Task.Run(() => PngWriter.Write(path, buffer, (int)size.Width, (int)size.Height, stride, cancellationToken));
+                progress?.Report(exr ? "Writing EXR passes…" : "Writing PNG…");
+                if (channels != null)
+                    await Task.Run(() => ExrWriter.Write(path, (int)size.Width, (int)size.Height, channels, cancellationToken));
+                else
+                    await Task.Run(() => PngWriter.Write(path, buffer, (int)size.Width, (int)size.Height, stride, cancellationToken));
                 return path;
             }
             throw new TimeoutException("Export did not finish in 30 minutes.");

@@ -1,0 +1,13 @@
+Paper 001 by ambientCG (Lennart Demes)
+https://ambientcg.com/view?id=Paper001
+CC0 1.0 Universal https://creativecommons.org/publicdomain/zero/1.0/
+https://ambientcg.com/get?file=Paper001_1K-JPG.zip
+
+The Paper mode uses the displacement texture of this material. ambientCG
+describes the creation technique as an approximation. The renderer embeds
+a decoded copy of the 1024 x 600 grayscale samples in row order.
+
+Source file Paper001_1K-JPG_Displacement.jpg
+SHA256 b84db2a627401482fc471ea4df8038ca7da34b2b05e096c12c3728fa311ae8e2
+Decoded asset paper001.r8
+SHA256 eef37b5915aaf855dbf52da61ea8cea3d4a9933a1c221baa80154d6b7158b659

@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$House,
     [string]$Tower,
+    [string]$PackageVerificationDir,
     [ValidateSet('interior','exterior','section','sync','all','diagrams')][string]$Case = 'all',
     [string]$Rhino = 'C:\Program Files\Rhino 8\System\Rhino.exe'
 )
@@ -20,14 +21,23 @@ if ($Case -in 'all','sync','exterior') {
     Copy-Item -LiteralPath $Tower -Destination "$work\tower.3dm"
 }
 Copy-Item -LiteralPath "$PSScriptRoot\step.py" -Destination "$work\s.py"
-dotnet build "$repo\plugin\src\Rhinoscape.Plugin" -c Release -v q
-if ($LASTEXITCODE) { throw 'Plugin build failed' }
-dotnet publish "$repo\app\src\Rhinoscape.App" -c Release -o "$work\app" -v q
-if ($LASTEXITCODE -or !(Test-Path "$work\app\rhinoscape_core.dll")) { throw 'Native publish failed' }
+if ($PackageVerificationDir) {
+    $app = @(Get-ChildItem "$PackageVerificationDir\msi-admin" -Recurse -Filter Rhinoscape.App.exe)
+    if ($app.Count -ne 1) { throw 'Expected one extracted app from packaging/verify.ps1' }
+    Copy-Item -LiteralPath $app[0].DirectoryName -Destination "$work\app" -Recurse
+    $plugin = (Resolve-Path "$PackageVerificationDir\yak\net7.0\Rhinoscape.rhp").Path
+} else {
+    dotnet build "$repo\plugin\src\Rhinoscape.Plugin" -c Release -v q
+    if ($LASTEXITCODE) { throw 'Plugin build failed' }
+    dotnet publish "$repo\app\src\Rhinoscape.App" -c Release -o "$work\app" -v q
+    if ($LASTEXITCODE) { throw 'App publish failed' }
+    $plugin = "$repo\plugin\src\Rhinoscape.Plugin\bin\Release\net7.0\Rhinoscape.rhp"
+}
+if (!(Test-Path "$work\app\rhinoscape_core.dll")) { throw 'Missing native core' }
 $exe = "$work\app\Rhinoscape.App.exe"
 $environment = @{
     RS_M0_DIR = $work
-    RS_SMOKE_RHP = "$repo\plugin\src\Rhinoscape.Plugin\bin\Release\net7.0\Rhinoscape.rhp"
+    RS_SMOKE_RHP = $plugin
     RHINOSCAPE_APP_PATH = $exe
     RHINOSCAPE_CORE_DIR = "$work\app"
 }
@@ -62,7 +72,7 @@ foreach ($kind in $fixtures) {
     Add-Step "prepare $kind"
 }
 if ($Case -eq 'diagrams') {
-    foreach ($mode in 'Clay','Line') {
+    foreach ($mode in 'Clay','Line','Paper','Muted') {
         Add-Load section section $mode
         Add-RhinoCommand '_RhinoscapeClose'
     }

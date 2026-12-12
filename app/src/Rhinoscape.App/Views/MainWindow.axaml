@@ -21,9 +21,12 @@
             </ListBox.ItemsPanel>
           </ListBox>
 
-          <TextBlock Classes="caption" Text="Layer colours" IsVisible="{Binding !UsesLighting}" />
+          <TextBlock Classes="caption" Text="Layer colours" IsVisible="{Binding IsLine}" />
           <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RsMutedTextBrush}"
-                     Text="Line uses the model’s layer colours and soft contact shadows." IsVisible="{Binding !UsesLighting}" />
+                     Text="Line uses the model’s layer colours and projected mesh outlines." IsVisible="{Binding IsLine}" />
+          <TextBlock Classes="caption" Text="Overcast" IsVisible="{Binding IsMuted}" />
+          <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RsMutedTextBrush}"
+                     Text="Muted keeps the original materials under soft light with reduced saturation." IsVisible="{Binding IsMuted}" />
           <TextBlock Classes="caption" Text="Preset" IsVisible="{Binding UsesLighting}" />
           <ListBox Classes="tiles" ItemsSource="{Binding PresetItems}" SelectedItem="{Binding SelectedPresetItem}"
                    IsVisible="{Binding UsesLighting}">
@@ -53,6 +56,10 @@
           </Grid>
           <Slider Minimum="-3" Maximum="3" Value="{Binding ExposureEv}" SmallChange="0.1" LargeChange="0.5"
                   TickFrequency="0.1" IsSnapToTickEnabled="True" Margin="0,-10,0,0" />
+          <TextBlock Classes="caption" Text="Scene" />
+          <CheckBox Content="Shadows" IsChecked="{Binding Shadows}" />
+          <CheckBox Content="Transparent sky" IsChecked="{Binding TransparentBackground}"
+                    ToolTip.Tip="Remove the sky behind the model. Ground geometry stays visible." />
         </StackPanel>
       </ScrollViewer>
     </Border>
@@ -92,6 +99,7 @@
         <TextBlock Text="{Binding RenderDevice}" FontSize="12" TextWrapping="Wrap" />
         <TextBlock Classes="caption" Text="Denoise device" />
         <TextBlock Text="{Binding DenoiseDevice}" FontSize="12" />
+        <Button Classes="flat" Content="Third-party notices" Click="OpenNotices" Margin="0,18,0,0" />
       </StackPanel>
     </Border>
 
@@ -116,11 +124,14 @@
         <Button Grid.Column="3" Classes="flat" Content="Export" IsEnabled="{Binding HasCore}" IsVisible="{Binding !IsExporting}">
           <Button.Flyout>
             <Flyout Placement="TopEdgeAlignedRight">
-              <StackPanel Spacing="10" Width="200">
+              <StackPanel Spacing="10" Width="236">
+                <CheckBox Content="OpenEXR with passes" IsChecked="{Binding ExportExr}" />
                 <TextBlock Text="Resolution" FontSize="11" Foreground="{StaticResource RsMutedTextBrush}" />
                 <ComboBox ItemsSource="{Binding ExportSizes}" SelectedItem="{Binding SelectedExportSize}" HorizontalAlignment="Stretch" />
                 <TextBlock Text="Keeps the current view’s proportions." TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource RsMutedTextBrush}" />
-                <Button Content="Save PNG…" Command="{Binding ExportCommand}" HorizontalAlignment="Stretch"
+                <TextBlock Text="Linear RGBA, display, depth, normals, object ID, albedo and AO. Uncompressed." FontSize="11"
+                           IsVisible="{Binding ExportExr}" TextWrapping="Wrap" Foreground="{StaticResource RsMutedTextBrush}" />
+                <Button Content="{Binding ExportLabel}" Command="{Binding ExportCommand}" HorizontalAlignment="Stretch"
                         HorizontalContentAlignment="Center" />
               </StackPanel>
             </Flyout>

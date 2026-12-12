@@ -58,6 +58,30 @@ TEST_CASE("diagram: instance transforms, lens shift and perspective projection")
     CHECK(p.red(25, 50) == 255);
 }
 
+TEST_CASE("diagram: paper has stable texture, a sky gradient and transparent cutouts") {
+    Drawing d;
+    d.f.ao.assign(10000, 1.f);
+    auto other = d.pixels;
+    d.pixels[3] = other[3] = 0;
+    rs::diagram::paper(d.f, d.pixels);
+    rs::diagram::paper(d.f, other);
+    CHECK(d.pixels == other);
+    CHECK(d.red(0, 0) == 0);
+    CHECK(d.red(10, 0) < d.red(10, 95));
+    CHECK(d.pixels[400 + 2] > d.pixels[400]);
+    CHECK(d.pixels[39000 + 2] < d.pixels[39000]);
+}
+
+TEST_CASE("diagram: muted lifts shadows, reduces chroma and preserves alpha") {
+    std::vector<uint8_t> p = {0,0,0,255, 255,0,0,255, 0,0,0,0};
+    rs::diagram::muted(p);
+    CHECK(p[0] > 0);
+    CHECK(p[4] > p[5]);
+    CHECK(p[4] - p[5] < 140);
+    CHECK(p[8] == 0);
+    CHECK(p[11] == 0);
+}
+
 TEST_CASE("diagram: adjacent panels retain a seam even with identical IDs, normals and depth") {
     Drawing d;
     d.s.instances[1].transform[0] = 0.5;

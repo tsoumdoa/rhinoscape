@@ -189,6 +189,9 @@ public struct rs_look_desc
     public static unsafe rs_look_desc Create() => new() { struct_size = (uint)sizeof(rs_look_desc) };
 }
 
+[Flags]
+public enum RenderFlags : uint { None = 0, Transparent = 1, NoShadows = 2 }
+
 [StructLayout(LayoutKind.Sequential)]
 public struct rs_render_settings
 {
@@ -199,6 +202,7 @@ public struct rs_render_settings
     public uint max_samples;
     public float preview_scale;
     public float ao_distance;
+    public RenderFlags flags;
 
     public static unsafe rs_render_settings Create() => new() { struct_size = (uint)sizeof(rs_render_settings) };
 }

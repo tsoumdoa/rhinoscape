@@ -322,7 +322,7 @@ private:
     void sync_environment(const Environment& e, ModeClass mode);
     void sync_integrator(ModeClass mode, const RenderSettings& st);
     void sync_material_shaders(const SceneSnapshot& scene, std::set<ccl::Shader*>& removed);
-    void sync_objects(const SceneSnapshot& scene, ModeClass mode);
+    void sync_objects(const SceneSnapshot& scene, ModeClass mode, bool shadows);
     ccl::Mesh* build_mesh(const Mesh& src, ccl::Shader* shader);
 
     std::unique_ptr<ccl::ShaderGraph> material_graph(const Material& m) const;
@@ -371,6 +371,7 @@ private:
     bool running_ = false;
     bool synced_once_ = false;
     ModeClass synced_mode_ = ModeClass::Photo;
+    bool synced_shadows_ = true, synced_transparent_ = false;
     float synced_ao_ = -1;
     Environment synced_env_;
     std::vector<uint32_t> pass_index_; // built by sync_objects
@@ -1215,7 +1216,7 @@ ccl::Mesh* CyclesBackend::build_mesh(const Mesh& src, ccl::Shader* shader) {
     return m;
 }
 
-void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode) {
+void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, bool shadows) {
     ccl::Scene* cs = session_->scene.get();
     if (!objects_.empty()) {
         cs->delete_nodes(std::set<ccl::Object*>(objects_.begin(), objects_.end()));
@@ -1278,7 +1279,7 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode) {
         ob->set_color(lit == scene.layers.end() ? ccl::make_float3(0.8f, 0.8f, 0.8f) : f3(lit->second.color));
         ob->set_random_id(ccl::hash_uint2(uint32_t(it.id), uint32_t(it.id >> 32)));
         uint32_t vis = ccl::PATH_RAY_VISIBILITY_ALL;
-        if (!it.inst->cast_shadows) vis &= ~uint32_t(ccl::PATH_RAY_VISIBILITY_SHADOW);
+        if (!shadows || !it.inst->cast_shadows) vis &= ~uint32_t(ccl::PATH_RAY_VISIBILITY_SHADOW);
         ob->set_visibility(vis);
         objects_.push_back(ob);
     }
@@ -1305,16 +1306,21 @@ void CyclesBackend::sync(const SceneSnapshot& scene, const RenderSettings& st, b
     }
     std::set<ccl::Shader*> removed_shaders;
     if (first || mat) sync_material_shaders(scene, removed_shaders);
-    if (first || geo || mat || mode_changed) sync_objects(scene, mode);
+    if (first || geo || mat || mode_changed || st.shadows != synced_shadows_)
+        sync_objects(scene, mode, st.shadows);
     if (!removed_shaders.empty()) {
         // No mesh uses them any more (sync_objects re-keyed every mesh).
         for (ccl::Shader* s : removed_shaders) session_->scene->delete_node(s);
     }
     const bool line_changed = first || ((mode == ModeClass::Line) != (synced_mode_ == ModeClass::Line));
-    if (first || env || line_changed || !same(scene.environment, synced_env_)) {
-        sync_environment(scene.environment, mode);
-        synced_env_ = scene.environment;
+    const auto light = st.mode == RS_MODE_MUTED ? muted_sky() : scene.environment;
+    if (first || env || line_changed || !same(light, synced_env_) || st.transparent != synced_transparent_) {
+        session_->scene->background->set_transparent(st.transparent);
+        sync_environment(light, mode);
+        synced_env_ = light;
     }
+    synced_transparent_ = st.transparent;
+    synced_shadows_ = st.shadows;
     sync_integrator(mode, st);
     synced_mode_ = mode;
     synced_once_ = true;

@@ -25,7 +25,7 @@ public class MainViewModelTests
         public void Navigate(NavigateKind kind, double dx, double dy, double viewHeight) => Navigations.Add(kind);
         public List<bool> CameraLocks { get; } = [];
         public void SetCameraLocked(bool locked) => CameraLocks.Add(locked);
-        public Task<string> ExportPngAsync(string path, ExportSize size, IProgress<string>? progress = null,
+        public Task<string> ExportAsync(string path, ExportSize size, bool exr, IProgress<string>? progress = null,
                                            CancellationToken cancellationToken = default) => Task.FromResult(path);
 
         public void Reset() { Environments.Clear(); Looks.Clear(); Options.Clear(); Navigations.Clear(); }
@@ -50,6 +50,36 @@ public class MainViewModelTests
         vm.SelectedMode = ViewMode.Photo;
         Assert.True(vm.UsesLighting);
         Assert.Equal(Presets.GoldenHour.Look, host.Looks[^1]);
+    }
+
+    [Fact]
+    public async Task Export_reports_a_mismatched_extension_or_picker_failure()
+    {
+        var (vm, _) = Create();
+        vm.ExportExr = true;
+        vm.PickExportPath = () => Task.FromResult<string?>("image.png");
+        await vm.ExportCommand.ExecuteAsync(null);
+        Assert.Contains(".exr", vm.StatusMessage);
+        vm.PickExportPath = () => throw new IOException("Picker unavailable");
+        await vm.ExportCommand.ExecuteAsync(null);
+        Assert.Contains("Picker unavailable", vm.StatusMessage);
+        Assert.False(vm.IsExporting);
+    }
+
+    [Fact]
+    public void Output_flags_are_independent_and_exr_always_requests_a_fresh_render()
+    {
+        var (vm, host) = Create();
+        vm.TransparentBackground = true;
+        Assert.Equal(RenderFlags.Transparent, host.Options[^1].Flags);
+        vm.Shadows = false;
+        Assert.Equal(RenderFlags.Transparent | RenderFlags.NoShadows, host.Options[^1].Flags);
+        vm.ExportExr = true;
+        Assert.DoesNotContain(vm.ExportSizes, x => x.IsCurrentFrame);
+        Assert.False(vm.SelectedExportSize.IsCurrentFrame);
+        vm.SelectedMode = ViewMode.Muted;
+        Assert.False(vm.UsesLighting);
+        Assert.Equal(0, host.Environments[^1].SunStrength);
     }
 
     [Fact]

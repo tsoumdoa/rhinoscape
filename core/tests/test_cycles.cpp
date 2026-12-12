@@ -354,6 +354,39 @@ TEST_CASE("cycles: back-to-back camera commits render the last view even when fl
     rs_session_destroy(s);
 }
 
+TEST_CASE("cycles: transparency and shadow flags survive switching modes and reset for old clients") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    auto st = settings(96, 64, RS_MODE_CLAY, 4);
+    st.flags = RS_RENDER_TRANSPARENT | RS_RENDER_NO_SHADOWS;
+    for (auto mode : {RS_MODE_CLAY, RS_MODE_LINE, RS_MODE_PAPER, RS_MODE_MUTED, RS_MODE_PHOTO}) {
+        w.reset();
+        st.mode = mode;
+        REQUIRE(rs_render_start(s, &st) == RS_OK);
+        REQUIRE(w.wait_converged(1));
+        auto f = read_frame(s, 96, 64);
+        int sky = 0, solid = 0, shaded = 0;
+        for (size_t i = 0; i < f.id.size(); ++i) {
+            sky += f.color[4*i+3] < 0.01f;
+            solid += f.color[4*i+3] > 0.99f;
+            shaded += f.ao[i] < 1.f;
+        }
+        CHECK(sky > 20);
+        CHECK(solid > 20);
+        CHECK(shaded == 0);
+    }
+    w.reset();
+    st.struct_size = offsetof(rs_render_settings, flags);
+    REQUIRE(rs_render_start(s, &st) == RS_OK);
+    REQUIRE(w.wait_converged(1));
+    CHECK(read_frame(s,96,64).color[3] == doctest::Approx(1.f));
+    rs_session_destroy(s);
+}
+
 TEST_CASE("cycles: CPU denoising produces denoised frames") {
     rs_session* s = cycles_session(RS_DEVICE_CPU, RS_DENOISE_CPU);
     REQUIRE(s);

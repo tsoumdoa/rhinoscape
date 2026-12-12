@@ -69,6 +69,15 @@ struct Environment {
     bool ground_shadow_catcher = false;
 };
 
+// Muted retains materials but uses a diffuse overcast sky for every preset.
+inline Environment muted_sky() {
+    Environment e;
+    e.kind = RS_ENV_SUN_SKY;
+    e.sun_direction = {0.0, -0.6, 0.8};
+    e.sun_strength = 0;
+    return e;
+}
+
 // Immutable view of the scene at one committed revision. Shared pointers let
 // backends keep unchanged meshes between commits (content-hash ids).
 struct SceneSnapshot {
@@ -91,6 +100,8 @@ struct RenderSettings {
     uint32_t max_samples = 256;
     float preview_scale = 1.0f;
     float ao_distance = 1.0f;
+    bool transparent = false;
+    bool shadows = true;
 };
 
 // Linear output of one progressive step. Buffers are width*height*channels,

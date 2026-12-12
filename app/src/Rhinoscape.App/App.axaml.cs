@@ -84,8 +84,10 @@ public partial class App : Application
                 else if (vm.StatusMessage == lastRenderError) vm.StatusMessage = null;
             };
             vm.SelectedMode = o.Mode;
+            vm.Shadows = !o.Flags.HasFlag(RenderFlags.NoShadows);
+            vm.TransparentBackground = o.Flags.HasFlag(RenderFlags.Transparent);
             var diagram = Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM");
-            if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null && diagram is "Clay" or "Line")
+            if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null && diagram is "Clay" or "Line" or "Paper" or "Muted")
             {
                 vm.SelectedMode = Enum.Parse<ViewMode>(diagram);
                 vm.MaxSamples = 16;

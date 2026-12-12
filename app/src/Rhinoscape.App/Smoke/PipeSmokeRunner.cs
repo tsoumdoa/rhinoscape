@@ -93,6 +93,7 @@ public static class PipeSmokeRunner
             // commit's latency is measured on a live progressive render as in the UI.
             var settings = rs_render_settings.Create();
             settings.width = o.Width; settings.height = o.Height; settings.mode = (RsMode)o.Mode;
+            settings.flags = o.Flags;
             settings.max_samples = o.Samples; settings.preview_scale = 1f; settings.ao_distance = 1f;
             session.StartRender(settings);
 
@@ -129,7 +130,7 @@ public static class PipeSmokeRunner
                 return SmokeRunner.ExitFailure;
             }
             var stats = FrameStats.Compute(buffer, (int)shown.width, (int)shown.height, stride);
-            PngWriter.Write(o.SmokeOutput!, buffer, (int)shown.width, (int)shown.height, stride);
+            SmokeRunner.WriteOutput(o.SmokeOutput!, session, shown, buffer!, stride);
 
             // ---- report ----
             Console.WriteLine($"smoke: connect (Welcome) -> first frame of Rhino's scene {(firstSceneFrameAt > 0 && connectedAt > 0 ? Ms(ToMs(firstSceneFrameAt - connectedAt)) : "n/a")}");

@@ -60,7 +60,11 @@ public partial class MainViewModel : ObservableObject
     public IReadOnlyList<PresetItem> PresetItems { get; }
 
     [ObservableProperty] private ViewMode _selectedMode = ViewMode.Photo;
-    public bool UsesLighting => SelectedMode != ViewMode.Line;
+    public bool UsesLighting => SelectedMode is not (ViewMode.Line or ViewMode.Muted);
+    public bool IsLine => SelectedMode == ViewMode.Line;
+    public bool IsMuted => SelectedMode == ViewMode.Muted;
+    [ObservableProperty] private bool _transparentBackground;
+    [ObservableProperty] private bool _shadows = true;
     [ObservableProperty] private PresetItem _selectedPresetItem;
     [ObservableProperty] private double _timeOfDay;
     [ObservableProperty] private double _exposureEv;
@@ -103,11 +107,21 @@ public partial class MainViewModel : ObservableObject
         if (status == SyncStatus.Connected && StatusMessage is { } m && m.StartsWith("Not connected", StringComparison.Ordinal))
             StatusMessage = null;
     }
-    public IReadOnlyList<ExportSize> ExportSizes { get; } = ExportSize.Standard;
+    private static readonly IReadOnlyList<ExportSize> FreshSizes = ExportSize.Standard.Skip(1).ToArray();
+    public IReadOnlyList<ExportSize> ExportSizes => ExportExr ? FreshSizes : ExportSize.Standard;
+    [ObservableProperty] private bool _exportExr;
+    public string ExportLabel => ExportExr ? "Save EXR…" : "Save PNG…";
+    partial void OnExportExrChanged(bool value)
+    {
+        var size = SelectedExportSize;
+        OnPropertyChanged(nameof(ExportSizes));
+        OnPropertyChanged(nameof(ExportLabel));
+        SelectedExportSize = value && size.IsCurrentFrame ? FreshSizes[0] : size;
+    }
     [ObservableProperty] private ExportSize _selectedExportSize = ExportSize.Standard[0];
     [ObservableProperty] private bool _isExporting;
 
-    /// <summary>Set by the view: asks the user for a .png path (null = cancelled).</summary>
+    /// <summary>Set by the view. A null path means the picker was cancelled.</summary>
     public Func<Task<string?>>? PickExportPath { get; set; }
 
     // ---- right drawer (Advanced) ----
@@ -161,6 +175,8 @@ public partial class MainViewModel : ObservableObject
     partial void OnSelectedModeChanged(ViewMode value)
     {
         OnPropertyChanged(nameof(UsesLighting));
+        OnPropertyChanged(nameof(IsLine));
+        OnPropertyChanged(nameof(IsMuted));
         PushRenderOptions();
         PushLook();
     }
@@ -177,7 +193,11 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnCameraLockedChanged(bool value) => _host?.SetCameraLocked(value);
 
-    public RenderParams CurrentRenderOptions => new(SelectedMode, (uint)Math.Clamp(Math.Round(MaxSamples ?? 0), 0, 1_000_000), Math.Clamp(ResolutionScale, 0.1, 4));
+    partial void OnTransparentBackgroundChanged(bool value) => PushRenderOptions();
+    partial void OnShadowsChanged(bool value) => PushRenderOptions();
+    public RenderParams CurrentRenderOptions => new(SelectedMode, (uint)Math.Clamp(Math.Round(MaxSamples ?? 0), 0, 1_000_000),
+        Math.Clamp(ResolutionScale, 0.1, 4), (TransparentBackground ? RenderFlags.Transparent : 0) |
+        (Shadows ? 0 : RenderFlags.NoShadows));
 
     private void PushEnvironment() => _host?.SetEnvironment(SelectedPreset.Environment(TimeOfDay));
     private void PushLook() => _host?.SetLook(Presets.ComposeLook(SelectedPreset, SelectedMode, ExposureEv));
@@ -192,14 +212,17 @@ public partial class MainViewModel : ObservableObject
     private async Task ExportAsync(CancellationToken cancellationToken)
     {
         if (_host is null || IsExporting) return;
-        var path = PickExportPath is null ? null : await PickExportPath();
-        if (string.IsNullOrEmpty(path)) return;
-        IsExporting = true;
         try
         {
-            StatusMessage = "Preparing PNG…";
+            var path = PickExportPath is null ? null : await PickExportPath();
+            if (string.IsNullOrEmpty(path)) return;
+            string extension = ExportExr ? ".exr" : ".png";
+            if (!Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException($"Choose a filename ending in {extension}.");
+            IsExporting = true;
+            StatusMessage = ExportExr ? "Preparing EXR…" : "Preparing PNG…";
             var progress = new Progress<string>(s => { if (IsExporting) StatusMessage = s; });
-            await _host.ExportPngAsync(path, SelectedExportSize, progress, cancellationToken);
+            await _host.ExportAsync(path, SelectedExportSize, ExportExr, progress, cancellationToken);
             StatusMessage = $"Saved {Path.GetFileName(path)}";
         }
         catch (OperationCanceledException ex)

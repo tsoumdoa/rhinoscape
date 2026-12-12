@@ -33,7 +33,7 @@ def verify(root, case):
     if case in ("all", "sync"):
         labels.extend(SYNC)
     if case == "diagrams":
-        labels.extend(["Clay", "Line"])
+        labels.extend(["Clay", "Line", "Paper", "Muted"])
     data = [json.loads(line) for line in (root / "results.jsonl").read_text().splitlines()]
     require([r["label"] for r in data] == labels, "Missing, duplicate or out-of-order captures")
     rows = {r["label"]: r for r in data}
@@ -64,14 +64,19 @@ def verify(root, case):
             with Image.open(root / (name + "-large.png")) as large:
                 require(large.size == (1920, 1080) and large.convert("L").getextrema()[0] < 200,
                         f"{label}: wrong or empty high resolution image")
-        require(images["Clay"] != images["Line"], "Diagram modes rendered identically")
-        require(rows["Clay"]["Scene"] == rows["Line"]["Scene"] and
-                close(rows["Clay"]["AppliedCamera"], rows["Line"]["AppliedCamera"]),
-                "Diagram comparison changed the scene or camera")
+            require(rows["Clay"]["Scene"] == row["Scene"] and
+                    close(rows["Clay"]["AppliedCamera"], row["AppliedCamera"]),
+                    f"{label}: diagram comparison changed the scene or camera")
+        require(len(set(images.values())) == len(labels), "Diagram modes rendered identically")
+        passes = root / (rows["Line"]["frame"] + "-passes.exr")
+        with passes.open("rb") as f:
+            require(f.read(4) == b"\x76\x2f\x31\x01" and passes.stat().st_size > 1920*1080*17*4,
+                    "Missing or truncated Line EXR")
     summary = dict(host, case=case, device=data[0]["gpu"], denoiser="GPU OIDN",
                    captures=len(data), samples=sorted(set(r["samples"] for r in data)),
                    peak_app_working_set_bytes=max(r["PeakWorkingSet64"] for r in data), fixtures={})
     if case == "diagrams":
+        summary["line_exr_bytes"] = passes.stat().st_size
         summary["diagrams"] = {
             label: dict(open_ms=row["ms"], preview_hits=row["hits"], preview_size=row["size"],
                         shown_pixels_match=True, export_size="1920x1080",

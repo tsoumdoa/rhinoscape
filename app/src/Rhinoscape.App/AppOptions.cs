@@ -8,6 +8,7 @@ public sealed class AppOptions
 {
     public bool Demo { get; set; }
     public ViewMode Mode { get; set; } = ViewMode.Photo;
+    public RenderFlags Flags { get; set; }
     public string? CoreDir { get; set; }
     public string? Pipe { get; set; }
     public string? SmokeOutput { get; set; }
@@ -30,8 +31,10 @@ public sealed class AppOptions
           --core <dir>           folder containing rhinoscape_core.dll
           --backend <b>          auto | reference | cycles
           --device <d>           auto | cpu | hip | hiprt | cuda | optix
-          --smoke <out.png>      headless: render the demo scene (or, with --pipe,
-                                 the Rhino/sim scene), save PNG, print timings, exit
+          --transparent          render with a transparent sky
+          --no-shadows           disable cast shadows and ambient occlusion
+          --smoke <path>         render the demo or connected scene to .png or .exr,
+                                 print timings and exit
           --samples <n>          smoke: samples to render (default 64)
           --size <w>x<h>         smoke: image size (default 1280x720)
           --deltas <k>           pipe smoke: edits to wait for (0 = initial snapshot, default 5)
@@ -48,6 +51,8 @@ public sealed class AppOptions
             switch (a)
             {
                 case "--demo": o.Demo = true; break;
+                case "--transparent": o.Flags |= RenderFlags.Transparent; break;
+                case "--no-shadows": o.Flags |= RenderFlags.NoShadows; break;
                 case "--mode":
                     if (!Enum.TryParse<ViewMode>(Next(), true, out var mode) || !Enum.IsDefined(mode))
                         throw new ArgumentException("Unknown render mode");
@@ -78,6 +83,8 @@ public sealed class AppOptions
         if (!double.IsFinite(o.TimeoutSeconds) || o.TimeoutSeconds <= 0 || o.TimeoutSeconds > int.MaxValue / 1000.0)
             throw new ArgumentException("--timeout must be a positive duration within the timer range");
         if (o.Width == 0 || o.Height == 0) throw new ArgumentException("--size must be non-zero");
+        if (o.SmokeOutput is { } file && Path.GetExtension(file).ToLowerInvariant() is not (".png" or ".exr"))
+            throw new ArgumentException("--smoke expects a .png or .exr path");
         return o;
     }
 }

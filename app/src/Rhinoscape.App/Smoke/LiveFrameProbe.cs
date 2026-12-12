@@ -51,7 +51,7 @@ internal static class LiveFrameProbe
             File.AppendAllText(Path.Combine(directory, "cameras.log"),
                 $"r{frame.scene_revision} peakWorkingSet={process.PeakWorkingSet64} {commit.AppliedCamera}\n");
             if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null &&
-                Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM") is "Clay" or "Line")
+                Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM") is "Clay" or "Line" or "Paper" or "Muted")
                 _ = ExportDiagrams(renderer, prefix);
             else
                 File.Move(prefix + ".tmp", prefix + ".txt");
@@ -65,6 +65,8 @@ internal static class LiveFrameProbe
         {
             await renderer.ExportPngAsync(prefix + "-shown.png", ExportSize.Standard[0]);
             await renderer.ExportPngAsync(prefix + "-large.png", ExportSize.Standard[1]);
+            if (Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM") == "Line")
+                await renderer.ExportAsync(prefix + "-passes.exr", ExportSize.Standard[1], true);
             File.Move(prefix + ".tmp", prefix + ".txt");
         }
         catch (Exception ex)

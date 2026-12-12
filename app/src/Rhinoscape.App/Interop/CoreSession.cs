@@ -204,6 +204,8 @@ public sealed unsafe class CoreSession : IDisposable
 
     public void StartRender(in rs_render_settings settings)
     {
+        if (settings.flags != RenderFlags.None && ApiVersion.Minor < 4)
+            throw new InvalidOperationException("Rebuild the renderer with API 0.4 for transparency and shadow controls.");
         var copy = settings;
         copy.struct_size = (uint)sizeof(rs_render_settings);
         lock (_gate)
@@ -321,10 +323,12 @@ public sealed unsafe class CoreSession : IDisposable
             for (int attempt = 0; attempt < MaxReadAttempts; attempt++)
             {
                 if (!QuerySize(out uint w, out uint h)) return false;
-                strideBytes = (int)w * 16; // room for 4 channels; single-channel passes use less of each row
-                int needed = checked((int)w * 4 * (int)h);
+                int components = pass is RsPass.Depth or RsPass.Ao or RsPass.ObjectId ? 1 : 4;
+                int rowFloats = checked((int)w * components);
+                strideBytes = rowFloats * sizeof(float);
+                int needed = checked(rowFloats * (int)h);
                 if (buffer is null || buffer.Length < needed) buffer = new float[needed];
-                uint capH = (uint)(buffer.Length / ((int)w * 4));
+                uint capH = (uint)(buffer.Length / rowFloats);
                 var fi = rs_frame_info.Create();
                 uint ch;
                 RsStatus st;

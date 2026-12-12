@@ -43,6 +43,6 @@ float contrast_curve(float v, float contrast); // on display-encoded values, fix
 
 // Applies the whole look. `out` receives premultiplied sRGB RGBA8.
 void apply(const float* rgba, uint32_t width, uint32_t height, const rs_look_desc& look,
-           uint8_t* out, size_t out_stride_bytes, uint32_t threads = 0);
+           uint8_t* out, size_t out_stride_bytes, uint32_t threads = 0, bool associated = false);
 
 } // namespace rs::look

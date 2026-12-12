@@ -186,7 +186,8 @@ void line(const SceneSnapshot& scene, const FrameBuffers& f, std::vector<uint8_t
         }
         if (!ink) continue;
         for (int k = 0; k < 3; ++k)
-            p[k] = uint8_t((p[k] * (255 - ink) + (color[k] * p[3] / 255) * ink + 127) / 255);
+            p[k] = uint8_t((p[k] * (255 - ink) + color[k] * ink + 127) / 255);
+        p[3] = uint8_t(ink + (p[3] * (255 - ink) + 127) / 255);
     }
 }
 
@@ -209,6 +210,45 @@ void clay(const FrameBuffers& f, std::vector<uint8_t>& out) {
         p[0] = uint8_t(value + 0.5f);
         p[1] = uint8_t(value * 0.992f + 0.5f);
         p[2] = uint8_t(value * 0.972f + 0.5f);
+    }
+}
+
+void paper(const FrameBuffers& f, std::vector<uint8_t>& out) {
+    static constexpr uint8_t height[] = {
+#include "paper_data.inc"
+    };
+    static_assert(sizeof(height) == 1024 * 600);
+    clay(f, out);
+    // Two offset, differently oriented samples break up repetition on large sheets.
+    // Anchor grain to the image rather than the sample number during refinement.
+    for (uint32_t y = 0; y < f.height; ++y) {
+        float v = (y + 0.5f) / f.height;
+        for (uint32_t x = 0; x < f.width; ++x) {
+            size_t i = size_t(y) * f.width + x;
+            uint8_t* p = out.data() + 4 * i;
+            if (!p[3]) continue;
+            float fibre = (height[(y % 600) * 1024 + x % 1024] - 152.f) * 0.19f +
+                          (height[((x + 113) % 600) * 1024 + (y + 307) % 1024] - 152.f) * 0.09f;
+            float a = p[3] / 255.f;
+            float tone = p[0] / a;
+            float wash = std::isfinite(f.depth[i]) ? 0.f : std::max(0.f, 1.f - 1.45f * v);
+            // Warm rag paper, with a blue-grey wash grading into the horizon.
+            float base = tone * 0.94f + 6.f + fibre;
+            float rgb[] = {base + 7.f - 49.f * wash, base - 3.f - 22.f * wash,
+                           base - 21.f + 2.f * wash};
+            for (int k = 0; k < 3; ++k) p[k] = uint8_t(a * std::clamp(rgb[k], 0.f, 255.f) + 0.5f);
+        }
+    }
+}
+
+void muted(std::vector<uint8_t>& out) {
+    for (size_t i = 0; i < out.size(); i += 4) {
+        auto* p = out.data() + i;
+        const float grey = 0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2];
+        for (int k = 0; k < 3; ++k) {
+            const float tone = 0.48f * p[k] + 0.52f * grey;
+            p[k] = uint8_t(0.84f * tone + 0.115f * p[3] + 0.5f);
+        }
     }
 }
 

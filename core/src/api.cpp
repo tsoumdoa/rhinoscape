@@ -511,7 +511,12 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
     const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
     return guarded(fn_name, [&] {
         RS_CHECK_SESSION(s);
-        RS_CHECK_STRUCT(d, "settings");
+        // API 0.2/0.3 callers have no trailing flags word.
+        if (!d || d->struct_size < offsetof(rs_render_settings, flags))
+            return fail(RS_ERR_INVALID_ARG, "rs_render_start: missing or truncated settings");
+        const uint32_t flags = d->struct_size >= sizeof(rs_render_settings) ? d->flags : 0;
+        if (flags & ~uint32_t(RS_RENDER_TRANSPARENT | RS_RENDER_NO_SHADOWS))
+            return fail(RS_ERR_INVALID_ARG, "rs_render_start: unsupported flags");
         if (d->width == 0 || d->height == 0 || d->width > 16384 || d->height > 16384)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: width/height must be 1..16384");
         if (d->mode < RS_MODE_PHOTO || d->mode > RS_MODE_MUTED)
@@ -527,6 +532,8 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
         s->settings.max_samples = d->max_samples;
         s->settings.preview_scale = d->preview_scale > 0 ? d->preview_scale : 1.0f;
         s->settings.ao_distance = d->ao_distance > 0 ? d->ao_distance : 1.0f;
+        s->settings.transparent = (flags & RS_RENDER_TRANSPARENT) != 0;
+        s->settings.shadows = (flags & RS_RENDER_NO_SHADOWS) == 0;
         s->render_active = true;
         try {
             s->restart_render(rs_session::clock::now());

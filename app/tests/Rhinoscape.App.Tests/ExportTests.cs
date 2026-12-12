@@ -70,6 +70,24 @@ public sealed class ExportTests : IDisposable
     }
 
     [Fact]
+    public async Task Exr_requires_fresh_render_and_writes_all_passes()
+    {
+        using var host = Connected();
+        string path = Path.ChangeExtension(Output, ".exr");
+        var token = TestContext.Current.CancellationToken;
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            host.ExportAsync(path, ExportSize.Standard[0], true, cancellationToken: token));
+        Assert.False(File.Exists(path));
+        await host.ExportAsync(path, new ExportSize("test", 96, 64), true, cancellationToken: token);
+        byte[] file = File.ReadAllBytes(path);
+        Assert.Equal(20000630, BinaryPrimitives.ReadInt32LittleEndian(file));
+        Assert.True(file.Length > 96 * 64 * 17 * sizeof(float));
+        string header = System.Text.Encoding.ASCII.GetString(file, 0, 600);
+        foreach (string name in new[] { "Normal.X", "Albedo.B", "Z", "ObjectID", "AO", "Display.A" })
+            Assert.Contains(name + "\0", header);
+    }
+
+    [Fact]
     public async Task User_can_cancel_and_export_again()
     {
         using var host = Connected();

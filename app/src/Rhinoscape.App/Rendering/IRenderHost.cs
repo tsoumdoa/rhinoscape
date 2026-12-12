@@ -6,7 +6,8 @@ using Rhinoscape.App.Scene;
 namespace Rhinoscape.App.Rendering;
 
 /// <summary>Render options whose change restarts rendering.</summary>
-public sealed record RenderParams(ViewMode Mode, uint MaxSamples, double ResolutionScale);
+public sealed record RenderParams(ViewMode Mode, uint MaxSamples, double ResolutionScale,
+                                  RenderFlags Flags = RenderFlags.None);
 
 public enum NavigateKind { Orbit, Pan, Zoom }
 
@@ -57,6 +58,6 @@ public interface IRenderHost
     /// <summary>Connected: freeze the camera (geometry keeps updating). Demo: no-op.</summary>
     void SetCameraLocked(bool locked);
 
-    Task<string> ExportPngAsync(string path, ExportSize size, IProgress<string>? progress = null,
-                                CancellationToken cancellationToken = default);
+    Task<string> ExportAsync(string path, ExportSize size, bool exr, IProgress<string>? progress = null,
+                             CancellationToken cancellationToken = default);
 }

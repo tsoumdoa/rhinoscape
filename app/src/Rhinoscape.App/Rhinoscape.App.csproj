@@ -4,6 +4,7 @@
     <!-- Exe (not WinExe) so the smoke mode prints timings and returns an exit code
          to the calling shell. Switch to WinExe when packaging. -->
     <OutputType>Exe</OutputType>
+    <OutputType Condition="'$(RsGuiHost)' == 'true'">WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>Rhinoscape.App</RootNamespace>
     <AssemblyName>Rhinoscape.App</AssemblyName>
@@ -29,6 +30,10 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Rhinoscape.App.Tests" />
+    <None Include="../../../notices/**/*" Link="ThirdPartyNotices/%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../../assets/paper001.txt" Link="ThirdPartyNotices/paper001.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!--

@@ -56,7 +56,7 @@ extern "C" {
 
 /* Bumped on any breaking ABI change. Minor = additive. */
 #define RS_API_VERSION_MAJOR 0
-#define RS_API_VERSION_MINOR 3
+#define RS_API_VERSION_MINOR 4
 
 typedef struct rs_session rs_session;
 
@@ -99,7 +99,7 @@ typedef enum rs_denoiser_device {
 typedef enum rs_mode {
     RS_MODE_PHOTO = 0,
     RS_MODE_CLAY = 1,  /* material override: matte white, sky light, AO */
-    RS_MODE_LINE = 2,  /* flat layer colour + AO; edges composited by the app */
+    RS_MODE_LINE = 2,  /* layer colour, AO and projected mesh edges */
     RS_MODE_PAPER = 3, /* clay/line x paper texture, grain */
     RS_MODE_MUTED = 4
 } rs_mode;
@@ -231,6 +231,8 @@ typedef struct rs_look_desc {
     float vignette;               /* 0..1 */
 } rs_look_desc;
 
+enum { RS_RENDER_TRANSPARENT = 1u, RS_RENDER_NO_SHADOWS = 2u };
+
 typedef struct rs_render_settings {
     uint32_t struct_size;
     uint32_t width;
@@ -239,6 +241,7 @@ typedef struct rs_render_settings {
     uint32_t max_samples;         /* 0 = until cancelled */
     float preview_scale;          /* <1 renders reduced resolution while navigating */
     float ao_distance;            /* world units, for clay/line AO */
+    uint32_t flags;               /* API 0.4, zero for opaque sky and shadows */
 } rs_render_settings;
 
 typedef struct rs_frame_info {
@@ -316,7 +319,7 @@ RS_API rs_status RS_CALL rs_look_set(rs_session* s, const rs_look_desc* look);
 
 /* ---- frame readback ----
  * display: look applied, sRGB-encoded RGBA8, premultiplied alpha.
- * linear:  scene-linear Rec.709 RGBA32F, no look (the EXR contract).
+ * linear:  scene-linear Rec.709 RGBA32F, associated alpha, no look (the EXR contract).
  * Both return RS_ERR_NOT_FOUND until the first frame exists.
  *
  * All read functions: `stride` is in BYTES between rows (top row first) and

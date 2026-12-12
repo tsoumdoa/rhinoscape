@@ -132,6 +132,8 @@ public static class Presets
         // make the layer swatches darker or add a time-of-day colour cast.
         if (mode == ViewMode.Line)
             return new LookData((float)userExposureEv, AutoExposure: false, View: RsViewTransform.Standard);
+        if (mode == ViewMode.Muted)
+            return new LookData((float)userExposureEv + 0.35f, Contrast: 0.9f);
         var look = preset.Look with { ExposureEv = preset.Look.ExposureEv + (float)userExposureEv };
         if (mode is ViewMode.Clay or ViewMode.Paper)
             look = look with { Grain = 0f, Vignette = 0f };

@@ -10,7 +10,7 @@ namespace Rhinoscape.App.Smoke;
 /// <summary>
 /// Headless end-to-end check: load the core, build the demo scene through the
 /// same sink the UI uses, render to N samples, read the display frame the UI
-/// would show, write a PNG and print timings. Exit codes: 0 ok, 1 failure,
+/// would show, write the export and print timings. Exit codes: 0 ok, 1 failure,
 /// 2 core DLL not found, 3 timeout.
 /// </summary>
 public static class SmokeRunner
@@ -28,6 +28,15 @@ public static class SmokeRunner
             completion.Wait(TimeSpan.FromMilliseconds(Math.Min(100, left.TotalMilliseconds)));
         }
         return true;
+    }
+
+    internal static void WriteOutput(string path, CoreSession session, rs_frame_info shown, byte[] buffer, int stride)
+    {
+        if (path.EndsWith(".exr", StringComparison.OrdinalIgnoreCase))
+            ExrWriter.Write(path, (int)shown.width, (int)shown.height,
+                ExrCapture.Read(session, shown, CancellationToken.None));
+        else
+            PngWriter.Write(path, buffer, (int)shown.width, (int)shown.height, stride);
     }
 
     public static int Run(AppOptions o, Stopwatch sinceProcessStart)
@@ -75,6 +84,7 @@ public static class SmokeRunner
             settings.width = o.Width;
             settings.height = o.Height;
             settings.mode = (RsMode)o.Mode;
+            settings.flags = o.Flags;
             settings.max_samples = o.Samples;
             settings.preview_scale = 1f;
             settings.ao_distance = 1f;
@@ -103,7 +113,7 @@ public static class SmokeRunner
                 return ExitFailure;
             }
             var stats = FrameStats.Compute(buffer, (int)shown.width, (int)shown.height, stride);
-            PngWriter.Write(o.SmokeOutput!, buffer, (int)shown.width, (int)shown.height, stride);
+            WriteOutput(o.SmokeOutput!, session, shown, buffer!, stride);
             var outPath = Path.GetFullPath(o.SmokeOutput!);
 
             Console.WriteLine($"smoke: first frame {Ms(firstMs)} after render start ({first.samples} spp, {first.width}x{first.height}, core elapsed {Ms(first.elapsed_ms)})");

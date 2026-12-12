@@ -79,13 +79,25 @@ public partial class MainWindow : Window
 
     private async Task<string?> PickExportPathAsync()
     {
+        string ext = _vm?.ExportExr == true ? "exr" : "png";
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = "Export image",
-            SuggestedFileName = $"rhinoscape-{DateTime.Now:yyyyMMdd-HHmmss}.png",
-            DefaultExtension = "png",
-            FileTypeChoices = [new FilePickerFileType("PNG image") { Patterns = ["*.png"] }],
+            SuggestedFileName = $"rhinoscape-{DateTime.Now:yyyyMMdd-HHmmss}.{ext}",
+            DefaultExtension = ext,
+            FileTypeChoices = [new FilePickerFileType(ext == "exr" ? "OpenEXR with passes" : "PNG image") { Patterns = [$"*.{ext}"] }],
         });
         return file?.TryGetLocalPath();
+    }
+
+    private void OpenNotices(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        try
+        {
+            string path = Path.Combine(AppContext.BaseDirectory, "ThirdPartyNotices", "index.txt");
+            if (!File.Exists(path)) throw new FileNotFoundException("Third-party notices are missing from this build.");
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception ex) { if (_vm != null) _vm.StatusMessage = ex.Message; }
     }
 }

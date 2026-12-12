@@ -99,14 +99,14 @@ def prepare(doc, scene):
 def start(folder):
     if folder:
         os.mkdir(path(folder))
-        System.Environment.SetEnvironmentVariable("RS_SMOKE_DIAGRAM", folder if folder in ("Clay", "Line") else None)
+        System.Environment.SetEnvironmentVariable("RS_SMOKE_DIAGRAM", folder if folder in ("Clay", "Line", "Paper", "Muted") else None)
         System.Environment.SetEnvironmentVariable("RS_SMOKE_RENDER_DIR", path(folder))
     write("start", Stopwatch.GetTimestamp())
 
 def capture(label):
     folder = env("RS_SMOKE_RENDER_DIR")
     started = int(read("start"))
-    deadline = time.time() + 35
+    deadline = time.time() + (120 if env("RS_SMOKE_DIAGRAM") else 35)
     while time.time() < deadline:
         for name in sorted(os.listdir(folder)):
             if not name.startswith("frame-") or not name.endswith(".txt"):
@@ -118,6 +118,9 @@ def capture(label):
                 continue
             with open(stem + ".json") as f:
                 row = json.loads(f.read())
+            executable = Process.GetProcessById(row["Id"]).MainModule.FileName
+            if os.path.normcase(executable) != os.path.normcase(env("RHINOSCAPE_APP_PATH")):
+                raise Exception("unexpected renderer executable")
             ms = (int(fields[1]) - started) * 1000.0 / Stopwatch.Frequency
             row.update(label=label, ms=round(ms, 2), size=fields[2], samples=int(fields[3]),
                        backend=fields[4], device=fields[5], denoise=fields[6], hits=int(fields[7]),
@@ -132,7 +135,12 @@ def execute(args):
     op, scene = args[0], args[1]
     doc = Rhino.RhinoDoc.ActiveDoc
     if op == "init":
-        log("load %s" % (Rhino.PlugIns.PlugIn.LoadPlugIn(env("RS_SMOKE_RHP")),))
+        plugin = env("RS_SMOKE_RHP")
+        result, plugin_id = Rhino.PlugIns.PlugIn.LoadPlugIn(plugin)
+        log("load %s" % result)
+        loaded = Rhino.PlugIns.PlugIn.Find(plugin_id)
+        if not loaded or os.path.normcase(loaded.GetType().Assembly.Location) != os.path.normcase(plugin):
+            raise Exception("unexpected plugin assembly")
         return
     if op == "finish":
         write("finished", "yes")

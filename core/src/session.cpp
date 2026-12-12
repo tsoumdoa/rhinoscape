@@ -3,6 +3,7 @@
 #include "look/look.h"
 #include "look/diagram.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace rs {
@@ -77,6 +78,9 @@ void rs_session::on_frame(const rs::FrameBuffers& fb, const std::shared_ptr<cons
     spare.depth.assign(fb.depth.begin(), fb.depth.end());
     spare.ao.assign(fb.ao.begin(), fb.ao.end());
     spare.object_id.assign(fb.object_id.begin(), fb.object_id.end());
+    if (!settings.shadows) std::fill(spare.ao.begin(), spare.ao.end(), 1.f);
+    if (settings.transparent && spare.albedo.size() == spare.color.size())
+        for (size_t i = 3; i < spare.albedo.size(); i += 4) spare.albedo[i] = spare.color[i];
     {
         std::lock_guard<std::mutex> lock(frame_mutex);
         std::swap(frame, spare); // no-throw; the old frame becomes next time's spare
@@ -108,10 +112,12 @@ void rs_session::ensure_display_locked() {
     // contact shading to it instead of crushing back-facing surfaces to black.
     const auto& source = line_scene && frame.albedo.size() == frame.color.size() ? frame.albedo : frame.color;
     if (source.size() >= size_t(frame.width) * frame.height * 4)
-        rs::look::apply(source.data(), frame.width, frame.height, look, display.data(), size_t(frame.width) * 4);
+        rs::look::apply(source.data(), frame.width, frame.height, look, display.data(), size_t(frame.width) * 4, 0, true);
     else
         std::memset(display.data(), 0, bytes);
     if (frame_mode == RS_MODE_LINE && line_scene) rs::diagram::line(*line_scene, frame, display);
     if (frame_mode == RS_MODE_CLAY) rs::diagram::clay(frame, display);
+    if (frame_mode == RS_MODE_PAPER) rs::diagram::paper(frame, display);
+    if (frame_mode == RS_MODE_MUTED) rs::diagram::muted(display);
     display_valid = true;
 }

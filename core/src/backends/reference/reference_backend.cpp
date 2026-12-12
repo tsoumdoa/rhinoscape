@@ -73,6 +73,7 @@ struct ReferenceBackend::World {
     std::vector<MatRec> mats; // [0] = default
     Bvh tlas;
     Environment env;
+    bool shadows = true;
     // derived environment terms
     Vec3 sun_dir{0, 0, 1}, sun_color{1, 1, 1};
     float sun_cos_half = 1, sun_one_minus_cos = 0, sun_radiance_scale = 0;
@@ -94,6 +95,7 @@ struct ReferenceBackend::World {
         return found;
     }
     bool occluded(Vec3 o, Vec3 d, float tmin, float tmax, bool photo) const {
+        if (!shadows) return false;
         const Vec3 inv = safe_inverse(d);
         return traverse(tlas, o, inv, tmin, tmax, [&](uint32_t i, float& tm) {
             const InstRec& r = inst[i];
@@ -391,6 +393,8 @@ void ReferenceBackend::run(std::function<void(const FrameBuffers&)> on_frame) {
         stats_.render_ms = 0;
     }
     if (cancel_.load()) return;
+    if (st.mode == RS_MODE_MUTED) world_->setup_environment(muted_sky());
+    world_->shadows = st.shadows;
     const World& world = *world_;
 
     const float scale = (st.preview_scale > 0 && st.preview_scale <= 1) ? st.preview_scale : 1.0f;
@@ -416,6 +420,7 @@ void ReferenceBackend::run(std::function<void(const FrameBuffers&)> on_frame) {
     fb.object_id.assign(npix, -1.0f);
     std::vector<float> acc(npix * 4, 0.0f);   // rgb + ao
     std::vector<float> acc_aux(npix * 6, 0.0f); // albedo rgb + normal xyz
+    std::vector<float> coverage(st.transparent ? npix : 0);
 
     auto trace = [&](uint32_t x, uint32_t y, uint32_t sample) {
         Rng rng((uint64_t(sample) << 32) ^ (uint64_t(y) * W + x));
@@ -428,6 +433,7 @@ void ReferenceBackend::run(std::function<void(const FrameBuffers&)> on_frame) {
         for (int depth = 0; depth < max_depth; ++depth) {
             Hit hit;
             if (!world.intersect(ray.o, ray.d, ray.tmin, ray.tmax, hit)) {
+                if (depth == 0 && st.transparent) break;
                 Vec3 bg = mode == RS_MODE_LINE ? Vec3{1, 1, 1} : world.sky(ray.d, last_specular);
                 Vec3 c = T * bg;
                 out.color += depth > 0 ? clamp_contrib(c, 32.0f) : c;
@@ -516,6 +522,7 @@ void ReferenceBackend::run(std::function<void(const FrameBuffers&)> on_frame) {
             for (uint32_t x = x0; x < x1; ++x) {
                 const size_t i = size_t(y) * W + x;
                 const PixelSample s = trace(x, y, sample);
+                if (st.transparent && s.id >= 0) coverage[i] += 1.0f;
                 float* a = &acc[i * 4];
                 a[0] += s.color.x, a[1] += s.color.y, a[2] += s.color.z, a[3] += s.ao;
                 float* b = &acc_aux[i * 6];
@@ -527,7 +534,8 @@ void ReferenceBackend::run(std::function<void(const FrameBuffers&)> on_frame) {
                 }
                 if (resolve) {
                     float* c = &fb.color[i * 4];
-                    c[0] = a[0] * inv_n, c[1] = a[1] * inv_n, c[2] = a[2] * inv_n, c[3] = 1.0f;
+                    c[0] = a[0] * inv_n, c[1] = a[1] * inv_n, c[2] = a[2] * inv_n;
+                    c[3] = st.transparent ? coverage[i] * inv_n : 1.0f;
                     fb.ao[i] = a[3] * inv_n;
                     float* al = &fb.albedo[i * 4];
                     al[0] = b[0] * inv_n, al[1] = b[1] * inv_n, al[2] = b[2] * inv_n, al[3] = 1.0f;

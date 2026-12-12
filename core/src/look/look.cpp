@@ -119,6 +119,7 @@ float log_average_luminance(const float* rgba, uint32_t width, uint32_t height, 
         const float* row = rgba + size_t(y) * stride_floats;
         for (uint32_t x = step / 2; x < width; x += step) {
             const float* p = row + size_t(x) * 4;
+            if (!(p[3] > 0)) continue;
             float l = luminance(p[0], p[1], p[2]);
             if (!std::isfinite(l)) continue;
             l = std::clamp(l, 1e-6f, 1e6f);
@@ -239,7 +240,7 @@ float contrast_curve(float v, float contrast) {
 }
 
 void apply(const float* rgba, uint32_t w, uint32_t h, const rs_look_desc& look, uint8_t* out,
-           size_t out_stride, uint32_t threads) {
+           size_t out_stride, uint32_t threads, bool associated) {
     if (!rgba || !out || w == 0 || h == 0) return;
     const float log_avg = look.auto_exposure ? log_average_luminance(rgba, w, h, size_t(w) * 4) : 0.18f;
     const float exposure = exposure_scale(look, log_avg);
@@ -262,6 +263,8 @@ void apply(const float* rgba, uint32_t w, uint32_t h, const rs_look_desc& look, 
             float g = std::isfinite(p[1]) ? p[1] : 0.0f;
             float b = std::isfinite(p[2]) ? p[2] : 0.0f;
             float a = std::isfinite(p[3]) ? std::clamp(p[3], 0.0f, 1.0f) : 1.0f;
+            // Apply the nonlinear transform to straight colour, then restore coverage.
+            if (associated && a > 0 && a < 1) { r /= a; g /= a; b /= a; }
             std::array<float, 3> c = {m[0] * r + m[1] * g + m[2] * b, m[3] * r + m[4] * g + m[5] * b,
                                       m[6] * r + m[7] * g + m[8] * b};
             if (vignette > 0) {
