@@ -1,0 +1,17 @@
+---
+# Yak manifest for the Rhino 8 plugin. packaging/build.ps1 copies it next to the
+# net48/ and net7.0/ builds of Rhinoscape.rhp and fills in the version.
+name: rhinoscape
+version: '@VERSION@'
+authors:
+- rhinoscape contributors
+description: >
+  Live-sync plugin for the rhinoscape renderer (Cycles). Commands: RhinoscapeOpen,
+  RhinoscapeStatus, RhinoscapeClose. The renderer app is installed separately with
+  rhinoscape-@VERSION@-win-x64.msi; the plugin finds it in
+  %LOCALAPPDATA%\Programs\rhinoscape without any setting.
+url: https://github.com/tsoumdoa/rhinoscape
+keywords:
+- render
+- cycles
+- diagram

@@ -1,0 +1,149 @@
+Cycles: copyright notices collected from the source files compiled into rhinoscape_core.dll
+Cycles commit c2dc903f88163ffc2aca8d7c7ff386f69d1118c2 (release/5.2, 5.2.3)
+
+Cycles is licensed under the Apache License 2.0 (LICENSE in this folder). Individual
+files carry SPDX tags. The full texts for every SPDX identifier used are in this folder
+(Apache2-license.txt, BSD-3-Clause-license.txt, MIT-license.txt, Zlib-license.txt).
+Files under the BSD-3-Clause, MIT or Zlib licences are adapted from Open Shading
+Language, OpenImageIO, Intel and other sources as their headers state.
+
+Directories scanned: src, third_party/atomic, third_party/hipew, third_party/mikktspace, third_party/sky, third_party/libc_compat
+Excluded (not compiled into our build): src/app, src/blender, src/hydra, src/test,
+src/kernel/osl, and the CUDA, OptiX, Metal and oneAPI device kernels.
+
+== Copyright holders in files tagged Apache-2.0
+   2009-2010 NVIDIA Corporation
+   2009-2011 Intel Corporation
+   2009-2012 Intel Corporation
+   2009-2021 Intel Corporation
+   2010-2022 Blender Foundation
+   2011 Morten S. Mikkelsen
+   2011-2013 Intel Corporation
+   2011-2020 Blender Authors
+   2011-2022 Blender Foundation
+   2011-2023 Blender Foundation
+   2011-2024 Blender Foundation
+   2011-2025 Blender Foundation
+   2011-2026 Blender Authors
+   2011-2026 Blender Foundation
+   2012-2021 Meta Platforms, Inc. and affiliates.
+   2012-2022 Blender Foundation
+   2014-2022 Blender Foundation
+   2017-2022 Blender Foundation
+   2017-2025 Blender Foundation
+   2018-2022 Blender Foundation
+   2019 NVIDIA Corporation
+   2019-2022 Blender Foundation
+   2020-2021 Contributors to the OpenVDB Project
+   2020-2022 Blender Foundation
+   2020-2023 Blender Authors
+   2021-2022 Blender Foundation
+   2021-2022 Intel Corporation
+   2021-2025 Blender Foundation
+   2021-2025 Intel Corporation
+   2022 Blender Authors
+   2022 Blender Foundation
+   2022-2023 Blender Authors
+   2023 Blender Authors
+   2023 Blender Foundation
+   2023-2025 Blender Authors
+   2024 Blender Foundation
+   2024-2025 Blender Authors
+   2025 Blender Foundation
+   2025 Intel Corporation
+   2025 OpenImageIO project
+   2026 Blender Authors
+   2026 Blender Foundation
+   Contributors to the OpenVDB Project
+   Copyright 2011-2022 Blender Foundation
+
+== Copyright holders in files tagged BSD-3-Clause
+   2004 NVIDIA Corporation
+   2008-2014 Larry Gritz
+   2009-2010 Sony Pictures Imageworks Inc., et al.
+   2009-2010 Sony Pictures Imageworks Inc., et al. All Rights Reserved.
+   2009-2014 Sony Pictures Imageworks Inc., et al.
+   2009-2025 Sony Pictures Imageworks Inc., et al. All Rights Reserved.
+   2011-2022 Blender Foundation
+   2011-2025 Blender Foundation
+   2012-2013 Lukas Hosek and Alexander Wilkie. All rights reserved.
+   2017 Intel Corporation
+   2018-2022 Blender Foundation
+   2020-2022 Blender Authors
+   2020-2025 Blender Authors
+
+== Copyright holders in files tagged MIT
+   2011-2025 Blender Authors
+   2022 Fernando García Liñán
+
+== Copyright holders in files tagged Zlib
+   1999, 2002 Aladdin Enterprises. All rights reserved.
+
+== Files tagged BSD-3-Clause (25)
+   src/kernel/camera/projection.h
+   src/kernel/closure/bsdf_ashikhmin_velvet.h
+   src/kernel/closure/bsdf_burley.h
+   src/kernel/closure/bsdf_diffuse.h
+   src/kernel/closure/bsdf_diffuse_ramp.h
+   src/kernel/closure/bsdf_hair.h
+   src/kernel/closure/bsdf_microfacet.h
+   src/kernel/closure/bsdf_phong_ramp.h
+   src/kernel/closure/bsdf_toon.h
+   src/kernel/closure/bsdf_transparent.h
+   src/kernel/closure/bsdf_util.h
+   src/kernel/closure/emissive.h
+   src/kernel/sample/mapping.h
+   src/kernel/sample/mis.h
+   src/kernel/svm/blackbody.h
+   src/kernel/svm/noise.h
+   src/kernel/svm/wavelength.h
+   src/kernel/svm/wireframe.h
+   src/util/math_fast.h
+   src/util/types_float8.h
+   third_party/sky/include/sky_hosek.h
+   third_party/sky/include/sky_nishita.h
+   third_party/sky/source/sky_hosek.cpp
+   third_party/sky/source/sky_hosek_data.h
+   third_party/sky/source/sky_math.h
+
+== Files tagged MIT (1)
+   third_party/sky/source/sky_multiple_scattering.cpp
+
+== Files tagged Zlib (2)
+   src/util/md5.cpp
+   src/util/md5.h
+
+== third_party/atomic (atomic_ops.h and intern/*.h), no SPDX tags
+   Notice reproduced verbatim from the file header:
+
+   Original code from jemalloc with this license:
+
+   Copyright (C) 2002-2013 Jason Evans <jasone@canonware.com>.
+   All rights reserved.
+   Copyright (C) 2007-2012 Mozilla Foundation.  All rights reserved.
+   Copyright (C) 2009-2013 Facebook, Inc.  All rights reserved.
+
+   Redistribution and use in source and binary forms, with or without
+   modification, are permitted provided that the following conditions are met:
+   1. Redistributions of source code must retain the above copyright notice(s),
+   this list of conditions and the following disclaimer.
+   2. Redistributions in binary form must reproduce the above copyright notice(s),
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDER(S) ``AS IS'' AND ANY EXPRESS
+   OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+   MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO
+   EVENT SHALL THE COPYRIGHT HOLDER(S) BE LIABLE FOR ANY DIRECT, INDIRECT,
+   INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+   LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+   PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+   LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE
+   OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+   ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+
+   The same headers also contain a 'GPL LICENSE BLOCK' (GNU GPL v2 or later,
+   'The Original Code is Copyright (C) 2016 Blender Foundation'). See the gap note
+   about third_party/atomic in notices/index.txt.

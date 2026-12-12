@@ -451,7 +451,7 @@ public class AppLocatorTests : IDisposable
     {
         var plugin = Path.Combine(_root, "somewhere");
         Directory.CreateDirectory(plugin);
-        var r = AppLocator.Resolve(Path.Combine(_root, "missing.exe"), plugin);
+        var r = AppLocator.Resolve(Path.Combine(_root, "missing.exe"), plugin, localAppData: null);
         Assert.False(r.Found);
         Assert.Equal("none", r.Source);
         Assert.True(r.Tried.Count >= 3);
