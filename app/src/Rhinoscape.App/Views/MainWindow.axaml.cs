@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Styling;
 using Rhinoscape.App.Rendering;
 using Rhinoscape.App.ViewModels;
 
@@ -14,9 +15,16 @@ public partial class MainWindow : Window
     private Point? _lastPointer;
     private MainViewModel? _vm;
 
-    public MainWindow()
+    private readonly ThemePreference _theme;
+
+    public MainWindow() : this(ThemePreference.Local) { }
+
+    internal MainWindow(ThemePreference theme)
     {
+        _theme = theme;
         InitializeComponent();
+        UpdateThemeLabel();
+        SizeChanged += (_, _) => ArrangePanels();
 
         Viewport.SizeChanged += (_, e) => _vm?.ViewportResized(e.NewSize.Width, e.NewSize.Height);
         Viewport.PointerPressed += OnPointerPressed;
@@ -41,6 +49,7 @@ public partial class MainWindow : Window
         _vm.PickExportPath = PickExportPathAsync;
         UpdateSyncDot();
         UpdateCursor();
+        ArrangePanels();
         if (Viewport.Bounds.Width > 0) _vm.ViewportResized(Viewport.Bounds.Width, Viewport.Bounds.Height);
     }
 
@@ -48,6 +57,67 @@ public partial class MainWindow : Window
     {
         if (e.PropertyName == nameof(MainViewModel.SyncStatus)) UpdateSyncDot();
         if (e.PropertyName == nameof(MainViewModel.CanNavigate)) UpdateCursor();
+        if (e.PropertyName is nameof(MainViewModel.IsAdvancedOpen) or nameof(MainViewModel.IsMaterialsOpen))
+            ArrangePanels();
+    }
+
+    private bool _lookHidden;
+
+    private void ArrangePanels()
+    {
+        var width = Bounds.Width > 0 ? Bounds.Width : Width;
+        Classes.Set("compact", width < 900);
+        Inspector.IsVisible = _vm is { IsAdvancedOpen: true } or { IsMaterialsOpen: true };
+        LookPanel.IsVisible = !_lookHidden && !(width < 960 && Inspector.IsVisible);
+        PanelToggle.IsChecked = !LookPanel.IsVisible;
+        Avalonia.Automation.AutomationProperties.SetName(PanelToggle,
+            LookPanel.IsVisible ? "Hide look panel" : "Show look panel");
+    }
+
+    private void TogglePanel(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        _lookHidden = LookPanel.IsVisible;
+        if (!_lookHidden && Bounds.Width < 960 && Inspector.IsVisible) DismissDrawer();
+        ArrangePanels();
+    }
+
+    private void CloseDrawer(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => DismissDrawer();
+
+    private void DismissDrawer()
+    {
+        if (_vm == null) return;
+        if (_vm.IsMaterialsOpen) MaterialsButton.Focus();
+        if (_vm.IsAdvancedOpen) AdvancedButton.Focus();
+        _vm.IsMaterialsOpen = false;
+        _vm.IsAdvancedOpen = false;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Handled || e.Key != Key.Escape || !Inspector.IsVisible) return;
+        DismissDrawer();
+        e.Handled = true;
+    }
+
+    private void UpdateThemeLabel()
+    {
+        bool dark = Application.Current!.RequestedThemeVariant == ThemeVariant.Dark;
+        ThemeLabel.Text = dark ? "Light" : "Dark";
+        var hint = dark ? "Switch to light theme" : "Switch to dark theme";
+        ToolTip.SetTip(ThemeSwitch, hint);
+        Avalonia.Automation.AutomationProperties.SetName(ThemeSwitch, hint);
+    }
+
+    private void SwitchTheme(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        var app = Application.Current!;
+        var next = app.RequestedThemeVariant == ThemeVariant.Dark ? ThemeVariant.Light : ThemeVariant.Dark;
+        app.RequestedThemeVariant = next;
+        UpdateThemeLabel();
+        UpdateSyncDot();
+        if (!_theme.Save(next) && _vm != null)
+            _vm.StatusMessage = "Theme changed for this session. Could not save the preference.";
     }
 
     private static readonly Cursor MoveCursor = new(StandardCursorType.SizeAll);
@@ -57,8 +127,8 @@ public partial class MainWindow : Window
     {
         SyncDot.Fill = _vm?.SyncStatus switch
         {
-            SyncStatus.Connected => new SolidColorBrush(Color.Parse("#6FBF73")),
-            SyncStatus.Demo => new SolidColorBrush(Color.Parse("#C9B48A")),
+            SyncStatus.Connected => new SolidColorBrush(Color.Parse(ActualThemeVariant == ThemeVariant.Dark ? "#89C6A0" : "#357756")),
+            SyncStatus.Demo => new SolidColorBrush(Color.Parse(ActualThemeVariant == ThemeVariant.Dark ? "#DCBD79" : "#977326")),
             SyncStatus.Connecting => new SolidColorBrush(Color.Parse("#8A8D93")),
             _ => new SolidColorBrush(Color.Parse("#B85C5C")),
         };

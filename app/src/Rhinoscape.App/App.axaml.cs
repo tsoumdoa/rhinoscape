@@ -19,7 +19,11 @@ public partial class App : Application
     private RenderController? _renderer;
     private SceneClient? _client;
 
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+        RequestedThemeVariant = ThemePreference.Local.Read();
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {

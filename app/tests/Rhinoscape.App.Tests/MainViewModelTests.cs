@@ -9,7 +9,7 @@ namespace Rhinoscape.App.Tests;
 
 public class MainViewModelTests
 {
-    private sealed class FakeHost : IRenderHost
+    internal sealed class FakeHost : IRenderHost
     {
         public List<EnvironmentData> Environments { get; } = [];
         public List<LookData> Looks { get; } = [];

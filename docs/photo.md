@@ -18,9 +18,22 @@ package hashes and the outstanding Raytraced comparison.
    save the preview, render a larger PNG or write [multi-channel EXR](v0.md).
    The preview is progressively denoised. A larger export renders at its own size.
 
+## Workspace
+
+The top toolbar contains the five render modes, Materials, Advanced and
+Export. The panel button beside the Rhinoscape mark hides the look controls
+for a larger preview. On narrow windows the inspector temporarily takes
+their place. Escape closes the inspector.
+
+The bottom strip shows connection status, sample count, image size and
+camera lock. Choose **Dark** or **Light** at the right edge to switch themes.
+The first launch uses light. The app remembers the preference on this
+computer, independently of Rhino documents and named views. Switching themes
+keeps the render settings and exported pixels unchanged.
+
 ## Edit the model
 
-- Open **Materials** in the bottom bar for the [32 library materials](library.md).
+- Open **Materials** in the top toolbar for the [32 library materials](library.md).
   Apply to the Rhino selection or choose a layer by full path. You can also
   drag a swatch onto a layer. The plugin writes PBR materials to the
   document in an undo record. Save the document in Rhino to retain them. Keep

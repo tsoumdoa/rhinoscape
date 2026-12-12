@@ -24,7 +24,8 @@ verified work from targets for other hosts, GPUs and distribution.
    The standalone demo has its own orbit, pan and zoom controls.
 5. Use **Materials** to edit a Rhino selection or layer. Use **Advanced** for
    named-view settings, lighting options, layer ghosting, sample limits,
-   preview scale and device information. Both drawers start closed.
+   preview scale and device information. Both drawers start closed. The [workspace](photo.md#workspace) keeps
+   status and sampling information outside the render in both themes.
 6. **Export** saves the displayed PNG or renders at a chosen width while
    preserving proportions. OpenEXR exports include linear and display colour,
    depth, object ID, normals, albedo and AO. Interrupted writes preserve the

@@ -127,9 +127,10 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty] private SyncStatus _syncStatus;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate))] private bool _cameraLocked;
-    [ObservableProperty] private string? _statusMessage;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasNotice))] private string? _statusMessage;
+    public bool HasNotice => Frame != null && !string.IsNullOrWhiteSpace(StatusMessage);
     [ObservableProperty] private string _sampleText = "";
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanUseFrame))] private IImage? _frame;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanUseFrame), nameof(HasNotice))] private IImage? _frame;
     private const string WaitingForPreview = "Rendering the first preview…";
     private bool _hasSnapshot;
     private long _syncGeneration;

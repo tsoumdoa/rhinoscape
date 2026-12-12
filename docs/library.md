@@ -6,7 +6,7 @@ and save the .3dm in Rhino to keep it.
 
 ## Using it
 
-Open **Materials** in the bottom bar of a connected session.
+Open **Materials** in the top toolbar of a connected session.
 
 - Pick a category or *All*, then a swatch. The details line shows the tile size
   and the source.

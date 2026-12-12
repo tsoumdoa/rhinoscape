@@ -6,50 +6,54 @@
              x:DataType="vm:MaterialLibraryViewModel">
   <!-- Design doc F8: curated CC0 materials, applied to Rhino as PBR materials. -->
   <StackPanel>
-    <Grid ColumnDefinitions="*,Auto">
-      <TextBlock Classes="caption" Text="Materials" FontSize="12" Foreground="White" />
+    <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+      <TextBlock Classes="label" Text="COLLECTION" />
       <ComboBox Grid.Column="1" AutomationProperties.Name="Material category" ItemsSource="{Binding Categories}" SelectedItem="{Binding SelectedCategory}"
-                FontSize="11" MinHeight="0" Padding="8,2" Margin="0,10,0,4" VerticalAlignment="Bottom"
+                Width="132"
                 IsVisible="{Binding IsAvailable}" ToolTip.Tip="Filter by category" />
     </Grid>
 
-    <ListBox x:Name="Swatches" AutomationProperties.Name="Material swatches" Classes="tiles" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedMaterial}"
-             IsVisible="{Binding IsAvailable}" MaxHeight="292">
+    <ListBox x:Name="Swatches" AutomationProperties.Name="Material swatches" Classes="swatches" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedMaterial}"
+             IsVisible="{Binding IsAvailable}" MaxHeight="300">
       <ListBox.ItemsPanel>
         <ItemsPanelTemplate><UniformGrid Columns="3" /></ItemsPanelTemplate>
       </ListBox.ItemsPanel>
       <ListBox.ItemTemplate>
         <DataTemplate x:DataType="vm:MaterialItem">
           <StackPanel Spacing="3" ToolTip.Tip="{Binding ToolTip}" Background="Transparent">
-            <Border Height="56" CornerRadius="4" ClipToBounds="True" Background="{Binding Fallback}">
+            <Border Height="54" ClipToBounds="True" Background="{Binding Fallback}">
               <Image Source="{Binding Swatch}" Stretch="UniformToFill" />
             </Border>
-            <TextBlock Text="{Binding Name}" FontSize="10" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{Binding Name}" FontSize="11" TextTrimming="CharacterEllipsis" />
           </StackPanel>
         </DataTemplate>
       </ListBox.ItemTemplate>
     </ListBox>
 
     <TextBlock Text="{Binding SelectedDetails}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0" IsVisible="{Binding IsAvailable}" />
-    <TextBlock Text="{Binding SelectedSource}" FontSize="10" TextWrapping="Wrap" Foreground="{StaticResource RsMutedTextBrush}"
+    <TextBlock Text="{Binding SelectedSource}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource RsMuted}"
                IsVisible="{Binding IsAvailable}" />
 
-    <Button Content="{Binding SelectionButtonText}" Command="{Binding ApplyToSelectionCommand}" Margin="0,8,0,0"
+    <Button Classes="primary" Content="{Binding SelectionButtonText}" Command="{Binding ApplyToSelectionCommand}" Margin="0,8,0,0"
             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" IsVisible="{Binding IsAvailable}"
             ToolTip.Tip="Assign the material to the objects selected in Rhino (undo in Rhino)" />
 
-    <TextBlock Classes="caption" Text="Layers · drop a swatch or select a layer" IsVisible="{Binding IsAvailable}" />
+    <TextBlock Classes="label" Text="LAYERS" Margin="0,18,0,6" IsVisible="{Binding IsAvailable}" />
     <ListBox x:Name="LayerList" AutomationProperties.Name="Rhino layers" ItemsSource="{Binding Layers}" SelectedItem="{Binding SelectedLayer}"
              MaxHeight="150" IsVisible="{Binding IsAvailable}" Background="Transparent"
              DragDrop.AllowDrop="True">
       <ListBox.Styles>
         <Style Selector="ListBoxItem">
           <Setter Property="Padding" Value="6,2" />
-          <Setter Property="MinHeight" Value="0" />
+          <Setter Property="MinHeight" Value="26" />
           <Setter Property="FontSize" Value="11" />
         </Style>
-        <Style Selector="ListBoxItem.droptarget /template/ ContentPresenter">
-          <Setter Property="Background" Value="#4A4537" />
+        <Style Selector="ListBoxItem.droptarget">
+          <Setter Property="Background" Value="{DynamicResource RsWash}" />
+          <Setter Property="Foreground" Value="{DynamicResource RsInk}" />
+          <Setter Property="BorderBrush" Value="{DynamicResource RsInk}" />
+          <Setter Property="BorderThickness" Value="2" />
+          <Setter Property="Padding" Value="4,0" />
         </Style>
       </ListBox.Styles>
       <ListBox.ItemTemplate>
@@ -58,15 +62,14 @@
         </DataTemplate>
       </ListBox.ItemTemplate>
     </ListBox>
-    <TextBlock Text="{Binding SelectedLayer.FullPath}" TextWrapping="Wrap" FontSize="12"
+    <TextBlock Text="{Binding SelectedLayer.FullPath}" TextWrapping="Wrap" Classes="data" Margin="0,8,0,0"
                IsVisible="{Binding SelectedLayer, Converter={x:Static ObjectConverters.IsNotNull}}" />
-    <Button Classes="flat" Content="Apply to layer" Command="{Binding ApplyToLayerCommand}" HorizontalAlignment="Stretch"
+    <Button Content="Apply to layer" Margin="0,6,0,0" Command="{Binding ApplyToLayerCommand}" HorizontalAlignment="Stretch"
             HorizontalContentAlignment="Center" IsVisible="{Binding IsAvailable}"
             ToolTip.Tip="Set the layer's material; objects using their layer's material follow it" />
 
-    <TextBlock Text="{Binding Hint}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0"
-               Foreground="{StaticResource RsMutedTextBrush}" IsVisible="{Binding IsAvailable}" />
+    <TextBlock Classes="hint" Text="{Binding Hint}" Margin="0,12,0,0" IsVisible="{Binding IsAvailable}" />
     <TextBlock Text="{Binding Status}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"
-               Foreground="{StaticResource RsAccentBrush}" IsVisible="{Binding Status, Converter={x:Static ObjectConverters.IsNotNull}}" />
+               Foreground="{DynamicResource RsInk}" IsVisible="{Binding Status, Converter={x:Static ObjectConverters.IsNotNull}}" />
   </StackPanel>
 </UserControl>
