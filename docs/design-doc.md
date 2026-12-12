@@ -227,6 +227,8 @@ Each gate's condition must be true to pass. "Preferred over Raytraced" means tha
 
 The [v0 implementation notes](v0.md) cover the four diagram modes, PNG and EXR export, Windows packages, measured performance and remaining release work.
 
+The [private 0.1.0 candidate](photo.md) adds the Photo workflow, material assignment and settings per view. The public release and human comparison gates remain open.
+
 **M0 checklist**
 
 **Go, 12 December 2026.** The [initial audit](implementation-audit.md) and

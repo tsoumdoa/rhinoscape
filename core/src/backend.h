@@ -35,6 +35,18 @@ struct Instance {
     bool cast_shadows = true;
 };
 
+// One image bound to one material channel (rs_texture_desc, validated).
+struct Texture {
+    uint32_t slot = RS_TEX_BASE_COLOR; // rs_texture_slot, < RS_TEX_SLOT_COUNT
+    std::string path;                  // UTF-8, non-empty
+    float amount = 1;
+    uint32_t flags = 0;                // RS_TEXF_*
+    uint32_t projection = RS_TEXPROJ_UV;
+    std::array<float, 12> transform{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}; // row-major 3x4
+    float box_blend = 0;
+    bool operator==(const Texture&) const = default;
+};
+
 struct Material {
     std::array<float, 3> base_color{0.8f, 0.8f, 0.8f};
     float metallic = 0, roughness = 0.5f, specular = 0.5f;
@@ -42,12 +54,23 @@ struct Material {
     std::array<float, 3> emission_color{0, 0, 0};
     float emission_strength = 0;
     bool thin_walled = false;
-    std::string base_color_texture;
+    std::string base_color_texture; // folded into `textures` by the API layer
+    // API 0.5 (see rs_material_desc).
+    float specular_tint = 0, anisotropic = 0, anisotropic_rotation = 0;
+    float sheen = 0, sheen_tint = 0, clearcoat = 0, clearcoat_roughness = 0;
+    float subsurface = 0;
+    std::array<float, 3> subsurface_color{0, 0, 0}; // all zero = base colour
+    float subsurface_radius = 0.01f;                // metres
+    float displacement_scale = 0, displacement_midlevel = 0;
+    uint32_t displacement_method = RS_DISPLACE_BUMP;
+    std::vector<Texture> textures;
+    bool operator==(const Material&) const = default;
 };
 
 struct Layer {
     std::array<float, 3> color{0.8f, 0.8f, 0.8f};
     bool visible = true;
+    bool glazing = false, ghost = false;
 };
 
 struct Camera {
@@ -56,6 +79,15 @@ struct Camera {
     double fov_y_deg = 40, ortho_height = 10;
     std::array<double, 2> lens_shift{0, 0};
     double near_clip = 0.01, far_clip = 1e5;
+};
+
+struct Lamp {
+    uint32_t kind = 0;
+    std::array<float, 3> color{};
+    std::array<double, 3> location{}, direction{}, u{}, v{};
+    float power = 0, angle = 0, smooth = 0;
+    bool shadows = true;
+    bool operator==(const Lamp&) const = default;
 };
 
 struct Environment {
@@ -67,6 +99,10 @@ struct Environment {
     std::string hdri_path;
     float hdri_rotation_deg = 0;
     bool ground_shadow_catcher = false;
+    uint32_t ground_mode = 0;
+    double ground_elevation = 0;
+    std::vector<Lamp> lights;
+    bool operator==(const Environment&) const = default;
 };
 
 // Muted retains materials but uses a diffuse overcast sky for every preset.
@@ -102,6 +138,7 @@ struct RenderSettings {
     float ao_distance = 1.0f;
     bool transparent = false;
     bool shadows = true;
+    bool lamps = true, portals = true, ground = false;
 };
 
 // Linear output of one progressive step. Buffers are width*height*channels,

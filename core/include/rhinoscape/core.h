@@ -56,7 +56,7 @@ extern "C" {
 
 /* Bumped on any breaking ABI change. Minor = additive. */
 #define RS_API_VERSION_MAJOR 0
-#define RS_API_VERSION_MINOR 4
+#define RS_API_VERSION_MINOR 5
 
 typedef struct rs_session rs_session;
 
@@ -166,6 +166,70 @@ typedef struct rs_instance_desc {
     int32_t cast_shadows;
 } rs_instance_desc;
 
+/* API 0.5: material texture channels (rs_texture_desc.slot). See docs/materials.md.
+ * Colour slots blend the image colour over the material colour by amount.
+ * Value slots blend the image luminance (or alpha, RS_TEXF_ALPHA_CHANNEL)
+ * over the scalar by amount. Bump and normal slots use amount as strength. */
+typedef enum rs_texture_slot {
+    RS_TEX_BASE_COLOR = 0,           /* colour, over base_color */
+    RS_TEX_METALLIC = 1,
+    RS_TEX_ROUGHNESS = 2,
+    RS_TEX_SPECULAR = 3,
+    RS_TEX_SPECULAR_TINT = 4,
+    RS_TEX_TRANSMISSION = 5,
+    RS_TEX_ALPHA = 6,                /* 1 = opaque, 0 = cut out */
+    RS_TEX_EMISSION = 7,             /* colour, over emission_color */
+    RS_TEX_BUMP = 8,                 /* height map; RS_TEXF_NORMAL_MAP: tangent-space normal map */
+    RS_TEX_NORMAL = 9,               /* tangent-space normal map */
+    RS_TEX_DISPLACEMENT = 10,        /* height map, see displacement_* */
+    RS_TEX_CLEARCOAT = 11,
+    RS_TEX_CLEARCOAT_ROUGHNESS = 12,
+    RS_TEX_CLEARCOAT_BUMP = 13,      /* coat height map; RS_TEXF_NORMAL_MAP: normal map */
+    RS_TEX_SHEEN = 14,
+    RS_TEX_SHEEN_TINT = 15,
+    RS_TEX_SUBSURFACE = 16,
+    RS_TEX_SUBSURFACE_COLOR = 17,    /* colour, over subsurface_color */
+    RS_TEX_ANISOTROPIC = 18,
+    RS_TEX_ANISOTROPIC_ROTATION = 19,
+    RS_TEX_SLOT_COUNT = 20           /* unknown slots are ignored */
+} rs_texture_slot;
+
+enum {
+    RS_TEXF_INVERT = 1u,             /* value slots: 1 - value */
+    RS_TEXF_ALPHA_CHANNEL = 2u,      /* value slots: the image's alpha instead of its luminance */
+    RS_TEXF_LINEAR = 4u,             /* colour slots: pixels are scene-linear (default: 8/16-bit
+                                      * integer images are sRGB, float images linear) */
+    RS_TEXF_CLAMP = 8u,              /* no tiling; outside 0..1 the texture has no effect */
+    RS_TEXF_NORMAL_MAP = 16u,        /* RS_TEX_BUMP / RS_TEX_CLEARCOAT_BUMP hold a normal map */
+    RS_TEXF_NORMAL_DIRECTX = 32u,    /* normal maps with green pointing down (default OpenGL) */
+    RS_TEXF_CLOSEST = 64u            /* nearest-pixel filtering instead of linear */
+};
+
+typedef enum rs_texture_projection {
+    RS_TEXPROJ_UV = 0,               /* the mesh uvs (rs_mesh_desc.uvs) */
+    RS_TEXPROJ_WORLD_PLANAR = 1,     /* world position in metres; image x, y after the transform */
+    RS_TEXPROJ_WORLD_BOX = 2         /* world position, projected along the dominant normal axis */
+} rs_texture_projection;
+
+/* API 0.5. One image applied to one material channel. */
+typedef struct rs_texture_desc {
+    uint32_t struct_size;            /* also the array stride, see rs_material_desc.textures */
+    uint32_t slot;                   /* rs_texture_slot */
+    const char* path;                /* UTF-8 image path; NULL, empty or missing files are skipped */
+    float amount;                    /* 0..1 blend weight; bump/normal/coat bump: strength */
+    uint32_t flags;                  /* RS_TEXF_* */
+    uint32_t projection;             /* rs_texture_projection; unknown values use RS_TEXPROJ_UV */
+    float transform[12];             /* row-major 3x4 affine from (u, v, 0, 1), or from the world
+                                      * position in metres, to image coordinates (repeat, offset,
+                                      * rotation). All zero = identity. */
+    float box_blend;                 /* RS_TEXPROJ_WORLD_BOX: 0 hard seams .. 1 soft */
+} rs_texture_desc;
+
+typedef enum rs_displacement_method {
+    RS_DISPLACE_BUMP = 0,            /* shading only (default; works on any mesh density) */
+    RS_DISPLACE_TRUE = 1             /* move vertices along the normal, plus bump for detail */
+} rs_displacement_method;
+
 typedef struct rs_material_desc {
     uint32_t struct_size;
     float base_color[3];          /* linear Rec.709 */
@@ -178,13 +242,33 @@ typedef struct rs_material_desc {
     float emission_color[3];
     float emission_strength;
     int32_t thin_walled;          /* single-surface glass */
-    const char* base_color_texture; /* UTF-8 path, nullable; M0 may ignore */
+    const char* base_color_texture; /* UTF-8 path, nullable; same as an RS_TEX_BASE_COLOR texture
+                                     * with amount 1, used only if `textures` has none */
+    /* API 0.5. Read only when struct_size covers them; older callers get the
+     * defaults in brackets. Values are clamped to their ranges. */
+    float specular_tint;          /* 0..1, tints the dielectric reflection towards base_color [0] */
+    float anisotropic;            /* 0..1 [0] */
+    float anisotropic_rotation;   /* 0..1 of a full turn [0] */
+    float sheen;                  /* 0..1 cloth sheen [0] */
+    float sheen_tint;             /* 0..1, white .. base_color [0] */
+    float clearcoat;              /* 0..1 lacquer layer, IOR 1.5 [0] */
+    float clearcoat_roughness;    /* 0..1 [0] */
+    float subsurface;             /* 0..1 [0] */
+    float subsurface_color[3];    /* linear scattering colour; all zero = base_color [0] */
+    float subsurface_radius;      /* mean free path in metres; <= 0 uses 0.01 [0] */
+    float displacement_scale;     /* metres for an image value of 1 above midlevel; 0 = off [0] */
+    float displacement_midlevel;  /* image value of zero displacement [0] */
+    uint32_t displacement_method; /* rs_displacement_method [RS_DISPLACE_BUMP] */
+    uint32_t texture_count;       /* at most 64 [0] */
+    const rs_texture_desc* textures; /* texture_count records, stride textures[0].struct_size;
+                                      * copied by rs_material_set */
 } rs_material_desc;
 
 typedef struct rs_layer_desc {
     uint32_t struct_size;
     float color[3];               /* linear; used by RS_MODE_LINE fills */
     int32_t visible;
+    uint32_t flags;               /* API 0.5: bit 0 glazing, bit 1 ghost as glass */
 } rs_layer_desc;
 
 typedef struct rs_camera_desc {
@@ -203,6 +287,16 @@ typedef struct rs_camera_desc {
     double far_clip;
 } rs_camera_desc;
 
+/* Positions and full edge vectors in metres. Direction points into the scene.
+ * Rectangular lights are centred, and spot_angle is the full cone in radians. */
+typedef struct rs_light_desc {
+    uint32_t kind; /* 0 point, 1 spot, 2 rectangle, 3 linear, 4 directional */
+    float color[3];
+    double location[3], direction[3], u[3], v[3];
+    float power, spot_angle, smooth;
+    int32_t cast_shadows;
+} rs_light_desc;
+
 typedef struct rs_environment_desc {
     uint32_t struct_size;
     rs_env_kind kind;
@@ -214,6 +308,11 @@ typedef struct rs_environment_desc {
     const char* hdri_path;        /* UTF-8, RS_ENV_HDRI */
     float hdri_rotation_deg;
     int32_t ground_shadow_catcher;
+    /* API 0.5. rs_environment_set copies the array before returning. */
+    const rs_light_desc* lights;
+    uint32_t light_count;
+    uint32_t ground_mode; /* 0 off, 1 fixed, 2 automatic */
+    double ground_elevation;
 } rs_environment_desc;
 
 typedef struct rs_look_desc {
@@ -229,9 +328,21 @@ typedef struct rs_look_desc {
     float saturation;             /* 1 = neutral */
     float grain;                  /* 0..1 */
     float vignette;               /* 0..1 */
+    /* API 0.5 (appended; a caller passing the 0.4 struct_size, 36, gets 0 for
+     * all of them, i.e. no haze and no glare). See docs/look.md. */
+    float haze;                   /* 0..1 aerial haze from the depth pass: the share of
+                                   * the haze colour at the horizon. 0 = off */
+    float haze_distance;          /* world units over which haze builds up (63%); 0 = auto:
+                                   * clear at the nearest geometry, 3/4 of `haze` at the
+                                   * far end of the frame, whatever the model's scale */
+    float haze_color[3];          /* linear Rec.709 tint, only its hue counts: brightness
+                                   * follows the visible sky (else the metered scene).
+                                   * 0,0,0 = the colour of the visible sky */
+    float glare;                  /* 0..1 soft glow around highlights. 0 = off */
 } rs_look_desc;
 
-enum { RS_RENDER_TRANSPARENT = 1u, RS_RENDER_NO_SHADOWS = 2u };
+enum { RS_RENDER_TRANSPARENT = 1u, RS_RENDER_NO_SHADOWS = 2u, RS_RENDER_NO_LAMPS = 4u,
+       RS_RENDER_NO_PORTALS = 8u, RS_RENDER_GROUND = 16u };
 
 typedef struct rs_render_settings {
     uint32_t struct_size;
@@ -314,7 +425,10 @@ typedef struct rs_render_status {
 RS_API rs_status RS_CALL rs_render_get_status(rs_session* s, rs_render_status* out);
 
 /* Look changes never restart rendering: they re-run the look stage only, on
- * the last linear frame, then fire the frame callback (if a frame exists). */
+ * the last linear frame, then fire the frame callback (if a frame exists).
+ * struct_size may be the API 0.4 size (36): the fields added later are 0.
+ * Haze and glare change only the display image, never the linear readback,
+ * and are not applied in RS_MODE_LINE (its fills are unlit layer colours). */
 RS_API rs_status RS_CALL rs_look_set(rs_session* s, const rs_look_desc* look);
 
 /* ---- frame readback ----

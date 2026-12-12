@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory)][string]$House,
     [string]$Tower,
     [string]$PackageVerificationDir,
-    [ValidateSet('interior','exterior','section','sync','all','diagrams','sun')][string]$Case = 'all',
+    [ValidateSet('interior','exterior','section','sync','all','diagrams','sun','lamps','photos')][string]$Case = 'all',
     [string]$Rhino = 'C:\Program Files\Rhino 8\System\Rhino.exe'
 )
 $ErrorActionPreference = 'Stop'
@@ -39,6 +39,7 @@ $environment = @{
     RS_M0_DIR = $work
     RS_SMOKE_RHP = $plugin
     RS_SMOKE_SUN = if ($Case -eq 'sun') { '1' } else { '0' }
+    RS_SMOKE_LAMPS = if ($Case -eq 'lamps') { '1' } else { '0' }
     RHINOSCAPE_APP_PATH = $exe
     RHINOSCAPE_CORE_DIR = "$work\app"
 }
@@ -66,6 +67,8 @@ $fixtures = switch ($Case) {
     'sync' { 'exterior','interior' }
     'diagrams' { 'section' }
     'sun' { 'section' }
+    'lamps' { 'interior' }
+    'photos' { 'facade','room' }
     default { $Case }
 }
 foreach ($kind in $fixtures) {
@@ -73,7 +76,20 @@ foreach ($kind in $fixtures) {
     Add-RhinoCommand "_-Open $work\$inputFile.3dm"
     Add-Step "prepare $kind"
 }
-if ($Case -eq 'sun') {
+if ($Case -eq 'photos') {
+    foreach ($preset in 'morning-sun','golden-hour','overcast-soft','gallery-white','dusk-interior') {
+        $kind = if ($preset -in 'gallery-white','dusk-interior') { 'room' } else { 'facade' }
+        Add-Load $kind $kind $preset
+        Add-RhinoCommand '_RhinoscapeClose'
+    }
+} elseif ($Case -eq 'lamps') {
+    Add-Load interior interior unlit
+    foreach ($label in 'warm','blue','off') {
+        Add-Step "lamp $label"
+        Add-Update $label
+    }
+    Add-RhinoCommand '_RhinoscapeClose'
+} elseif ($Case -eq 'sun') {
     Add-Load section section morning
     foreach ($label in 'evening','dim','disabled','restored') {
         Add-Step "sun $label"

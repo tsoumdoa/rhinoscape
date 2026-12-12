@@ -1,17 +1,28 @@
-// Look pipeline implementation.
+// Look pipeline implementation. See docs/look.md for the stages and tuning.
 //
-// AgX view transform: written for rhinoscape (MIT) from published math only.
-//  - Structure (inset matrix -> log2 encoding over a fixed EV range around
-//    middle grey -> per-channel sigmoid -> outset matrix -> 2.2 power) follows
-//    Troy Sobotka's AgX as described publicly and in Benjamin Wrensch,
-//    "Minimal AgX Implementation" (iolite-engine.com, 2023).
-//  - The inset matrix coefficients are the published AgX inset values quoted
-//    in that article. The outset matrix is simply the inverse of the inset.
-//  - The sigmoid is our own closed-form construction (see agx_curve): two
-//    power-hyperbolic halves meeting at the middle-grey pivot with a shared
-//    slope, scaled analytically so the curve passes through (0,0) and (1,1).
-//    It does not reproduce Blender's AgX LUT exactly.
-//  No code from Blender (GPL) or its OCIO configuration was used.
+// AgX view transform: written for rhinoscape (MIT) from the published
+// description of the image formation used by Blender's "AgX" view (Blender
+// 4.0 and later), so that a render looks the same here as in Blender:
+//  - AgX by Troy Sobotka (github.com/sobotka/AgX); the version shipped in
+//    Blender by Zijun Eary Zhou, Mark Faderbauer and Sakari Kapanen
+//    (github.com/EaryChow/AgX). The sigmoid is Jed Smith's tunable sigmoid.
+//  - Formation in Rec.2020: lower guard rail (negative-value offset with
+//    luminance compensation) -> inset matrix (primaries rotated and pulled
+//    towards white) -> log2 over -10..+6.5 stops around 0.18 -> sigmoid
+//    (pivot at middle grey, slope 2.4, toe/shoulder power 1.5) -> power 2.4
+//    -> 40% of the pre-formation HSV hue restored -> outset matrix -> Rec.709
+//    -> sRGB lower guard rail -> clip. The display encodes that with the
+//    sRGB OETF.
+//  - Blender applies the formation as a 57^3 3D LUT addressed by a log2
+//    encoding (-10..+15 stops around 0.18) of FilmLight E-Gamut, with
+//    tetrahedral interpolation of values encoded with a 2.4 power. agx()
+//    builds the same LUT from our own formation at first use, so it also
+//    reproduces the LUT's interpolation. Against Blender 5.2's OCIO output
+//    the mean error is about 1e-4 and 99% of colours are within 1/255
+//    (core/tests/agx_blender_reference.py measures it).
+//  Only numeric parameters (matrices, primaries, luminance weights, ranges)
+//  were taken from the published configuration; no code or LUT data from
+//  Blender (GPL) or the AgX repositories is used or shipped.
 //
 // White balance: CCT -> CIE xy with the Planckian-locus cubic approximation of
 // Kang et al. (2002, J. Korean Phys. Soc. 41), then a Bradford von Kries
@@ -23,11 +34,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace rs::look {
 namespace {
 
 using Mat3d = std::array<double, 9>;
+using Vec3d = std::array<double, 3>;
 
 Mat3d mul(const Mat3d& a, const Mat3d& b) {
     Mat3d r{};
@@ -47,7 +60,7 @@ Mat3d inverse(const Mat3d& m) {
             C * s, -(a * h - b * g) * s, (a * e - b * d) * s};
 }
 
-std::array<double, 3> apply3(const Mat3d& m, const std::array<double, 3>& v) {
+Vec3d apply3(const Mat3d& m, const Vec3d& v) {
     return {m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2],
             m[6] * v[0] + m[7] * v[1] + m[8] * v[2]};
 }
@@ -59,21 +72,67 @@ constexpr Mat3d kBradford = {0.8951, 0.2664, -0.1614,
                              -0.7502, 1.7135, 0.0367,
                              0.0389, -0.0685, 1.0296};
 
-// AgX inset (row-major, applied as M * rgb), Rec.709 primaries.
-constexpr Mat3d kAgxInset = {0.842479062253094, 0.0784335999999992, 0.0792237451477643,
-                             0.0423282422610123, 0.878468636469772, 0.0791661274605434,
-                             0.0423756549057051, 0.0784336, 0.879142973793104};
+// ---- AgX constants -------------------------------------------------------
+
+struct Xy {
+    double x, y;
+};
+constexpr Xy kD65{0.3127, 0.3290};
+constexpr Xy kRec709Primaries[3] = {{0.64, 0.33}, {0.30, 0.60}, {0.15, 0.06}};
+constexpr Xy kRec2020Primaries[3] = {{0.708, 0.292}, {0.170, 0.797}, {0.131, 0.046}};
+constexpr Xy kEGamutPrimaries[3] = {{0.8, 0.3177}, {0.18, 0.9}, {0.065, -0.0805}}; // FilmLight E-Gamut, D65
+
+// Inset of the Blender AgX formation, in Rec.2020 (generated from primaries
+// rotated by [2.13976149, -1.22827335, -3.05174246] degrees and pulled towards
+// white by [0.32965205, 0.28051336, 0.12475368]; published as the "AgX Log"
+// matrix of Blender's OCIO configuration).
+constexpr Mat3d kAgxInset2020 = {0.856627153315983, 0.0951212405381588, 0.0482516061458583,
+                                 0.137318972929847, 0.761241990602591, 0.101439036467562,
+                                 0.11189821299995, 0.0767994186031903, 0.811302368396859};
+// Outset: inverse of Rec.2020 primaries pulled towards white by these
+// amounts, without rotation.
+constexpr double kAgxOutsetScale[3] = {0.32317438, 0.28325605, 0.0374326};
+// Rec.2020 luminance weights used by the guard rails (CIE 2015 observer, D65).
+constexpr Vec3d kGuardLuma = {0.2589235355689848, 0.6104985346066525, 0.13057792982436284};
+constexpr double kAgxHueMix = 0.4;       // share of the post-formation hue kept
+constexpr int kLutSize = 57;             // as in Blender's AgX_Base_sRGB LUT
+constexpr double kLutMinStops = -10.0;   // LUT carrier: log2 E-Gamut, stops around 0.18
+constexpr double kLutRangeStops = 25.0;  // -10..+15
+constexpr double kAgxSpanStops = 16.5;   // formation: -10..+6.5
+
+Mat3d rgb_to_xyz(const Xy (&p)[3], Xy w) {
+    const Mat3d P = {p[0].x / p[0].y, p[1].x / p[1].y, p[2].x / p[2].y,
+                     1.0, 1.0, 1.0,
+                     (1 - p[0].x - p[0].y) / p[0].y, (1 - p[1].x - p[1].y) / p[1].y, (1 - p[2].x - p[2].y) / p[2].y};
+    const Vec3d s = apply3(inverse(P), {w.x / w.y, 1.0, (1 - w.x - w.y) / w.y});
+    return {P[0] * s[0], P[1] * s[1], P[2] * s[2],
+            P[3] * s[0], P[4] * s[1], P[5] * s[2],
+            P[6] * s[0], P[7] * s[1], P[8] * s[2]};
+}
 
 struct AgxConstants {
-    Mat3d inset = kAgxInset;
-    Mat3d outset = inverse(kAgxInset);
+    Mat3d rec709_to_2020, rec2020_to_709, rec709_to_egamut, egamut_to_2020, outset;
+    std::array<float, 9> rec709_to_egamut_f{};
     // Sigmoid parameters in the normalised log domain.
-    double pivot_x = (std::log2(0.18) - kAgxMinEv) / (kAgxMaxEv - kAgxMinEv);
-    double pivot_y = std::pow(0.18, 1.0 / 2.2); // middle grey lands on 0.18 display-linear
+    double pivot_x = -kLutMinStops / kAgxSpanStops;
+    double pivot_y = std::pow(0.18, 1.0 / 2.4); // middle grey lands on 0.18 display-linear
     double slope = 2.4;
     double power = 1.5;
     double scale_lo = 0, scale_hi = 0;
     AgxConstants() {
+        const Mat3d m709 = rgb_to_xyz(kRec709Primaries, kD65);
+        const Mat3d m2020 = rgb_to_xyz(kRec2020Primaries, kD65);
+        const Mat3d meg = rgb_to_xyz(kEGamutPrimaries, kD65);
+        rec709_to_2020 = mul(inverse(m2020), m709);
+        rec2020_to_709 = inverse(rec709_to_2020);
+        rec709_to_egamut = mul(inverse(meg), m709);
+        egamut_to_2020 = mul(inverse(m2020), meg);
+        for (int i = 0; i < 9; ++i) rec709_to_egamut_f[i] = float(rec709_to_egamut[i]);
+        Xy pulled[3];
+        for (int i = 0; i < 3; ++i)
+            pulled[i] = {kD65.x + (kRec2020Primaries[i].x - kD65.x) * (1 - kAgxOutsetScale[i]),
+                         kD65.y + (kRec2020Primaries[i].y - kD65.y) * (1 - kAgxOutsetScale[i])};
+        outset = inverse(mul(inverse(m2020), rgb_to_xyz(pulled, kD65)));
         // Half-curve y = pivot +/- k * h(slope * dx / k), h(t) = t / (1 + t^p)^(1/p).
         // Requiring the end point (span, rise) gives k = a / ((a / rise)^p - 1)^(1/p)
         // with a = slope * span.
@@ -91,6 +150,126 @@ const AgxConstants& agxc() {
     return c;
 }
 
+inline double max3(const Vec3d& v) { return std::max({v[0], v[1], v[2]}); }
+inline double min3(const Vec3d& v) { return std::min({v[0], v[1], v[2]}); }
+inline double dot3(const Vec3d& a, const Vec3d& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+// Lower guard rail: offsets negative values away and scales the result so its
+// luminance (with the luminance of the opponent colour) is not raised.
+// `luma` gives the luminance of a colour in the working primaries; `soften`
+// (sRGB variant) eases the opponent compensation in for very dark colours.
+template <class Luma>
+Vec3d guard_low(const Vec3d& c, Luma luma, bool soften) {
+    const double off = std::max(-min3(c), 0.0);
+    if (off <= 0) return c; // nothing negative: unchanged
+    auto target = [&](const Vec3d& v) {
+        const Vec3d inv = {max3(v) - v[0], max3(v) - v[1], max3(v) - v[2]};
+        const double y = luma(v);
+        const double opp = max3(inv) - luma(inv) + y;
+        if (!soften) return opp;
+        const double t = y > 0 ? std::clamp(std::pow(y, 0.08), 0.0, 1.0) : 0.0;
+        return opp + (y - opp) * t;
+    };
+    const double y_ref = target(c);
+    const Vec3d o = {c[0] + off, c[1] + off, c[2] + off};
+    const double y_new = target(o);
+    const double k = y_new > y_ref ? y_ref / std::max(y_new, 1e-100) : 1.0;
+    return {o[0] * k, o[1] * k, o[2] * k};
+}
+
+double hsv_hue(const Vec3d& c) {
+    const double mx = max3(c), mn = min3(c), d = mx - mn;
+    if (!(d > 0)) return 0.0;
+    double h;
+    if (c[0] == mx)
+        h = (c[1] - c[2]) / d;
+    else if (c[1] == mx)
+        h = 2.0 + (c[2] - c[0]) / d;
+    else
+        h = 4.0 + (c[0] - c[1]) / d;
+    h /= 6.0;
+    return h - std::floor(h);
+}
+
+Vec3d with_hue(const Vec3d& c, double hue) {
+    const double v = max3(c), mn = min3(c);
+    if (!(v > 0) || !(v > mn)) return c;
+    const double s = (v - mn) / v;
+    const double h6 = (hue - std::floor(hue)) * 6.0;
+    const int i = std::min(int(h6), 5);
+    const double f = h6 - i;
+    const double p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f));
+    switch (i) {
+    case 0: return {v, t, p};
+    case 1: return {q, v, p};
+    case 2: return {p, v, t};
+    case 3: return {p, q, v};
+    case 4: return {t, p, v};
+    default: return {v, p, q};
+    }
+}
+
+double sigmoid(double x) {
+    const auto& c = agxc();
+    x = std::clamp(x, 0.0, 1.0);
+    auto h = [&](double t) { return t / std::pow(1.0 + std::pow(t, c.power), 1.0 / c.power); };
+    double y;
+    if (x >= c.pivot_x)
+        y = c.pivot_y + c.scale_hi * h(c.slope * (x - c.pivot_x) / c.scale_hi);
+    else
+        y = c.pivot_y - c.scale_lo * h(c.slope * (c.pivot_x - x) / c.scale_lo);
+    return std::clamp(y, 0.0, 1.0);
+}
+
+// The formation from scene-linear Rec.2020 to display-linear Rec.709, 0..1.
+Vec3d formation_rec2020(Vec3d c) {
+    const auto& k = agxc();
+    c = guard_low(c, [](const Vec3d& v) { return dot3(v, kGuardLuma); }, false);
+    c = apply3(kAgxInset2020, c);
+    const double hue_before = hsv_hue(c);
+    for (auto& ch : c) {
+        const double l = ch > 0 ? (std::log2(ch / 0.18) - kLutMinStops) / kAgxSpanStops : 0.0;
+        ch = std::pow(sigmoid(l), 2.4);
+    }
+    double hue_after = hsv_hue(c);
+    // Shortest way round the hue circle, then move 40% of the way to the new hue.
+    if (hue_after - hue_before > 0.5) hue_after -= 1.0;
+    else if (hue_after - hue_before < -0.5) hue_after += 1.0;
+    c = with_hue(c, hue_before + kAgxHueMix * (hue_after - hue_before));
+    c = apply3(k.rec2020_to_709, apply3(k.outset, c));
+    c = guard_low(c, [&](const Vec3d& v) { return dot3(apply3(k.rec709_to_2020, v), kGuardLuma); }, true);
+    for (auto& ch : c) ch = std::clamp(ch, 0.0, 1.0);
+    return c;
+}
+
+// The formation sampled like Blender's OCIO config: nodes over log2 E-Gamut,
+// values encoded with a 2.4 power. Index (r * N + g) * N + b.
+struct AgxLut {
+    static constexpr int N = kLutSize;
+    std::vector<float> v; // N^3 * 3
+    AgxLut() : v(size_t(N) * N * N * 3) {
+        const auto& k = agxc();
+        parallel_for(uint32_t(N), [&](uint32_t r) {
+            for (int g = 0; g < N; ++g)
+                for (int b = 0; b < N; ++b) {
+                    Vec3d e;
+                    const int idx[3] = {int(r), g, b};
+                    for (int i = 0; i < 3; ++i)
+                        e[i] = 0.18 * std::exp2(double(idx[i]) / (N - 1) * kLutRangeStops + kLutMinStops);
+                    const Vec3d o = formation_rec2020(apply3(k.egamut_to_2020, e));
+                    float* dst = &v[((size_t(r) * N + g) * N + b) * 3];
+                    for (int i = 0; i < 3; ++i) dst[i] = float(std::pow(o[i], 1.0 / 2.4));
+                }
+        });
+    }
+    const float* at(int r, int g, int b) const { return &v[((size_t(r) * N + g) * N + b) * 3]; }
+};
+
+const AgxLut& agx_lut() {
+    static const AgxLut lut;
+    return lut;
+}
+
 inline float luminance(float r, float g, float b) { return 0.2126f * r + 0.7152f * g + 0.0722f * b; }
 
 inline uint32_t hash32(uint32_t x) {
@@ -105,6 +284,61 @@ inline uint32_t hash32(uint32_t x) {
 inline uint8_t to_u8(float v) {
     v = std::clamp(v, 0.0f, 1.0f);
     return static_cast<uint8_t>(v * 255.0f + 0.5f);
+}
+
+// Straight (un-associated) finite colour and alpha of pixel i.
+inline float straight(const float* p, bool associated, float c[3]) {
+    float a = std::isfinite(p[3]) ? std::clamp(p[3], 0.0f, 1.0f) : 1.0f;
+    for (int k = 0; k < 3; ++k) c[k] = std::isfinite(p[k]) ? p[k] : 0.0f;
+    if (associated && a > 0 && a < 1)
+        for (int k = 0; k < 3; ++k) c[k] /= a;
+    return a;
+}
+
+// ---- glare ---------------------------------------------------------------
+
+// Sum of three Gaussians, sigma as a fraction of the frame diagonal, so the
+// glare looks the same at preview and full resolution.
+constexpr float kGlareSigma[3] = {0.004f, 0.016f, 0.06f};
+constexpr float kGlareWeight[3] = {0.55f, 0.3f, 0.15f};
+constexpr float kGlareGain = 0.6f;  // share of the over-threshold light spread at glare = 1
+constexpr uint32_t kGlareGrid = 384; // glare is computed on a grid this wide at most
+
+struct GlareGrid {
+    uint32_t w = 0, h = 0, s = 1;
+    std::vector<float> rgb;
+    void sample(float px, float py, float out[3]) const {
+        const float gx = std::clamp((px + 0.5f) / float(s) - 0.5f, 0.0f, float(w - 1));
+        const float gy = std::clamp((py + 0.5f) / float(s) - 0.5f, 0.0f, float(h - 1));
+        const uint32_t x0 = uint32_t(gx), y0 = uint32_t(gy);
+        const uint32_t x1 = std::min(x0 + 1, w - 1), y1 = std::min(y0 + 1, h - 1);
+        const float fx = gx - float(x0), fy = gy - float(y0);
+        const float* a = &rgb[(size_t(y0) * w + x0) * 3];
+        const float* b = &rgb[(size_t(y0) * w + x1) * 3];
+        const float* c = &rgb[(size_t(y1) * w + x0) * 3];
+        const float* d = &rgb[(size_t(y1) * w + x1) * 3];
+        for (int k = 0; k < 3; ++k)
+            out[k] = (a[k] * (1 - fx) + b[k] * fx) * (1 - fy) + (c[k] * (1 - fx) + d[k] * fx) * fy;
+    }
+};
+
+void blur_axis(const std::vector<float>& src, std::vector<float>& dst, uint32_t w, uint32_t h, bool vertical,
+               const std::vector<float>& kernel, uint32_t threads) {
+    const int r = int(kernel.size() / 2);
+    const uint32_t lines = vertical ? w : h, len = vertical ? h : w;
+    parallel_for(lines, [&](uint32_t line) {
+        for (uint32_t i = 0; i < len; ++i) {
+            float acc[3] = {0, 0, 0};
+            const int lo = std::max(0, int(i) - r), hi = std::min(int(len) - 1, int(i) + r);
+            for (int j = lo; j <= hi; ++j) {
+                const float wgt = kernel[size_t(j - int(i) + r)];
+                const size_t at = vertical ? (size_t(j) * w + line) : (size_t(line) * w + j);
+                for (int k = 0; k < 3; ++k) acc[k] += wgt * src[at * 3 + k];
+            }
+            const size_t at = vertical ? (size_t(i) * w + line) : (size_t(line) * w + i);
+            for (int k = 0; k < 3; ++k) dst[at * 3 + k] = acc[k];
+        }
+    }, threads, 4);
 }
 
 } // namespace
@@ -173,55 +407,67 @@ Mat3 white_balance_matrix(float kelvin) {
     return r;
 }
 
-float agx_curve(float xf) {
-    const auto& c = agxc();
-    const double x = std::clamp(double(xf), 0.0, 1.0);
-    auto h = [&](double t) { return t / std::pow(1.0 + std::pow(t, c.power), 1.0 / c.power); };
-    double y;
-    if (x >= c.pivot_x)
-        y = c.pivot_y + c.scale_hi * h(c.slope * (x - c.pivot_x) / c.scale_hi);
-    else
-        y = c.pivot_y - c.scale_lo * h(c.slope * (c.pivot_x - x) / c.scale_lo);
-    return float(std::clamp(y, 0.0, 1.0));
-}
+float agx_curve(float x) { return float(sigmoid(double(x))); }
 
-namespace {
-// The sigmoid sampled into a table; agx() interpolates it (the analytic
-// agx_curve stays the reference and is what the tests check).
-struct CurveLut {
-    static constexpr int N = 4096;
-    float v[N + 1];
-    CurveLut() {
-        for (int i = 0; i <= N; ++i) v[i] = agx_curve(float(i) / N);
-    }
-    float operator()(float x) const {
-        x = std::clamp(x, 0.0f, 1.0f) * N;
-        const int i = std::min(int(x), N - 1);
-        const float f = x - float(i);
-        return v[i] + (v[i + 1] - v[i]) * f;
-    }
-};
-const CurveLut& curve_lut() {
-    static const CurveLut lut;
-    return lut;
+std::array<float, 3> agx_formation(const std::array<float, 3>& rgb) {
+    const auto& k = agxc();
+    Vec3d c = {std::isfinite(rgb[0]) ? rgb[0] : 0.0, std::isfinite(rgb[1]) ? rgb[1] : 0.0,
+               std::isfinite(rgb[2]) ? rgb[2] : 0.0};
+    const Vec3d o = formation_rec2020(apply3(k.rec709_to_2020, c));
+    return {float(o[0]), float(o[1]), float(o[2])};
 }
-} // namespace
 
 std::array<float, 3> agx(const std::array<float, 3>& rgb) {
-    const auto& c = agxc();
-    const auto& lut = curve_lut();
-    const float r = std::max(0.0f, rgb[0]), g = std::max(0.0f, rgb[1]), b = std::max(0.0f, rgb[2]);
-    float v[3];
+    const auto& k = agxc();
+    const auto& lut = agx_lut();
+    constexpr int N = AgxLut::N;
+    const auto& m = k.rec709_to_egamut_f;
+    const float r = rgb[0], g = rgb[1], b = rgb[2];
+    float f[3];
+    int i0[3];
     for (int i = 0; i < 3; ++i) {
-        const float ch = float(c.inset[i * 3]) * r + float(c.inset[i * 3 + 1]) * g + float(c.inset[i * 3 + 2]) * b;
-        float l = std::log2(std::max(ch, 1e-10f));
-        l = std::clamp(l, kAgxMinEv, kAgxMaxEv);
-        v[i] = lut((l - kAgxMinEv) * (1.0f / (kAgxMaxEv - kAgxMinEv)));
+        const float e = m[i * 3] * r + m[i * 3 + 1] * g + m[i * 3 + 2] * b;
+        float enc = e > 0 ? (std::log2(e * (1.0f / 0.18f)) - float(kLutMinStops)) * float(1.0 / kLutRangeStops) : 0.0f;
+        if (!(enc >= 0)) enc = 0; // also NaN
+        enc = std::min(enc, 1.0f) * float(N - 1);
+        i0[i] = std::min(int(enc), N - 2);
+        f[i] = enc - float(i0[i]);
+    }
+    const int R = i0[0], G = i0[1], B = i0[2];
+    const float fr = f[0], fg = f[1], fb = f[2];
+    const float* c000 = lut.at(R, G, B);
+    const float* c111 = lut.at(R + 1, G + 1, B + 1);
+    const float *ca, *cb;
+    float w0, wa, wb, w1;
+    // Tetrahedral interpolation: the cube splits into six tetrahedra along
+    // the order of the fractional parts.
+    if (fr > fg) {
+        if (fg > fb) {
+            ca = lut.at(R + 1, G, B), cb = lut.at(R + 1, G + 1, B);
+            w0 = 1 - fr, wa = fr - fg, wb = fg - fb, w1 = fb;
+        } else if (fr > fb) {
+            ca = lut.at(R + 1, G, B), cb = lut.at(R + 1, G, B + 1);
+            w0 = 1 - fr, wa = fr - fb, wb = fb - fg, w1 = fg;
+        } else {
+            ca = lut.at(R, G, B + 1), cb = lut.at(R + 1, G, B + 1);
+            w0 = 1 - fb, wa = fb - fr, wb = fr - fg, w1 = fg;
+        }
+    } else {
+        if (fb > fg) {
+            ca = lut.at(R, G, B + 1), cb = lut.at(R, G + 1, B + 1);
+            w0 = 1 - fb, wa = fb - fg, wb = fg - fr, w1 = fr;
+        } else if (fb > fr) {
+            ca = lut.at(R, G + 1, B), cb = lut.at(R, G + 1, B + 1);
+            w0 = 1 - fg, wa = fg - fb, wb = fb - fr, w1 = fr;
+        } else {
+            ca = lut.at(R, G + 1, B), cb = lut.at(R + 1, G + 1, B);
+            w0 = 1 - fg, wa = fg - fr, wb = fr - fb, w1 = fb;
+        }
     }
     std::array<float, 3> out{};
     for (int i = 0; i < 3; ++i) {
-        const float o = float(c.outset[i * 3]) * v[0] + float(c.outset[i * 3 + 1]) * v[1] + float(c.outset[i * 3 + 2]) * v[2];
-        out[i] = std::pow(std::clamp(o, 0.0f, 1.0f), 2.2f);
+        const float v = w0 * c000[i] + wa * ca[i] + wb * cb[i] + w1 * c111[i];
+        out[i] = std::pow(std::clamp(v, 0.0f, 1.0f), 2.4f);
     }
     return out;
 }
@@ -239,34 +485,181 @@ float contrast_curve(float v, float contrast) {
     return a + b > 0 ? a / (a + b) : v;
 }
 
+float Haze::factor(float d) const {
+    if (!active) return 0.0f;
+    if (!std::isfinite(d)) return strength;
+    return strength * (1.0f - std::exp(-std::max(0.0f, d - near) / length));
+}
+
+Haze resolve_haze(const rs_look_desc& look, const float* rgba, const float* depth, uint32_t w, uint32_t h,
+                  bool associated, float log_avg) {
+    Haze hz;
+    const float strength = std::isfinite(look.haze) ? std::clamp(look.haze, 0.0f, 1.0f) : 0.0f;
+    if (!rgba || !depth || w == 0 || h == 0 || !(strength > 0)) return hz;
+
+    // Subsample like the exposure meter: geometry depths and the visible sky.
+    const uint32_t step = std::max<uint32_t>(1, uint32_t(std::sqrt(double(w) * h / 65536.0)));
+    std::vector<float> geo;
+    std::vector<std::array<float, 3>> sky;
+    uint64_t samples = 0;
+    for (uint32_t y = step / 2; y < h; y += step)
+        for (uint32_t x = step / 2; x < w; x += step) {
+            const size_t i = size_t(y) * w + x;
+            float c[3];
+            const float a = straight(rgba + i * 4, associated, c);
+            if (!(a > 0)) continue;
+            ++samples;
+            const float d = depth[i];
+            if (std::isfinite(d)) {
+                if (d >= 0) geo.push_back(d);
+            } else if (c[0] >= 0 && c[1] >= 0 && c[2] >= 0) {
+                sky.push_back({c[0], c[1], c[2]});
+            }
+        }
+    if (geo.empty()) return hz; // nothing to put haze in front of
+
+    if (std::isfinite(look.haze_distance) && look.haze_distance > 0) {
+        hz.near = 0;
+        hz.length = look.haze_distance;
+    } else {
+        // Auto: clear in front of the nearest geometry, three quarters of the
+        // horizon's haze at the far end of the scene, whatever the model's scale.
+        auto pct = [&](double q) {
+            const size_t k = std::min(geo.size() - 1, size_t(q * double(geo.size() - 1) + 0.5));
+            std::nth_element(geo.begin(), geo.begin() + std::ptrdiff_t(k), geo.end());
+            return geo[k];
+        };
+        const float far_d = pct(0.95), near_d = pct(0.05);
+        hz.near = near_d;
+        // Depth is in metres. A short room should not have as much aerial
+        // perspective as a city block just because both fill the viewport.
+        hz.length = std::max({far_d - near_d, 0.05f * far_d, 30.0f}) / std::log(4.0f);
+    }
+
+    // Colour: the visible sky (bright outliers such as the sun disk capped),
+    // else the metered scene brightness; a non-black haze_color sets the tint.
+    std::array<float, 3> sky_mean{0, 0, 0};
+    const bool have_sky = sky.size() >= std::max<uint64_t>(16, samples / 500);
+    if (have_sky) {
+        double log_sum = 0;
+        for (auto& c : sky) log_sum += std::log(std::clamp(double(luminance(c[0], c[1], c[2])), 1e-6, 1e6));
+        const double cap = 4.0 * std::exp(log_sum / double(sky.size()));
+        double acc[3] = {0, 0, 0};
+        for (auto& c : sky) {
+            const double l = luminance(c[0], c[1], c[2]);
+            const double s = l > cap ? cap / l : 1.0;
+            for (int k = 0; k < 3; ++k) acc[k] += c[k] * s;
+        }
+        for (int k = 0; k < 3; ++k) sky_mean[k] = float(acc[k] / double(sky.size()));
+    }
+    const float sky_lum = luminance(sky_mean[0], sky_mean[1], sky_mean[2]);
+    // In a dim room, even the median window pixel can be thousands of
+    // times brighter than the walls. Bound scattered light in exposure space.
+    const float meter = log_avg > 0 ? log_avg : kMiddleGrey;
+    const float ref = have_sky && sky_lum > 0 ? std::min(sky_lum, 8.0f * meter) : 2.0f * meter;
+    const float tint[3] = {std::isfinite(look.haze_color[0]) ? std::max(0.0f, look.haze_color[0]) : 0.0f,
+                           std::isfinite(look.haze_color[1]) ? std::max(0.0f, look.haze_color[1]) : 0.0f,
+                           std::isfinite(look.haze_color[2]) ? std::max(0.0f, look.haze_color[2]) : 0.0f};
+    const float tint_lum = luminance(tint[0], tint[1], tint[2]);
+    if (tint_lum > 1e-6f)
+        for (int k = 0; k < 3; ++k) hz.color[k] = tint[k] * (ref / tint_lum);
+    else if (have_sky && sky_lum > 0)
+        for (int k = 0; k < 3; ++k) hz.color[k] = sky_mean[k] * (ref / sky_lum);
+    else
+        hz.color = {ref, ref, ref};
+    hz.strength = strength;
+    hz.active = true;
+    return hz;
+}
+
 void apply(const float* rgba, uint32_t w, uint32_t h, const rs_look_desc& look, uint8_t* out,
-           size_t out_stride, uint32_t threads, bool associated) {
+           size_t out_stride, uint32_t threads, bool associated, const float* depth) {
     if (!rgba || !out || w == 0 || h == 0) return;
-    const float log_avg = look.auto_exposure ? log_average_luminance(rgba, w, h, size_t(w) * 4) : 0.18f;
+    const float haze_in = std::isfinite(look.haze) ? look.haze : 0.0f;
+    const bool want_haze = depth && haze_in > 0;
+    const float log_avg = (look.auto_exposure || want_haze) ? log_average_luminance(rgba, w, h, size_t(w) * 4) : 0.18f;
     const float exposure = exposure_scale(look, log_avg);
     Mat3 m = white_balance_matrix(look.white_balance_k);
     for (auto& e : m) e *= exposure;
+    const Haze haze = resolve_haze(look, rgba, depth, w, h, associated, log_avg);
     const bool use_agx = look.view == RS_VIEW_AGX;
     const float contrast = look.contrast > 0 ? look.contrast : 1.0f;
     const float sat = std::max(0.0f, look.saturation);
     const float grain = std::clamp(look.grain, 0.0f, 1.0f);
     const float vignette = std::clamp(look.vignette, 0.0f, 1.0f);
+    const float glare = std::isfinite(look.glare) ? std::clamp(look.glare, 0.0f, 1.0f) : 0.0f;
     const float aspect = float(w) / float(h);
+    if (use_agx) (void)agx_lut(); // build the LUT once, in parallel, before the pixel loop
+
+    // Exposed, white-balanced, hazed straight colour of pixel i; returns alpha.
+    auto shade = [&](size_t i, float c[3]) {
+        const float a = straight(rgba + i * 4, associated, c);
+        if (haze.active) {
+            const float f = haze.factor(depth[i]);
+            for (int k = 0; k < 3; ++k) c[k] += (haze.color[k] - c[k]) * f;
+        }
+        const float r = c[0], g = c[1], b = c[2];
+        c[0] = m[0] * r + m[1] * g + m[2] * b;
+        c[1] = m[3] * r + m[4] * g + m[5] * b;
+        c[2] = m[6] * r + m[7] * g + m[8] * b;
+        return a;
+    };
+
+    GlareGrid grid;
+    if (glare > 0) {
+        grid.s = std::max<uint32_t>(1, (std::max(w, h) + kGlareGrid - 1) / kGlareGrid);
+        grid.w = (w + grid.s - 1) / grid.s;
+        grid.h = (h + grid.s - 1) / grid.s;
+        std::vector<float> bright(size_t(grid.w) * grid.h * 3, 0.0f);
+        // Light above the threshold, averaged into grid cells (associated, so
+        // transparent pixels add nothing). Hue is kept: the excess is a scaled
+        // copy of the pixel colour.
+        parallel_for(grid.h, [&](uint32_t gy) {
+            for (uint32_t gx = 0; gx < grid.w; ++gx) {
+                double acc[3] = {0, 0, 0};
+                uint32_t n = 0;
+                for (uint32_t y = gy * grid.s; y < std::min(h, (gy + 1) * grid.s); ++y)
+                    for (uint32_t x = gx * grid.s; x < std::min(w, (gx + 1) * grid.s); ++x, ++n) {
+                        float c[3];
+                        const float a = shade(size_t(y) * w + x, c);
+                        const float l = luminance(c[0], c[1], c[2]);
+                        if (!(l > kGlareThreshold) || !std::isfinite(l)) continue;
+                        const float k = a * std::min(l - kGlareThreshold, 1e4f) / l;
+                        for (int j = 0; j < 3; ++j) acc[j] += std::max(0.0f, c[j]) * k;
+                    }
+                float* dst = &bright[(size_t(gy) * grid.w + gx) * 3];
+                for (int j = 0; j < 3; ++j) dst[j] = n ? float(acc[j] / n) : 0.0f;
+            }
+        }, threads, 4);
+        grid.rgb.assign(bright.size(), 0.0f);
+        std::vector<float> tmp(bright.size()), blurred(bright.size());
+        const float diag = std::sqrt(float(w) * w + float(h) * h) / float(grid.s);
+        for (int s = 0; s < 3; ++s) {
+            const float sigma = std::max(0.5f, kGlareSigma[s] * diag);
+            const int r = std::max(1, int(std::ceil(3.0f * sigma)));
+            std::vector<float> kernel(size_t(2 * r + 1));
+            float sum = 0;
+            for (int i = -r; i <= r; ++i) sum += kernel[size_t(i + r)] = std::exp(-0.5f * float(i * i) / (sigma * sigma));
+            for (auto& k : kernel) k /= sum;
+            blur_axis(bright, tmp, grid.w, grid.h, false, kernel, threads);
+            blur_axis(tmp, blurred, grid.w, grid.h, true, kernel, threads);
+            const float wgt = kGlareWeight[s] * kGlareGain * glare;
+            for (size_t i = 0; i < blurred.size(); ++i) grid.rgb[i] += wgt * blurred[i];
+        }
+    }
 
     parallel_for(h, [&](uint32_t y) {
-        const float* src = rgba + size_t(y) * w * 4;
         uint8_t* dst = out + size_t(y) * out_stride;
         const float v = (2.0f * (y + 0.5f) / h - 1.0f);
         for (uint32_t x = 0; x < w; ++x) {
-            const float* p = src + size_t(x) * 4;
-            float r = std::isfinite(p[0]) ? p[0] : 0.0f;
-            float g = std::isfinite(p[1]) ? p[1] : 0.0f;
-            float b = std::isfinite(p[2]) ? p[2] : 0.0f;
-            float a = std::isfinite(p[3]) ? std::clamp(p[3], 0.0f, 1.0f) : 1.0f;
-            // Apply the nonlinear transform to straight colour, then restore coverage.
-            if (associated && a > 0 && a < 1) { r /= a; g /= a; b /= a; }
-            std::array<float, 3> c = {m[0] * r + m[1] * g + m[2] * b, m[3] * r + m[4] * g + m[5] * b,
-                                      m[6] * r + m[7] * g + m[8] * b};
+            float cf[3];
+            const float a = shade(size_t(y) * w + x, cf);
+            if (glare > 0) {
+                float g[3];
+                grid.sample(float(x), float(y), g);
+                for (int k = 0; k < 3; ++k) cf[k] += g[k];
+            }
+            std::array<float, 3> c = {cf[0], cf[1], cf[2]};
             if (vignette > 0) {
                 const float u = (2.0f * (x + 0.5f) / w - 1.0f);
                 const float r2 = (u * u * aspect * aspect + v * v) / (aspect * aspect + 1.0f);

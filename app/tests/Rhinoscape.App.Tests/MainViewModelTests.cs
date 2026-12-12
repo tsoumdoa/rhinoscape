@@ -88,6 +88,9 @@ public class MainViewModelTests
             Assert.True(File.Exists(item.PathOnDisk));
         }
         Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--lighting", "rhino"]));
+        Assert.Equal(LightingSource.Rhino, AppOptions.Parse(["--pipe", "test"]).Lighting);
+        Assert.Equal(LightingSource.Local, AppOptions.Parse(["--pipe", "test", "--lighting", "preset"]).Lighting);
+        Assert.Equal(LightingSource.Local, AppOptions.Parse(["--pipe", "test", "--mode", "Line"]).Lighting);
         Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--lighting", "sunset", "--rotation", "NaN"]));
         Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--lighting", "studio", "--backend", "reference"]));
         Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--lighting", "cloudy", "--mode", "line"]));

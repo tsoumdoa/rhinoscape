@@ -38,15 +38,17 @@ internal sealed class PayloadWriter
         return o;
     }
 
-    public void U8(byte v) => _buf[Take(1)] = v;
+    // Take() may replace _buf, and C# evaluates `_buf` before a Take() call in the same argument
+    // list or indexer, so every writer takes its offset first and only then touches _buf.
+    public void U8(byte v) { int o = Take(1); _buf[o] = v; }
     public void Bool(bool v) => U8(v ? (byte)1 : (byte)0);
-    public void U16(ushort v) => LittleEndian.WriteU16(_buf, Take(2), v);
-    public void U32(uint v) => LittleEndian.WriteU32(_buf, Take(4), v);
-    public void I32(int v) => LittleEndian.WriteU32(_buf, Take(4), unchecked((uint)v));
-    public void U64(ulong v) => LittleEndian.WriteU64(_buf, Take(8), v);
-    public unsafe void F32(float v) => LittleEndian.WriteU32(_buf, Take(4), *(uint*)&v);
-    public void F64(double v) => LittleEndian.WriteU64(_buf, Take(8), unchecked((ulong)BitConverter.DoubleToInt64Bits(v)));
-    public void Guid(Guid g) => System.Buffer.BlockCopy(g.ToByteArray(), 0, _buf, Take(16), 16);
+    public void U16(ushort v) { int o = Take(2); LittleEndian.WriteU16(_buf, o, v); }
+    public void U32(uint v) { int o = Take(4); LittleEndian.WriteU32(_buf, o, v); }
+    public void I32(int v) { int o = Take(4); LittleEndian.WriteU32(_buf, o, unchecked((uint)v)); }
+    public void U64(ulong v) { int o = Take(8); LittleEndian.WriteU64(_buf, o, v); }
+    public unsafe void F32(float v) { int o = Take(4); LittleEndian.WriteU32(_buf, o, *(uint*)&v); }
+    public void F64(double v) { int o = Take(8); LittleEndian.WriteU64(_buf, o, unchecked((ulong)BitConverter.DoubleToInt64Bits(v))); }
+    public void Guid(Guid g) { int o = Take(16); System.Buffer.BlockCopy(g.ToByteArray(), 0, _buf, o, 16); }
     public void Color(Color3 c) { F32(c.R); F32(c.G); F32(c.B); }
     public void Vec(Vector3d v) { F64(v.X); F64(v.Y); F64(v.Z); }
 
@@ -61,7 +63,8 @@ internal sealed class PayloadWriter
         if (s is null) { U32(uint.MaxValue); return; }
         var bytes = Encoding.UTF8.GetBytes(s);
         U32((uint)bytes.Length);
-        System.Buffer.BlockCopy(bytes, 0, _buf, Take(bytes.Length), bytes.Length);
+        int o = Take(bytes.Length);
+        System.Buffer.BlockCopy(bytes, 0, _buf, o, bytes.Length);
     }
 }
 
@@ -108,6 +111,13 @@ internal sealed class PayloadReader
     }
     public Color3 Color() => new(F32(), F32(), F32());
     public Vector3d Vec() => new(F64(), F64(), F64());
+
+    /// <summary>Consumes n bytes and returns a reader limited to them (length-prefixed blocks).</summary>
+    public PayloadReader Slice(int n)
+    {
+        int o = Take(n);
+        return new PayloadReader(_buf, o, n);
+    }
 
     public string Str() => NStr() ?? throw new ProtocolDecodeException("Null string in non-nullable field.");
 
@@ -219,6 +229,8 @@ public static class MessageCodec
                 MessageType.RequestSnapshot => RequestSnapshot.Read(r),
                 MessageType.Applied => Applied.Read(r),
                 MessageType.MeshesReceived => MeshesReceived.Read(r),
+                _ when ViewSettingsProtocol.IsViewSettings(type) => ViewSettingsProtocol.Read(type, r),
+                _ when MaterialLibraryProtocol.IsMaterialLibrary(type) => MaterialLibraryProtocol.Read(type, r),
                 _ => throw new ProtocolDecodeException($"Unknown message type {(ushort)type}."),
             };
         }

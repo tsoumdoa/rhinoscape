@@ -1,4 +1,4 @@
-# Plugin ↔ app protocol (v1)
+# Plugin ↔ app protocol (v2)
 
 The Rhino plugin and the app talk over one duplex named pipe. Small control
 messages travel in the pipe; mesh buffers travel through memory-mapped files.
@@ -40,13 +40,15 @@ Goodbye 4, Ping 5, Pong 6, SnapshotBegin 10, SnapshotEnd 11, DeltaBegin 12,
 DeltaEnd 13, MeshDefine 20, MeshRelease 21, InstanceUpsert 22,
 InstanceRemove 23, MaterialUpsert 24, LayerUpsert 25, Camera 26,
 Environment 27, MaterialRemove 28, LayerRemove 29, RequestSnapshot 40,
-Applied 41, MeshesReceived 42.
+Applied 41, MeshesReceived 42, MaterialAssign 60, MaterialAssignResult 61,
+SelectionCount 62, NamedViewList 70, ViewSettingsSave 71, ViewSettingsRequest 72,
+ViewSettingsApply 73, ViewSettingsResult 74.
 
 ## Handshake
 
 | # | Direction | Message | Fields |
 |---|-----------|---------|--------|
-| 1 | app → plugin | `Hello` | `ProtocolVersion` (u32, =1), `AppVersion` |
+| 1 | app → plugin | `Hello` | `ProtocolVersion` (u32, =2), `AppVersion` |
 | 2 | plugin → app | `Welcome` | `ProtocolVersion`, `SessionId`, `DocumentId` (GUID, stable per .3dm), `DocumentName`, `RhinoVersion`, `UnitScaleToMetres` |
 | 2' | plugin → app | `Error` + close | if versions differ: `Code=VersionMismatch` |
 
@@ -118,12 +120,33 @@ The header keeps meshes whose concatenated buffers happen to coincide apart.
 | `MeshRelease` | `MeshId` | No instance references it any more. |
 | `InstanceUpsert` | `InstanceId`, `MeshId`, `Transform` (16 doubles, row-major, includes unit scale), `MaterialId`, `LayerId`, `ObjectIndex`, `Visible`, `CastShadows` | Nested blocks are flattened by the plugin; the mesh is shared. `Visible` is effectively always true (see below). |
 | `InstanceRemove` | `InstanceId` | |
-| `MaterialUpsert` | `MaterialId`, `Name`, PBR fields matching `rs_material_desc` | Legacy Rhino materials are converted by the plugin. |
+| `MaterialUpsert` | `MaterialId`, `Name`, PBR fields matching `rs_material_desc`, optional extension block (see below) | Legacy Rhino materials are converted by the plugin. See [materials.md](materials.md). |
 | `MaterialRemove` | `MaterialId` | Deltas only. Removes of unknown ids are ignored. |
 | `LayerUpsert` | `LayerId`, `FullPath`, `Color` (linear), `Visible` | Visible is the effective (parent-inherited) visibility; informational only (see below). |
 | `LayerRemove` | `LayerId` | Deltas only. Removes of unknown ids are ignored. |
 | `Camera` | fields of `rs_camera_desc` + `ViewportName`, `NamedView`, `FrustumAspect` | Sent when the active viewport changes. `FrustumAspect` (f64) = width / height of the Rhino viewport, so the app can match framing; 0 = unknown. |
-| `Environment` | Kind, sky colour and strength, direction towards the sun, solar strength and angle, optional HDRI path, rotation and ground shadow catcher flag | The app follows document sun or uniform light only when **Rhino sun** is selected. It never opens the remote HDRI path. |
+| `Environment` | Kind, sky colour and strength, direction towards the sun, solar strength and angle, optional HDRI path, rotation, ground shadow catcher flag, ground mode, ground elevation, lights | The app follows document sun or uniform light only when **Rhino sun** is selected. It never opens the remote HDRI path. Document lamps are independent of the sky choice. |
+
+Version 2 appends a u32 ground mode (off, fixed or automatic), an f64 elevation
+in metres and a u32 count followed by at most 4,096 lamps. Each 125-byte lamp
+has a u32 kind (point, spot, rectangular, linear or directional, numbered from zero),
+linear RGB (3 f32), centre, direction and two full edge vectors (each 3 f64),
+power, full cone angle in radians and softness (3 f32), then a shadow bool.
+The renderer receives world coordinates and lengths in metres.
+
+`MaterialUpsert` may end with an optional extension block (F6). The block is
+written only when an extension field differs from its default, so a plain
+material keeps the original layout byte for byte. Layout: u32 block length,
+then f32 `SpecularTint`, `Anisotropic`, `AnisotropicRotation`, `Sheen`,
+`SheenTint`, `Clearcoat`, `ClearcoatRoughness`, `Subsurface`, colour
+`SubsurfaceColor` (3 f32), f32 `SubsurfaceRadius`, `DisplacementScale`,
+`DisplacementMidlevel`, u32 `DisplacementMethod`, u32 texture count (at most
+64) and the texture records. Each record is a u32 record length, then u32
+`Slot`, string `Path`, f32 `Amount`, u32 `Flags`, u32 `Projection`, 12 f32
+`Transform` (row-major 3×4) and f32 `BoxBlend`. Readers skip bytes left at
+the end of the block or of a record, so later fields can be appended. A
+reader without the extension treats the block as trailing bytes and fails, so
+the sender should emit it only to a peer that negotiated version 2 or later.
 
 **Visibility.** The plugin sends `InstanceRemove` for hidden objects and
 `InstanceUpsert` when they return. Rhino 8 sometimes reports a parent layer
@@ -164,11 +187,29 @@ camera, environment.
   `MissingMesh`, `Internal`.
 - `Goodbye{Reason}` before a clean close (document closed, Rhino exiting).
 
+## Material library messages (60–64)
+
+Control messages outside the scene batches, bound to the session that sent
+them (details and status codes in [library.md](library.md#protocol-messages-6064)).
+
+| Id | Direction | Message | Fields |
+| --- | --- | --- | --- |
+| 60 | app → plugin | `MaterialAssign` | `RequestId` u32, `SessionId` GUID, `CatalogDigest` str, `MaterialKey` str, `Target` u8 (0 Selection, 1 Layer, 2 Ray), `LayerId` u32, `LayerPath` str, `RayOrigin` vector, `RayDirection` vector |
+| 61 | plugin → app | `MaterialAssignResult` | `RequestId` u32, `Status` u8 (0–11), `MaterialName` str, `ObjectCount` u32, `Message` str |
+| 62 | plugin → app | `SelectionCount` | `Count` u32 |
+| 63–64 | | reserved | decode failure |
+
+The request names a library key, never a path. A request whose `SessionId` is
+not the connection's session is answered `StaleSession` by `SceneServer`
+without reaching the plugin.
+
 ## App → plugin messages, summary
 
 `Hello`, `RequestSnapshot`, `Applied`, `MeshesReceived`, `Ping`/`Pong`,
-`Goodbye`. Material write-back (library drag-and-drop) is out of M0 scope and
-will be added as protocol v2.
+`Goodbye`, `MaterialAssign`, `ViewSettingsSave` and `ViewSettingsRequest`.
+Library assignment and [named-view settings](named-views.md) run outside the
+scene batches. Upgrade the plugin and the app together. A v1 peer fails the
+handshake before it can decode the expanded material or environment payload.
 
 ## Tests the protocol library must pass
 

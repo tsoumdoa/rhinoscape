@@ -31,6 +31,18 @@ public enum MessageType : ushort
     RequestSnapshot = 40,
     Applied = 41,
     MeshesReceived = 42,
+
+    // Material library (F8), see MaterialLibraryMessages.cs. 63-64 reserved.
+    MaterialAssign = 60,
+    MaterialAssignResult = 61,
+    SelectionCount = 62,
+
+    // Named-view settings (F10), see ViewSettingsMessages.cs.
+    NamedViewList = 70,
+    ViewSettingsSave = 71,
+    ViewSettingsRequest = 72,
+    ViewSettingsApply = 73,
+    ViewSettingsResult = 74,
 }
 
 public enum ErrorCode : ushort
@@ -303,8 +315,11 @@ public sealed class InstanceRemove : Message
     public override string ToString() => $"InstanceRemove {InstanceId:x16}";
 }
 
-/// <summary>Mirrors rs_material_desc plus id and name.</summary>
-public sealed class MaterialUpsert : Message
+/// <summary>
+/// Mirrors rs_material_desc plus id and name. The API 0.5 fields (coat, sheen, subsurface,
+/// textures, ...) travel in an optional trailing block, see MaterialUpsert.Extension.cs.
+/// </summary>
+public sealed partial class MaterialUpsert : Message
 {
     public override MessageType Type => MessageType.MaterialUpsert;
     public uint MaterialId { get; set; }
@@ -324,13 +339,20 @@ public sealed class MaterialUpsert : Message
     {
         w.U32(MaterialId); w.Str(Name); w.Color(BaseColor); w.F32(Metallic); w.F32(Roughness); w.F32(Specular); w.F32(Transmission);
         w.F32(Ior); w.F32(Alpha); w.Color(EmissionColor); w.F32(EmissionStrength); w.Bool(ThinWalled); w.NStr(BaseColorTexture);
+        WriteExtension(w);
     }
-    internal static MaterialUpsert Read(PayloadReader r) => new()
+    internal static MaterialUpsert Read(PayloadReader r)
     {
-        MaterialId = r.U32(), Name = r.Str(), BaseColor = r.Color(), Metallic = r.F32(), Roughness = r.F32(), Specular = r.F32(), Transmission = r.F32(),
-        Ior = r.F32(), Alpha = r.F32(), EmissionColor = r.Color(), EmissionStrength = r.F32(), ThinWalled = r.Bool(), BaseColorTexture = r.NStr(),
-    };
-    public override string ToString() => $"MaterialUpsert {MaterialId} '{Name}' base={BaseColor}";
+        var m = new MaterialUpsert
+        {
+            MaterialId = r.U32(), Name = r.Str(), BaseColor = r.Color(), Metallic = r.F32(), Roughness = r.F32(), Specular = r.F32(), Transmission = r.F32(),
+            Ior = r.F32(), Alpha = r.F32(), EmissionColor = r.Color(), EmissionStrength = r.F32(), ThinWalled = r.Bool(), BaseColorTexture = r.NStr(),
+        };
+        m.ReadExtension(r);
+        return m;
+    }
+    public override string ToString() =>
+        $"MaterialUpsert {MaterialId} '{Name}' base={BaseColor}" + (Textures.Count > 0 ? $" textures={Textures.Count}" : "");
 }
 
 /// <summary>
@@ -394,16 +416,31 @@ public sealed class EnvironmentMessage : Message
     public string? HdriPath { get; set; }
     public float HdriRotationDeg { get; set; }
     public bool GroundShadowCatcher { get; set; }
+    public DocumentLight[] Lights { get; set; } = Array.Empty<DocumentLight>();
+    public uint GroundMode { get; set; }
+    public double GroundElevation { get; set; }
     internal override void Write(PayloadWriter w)
     {
         w.U32((uint)Kind); w.Color(SkyColor); w.F32(Strength); w.Vec(SunDirection); w.F32(SunStrength); w.F32(SunAngleDeg); w.NStr(HdriPath);
         w.F32(HdriRotationDeg); w.Bool(GroundShadowCatcher);
+        w.U32(GroundMode); w.F64(GroundElevation);
+        if (Lights.Length > DocumentLight.Limit) throw new InvalidOperationException("Too many document lights.");
+        w.U32((uint)Lights.Length);
+        foreach (var light in Lights) light.Write(w);
     }
-    internal static EnvironmentMessage Read(PayloadReader r) => new()
+    internal static EnvironmentMessage Read(PayloadReader r)
     {
-        Kind = (EnvironmentKind)r.U32(), SkyColor = r.Color(), Strength = r.F32(), SunDirection = r.Vec(), SunStrength = r.F32(), SunAngleDeg = r.F32(), HdriPath = r.NStr(),
-        HdriRotationDeg = r.F32(), GroundShadowCatcher = r.Bool(),
-    };
+        var message = new EnvironmentMessage
+        {
+            Kind = (EnvironmentKind)r.U32(), SkyColor = r.Color(), Strength = r.F32(), SunDirection = r.Vec(),
+            SunStrength = r.F32(), SunAngleDeg = r.F32(), HdriPath = r.NStr(),
+            HdriRotationDeg = r.F32(), GroundShadowCatcher = r.Bool(),
+            GroundMode = r.U32(), GroundElevation = r.F64(), Lights = DocumentLight.ReadAll(r),
+        };
+        if (message.GroundMode > 2 || !(Math.Abs(message.GroundElevation) < 1e15))
+            throw new ProtocolDecodeException("Invalid document ground plane.");
+        return message;
+    }
     public override string ToString() => $"Environment {Kind} sun={SunDirection}";
 }
 
@@ -458,7 +495,7 @@ public sealed class MeshesReceived : Message
 
 public static class ProtocolConstants
 {
-    public const uint Version = 1;
+    public const uint Version = 2;
     /// <summary>Maximum frame size (bytes after the length field).</summary>
     public const int MaxFrameLength = 16 * 1024 * 1024;
 }

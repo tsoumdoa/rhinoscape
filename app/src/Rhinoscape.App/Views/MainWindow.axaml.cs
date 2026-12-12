@@ -17,6 +17,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        MaterialDrop.Attach(Viewport, () => _vm); // F8: drop library swatches onto the image
 
         Viewport.SizeChanged += (_, e) => _vm?.ViewportResized(e.NewSize.Width, e.NewSize.Height);
         Viewport.PointerPressed += OnPointerPressed;

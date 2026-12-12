@@ -142,6 +142,31 @@ public static class ProtocolMapping
         EmissionStrength = m.EmissionStrength,
         ThinWalled = m.ThinWalled,
         BaseColorTexture = m.BaseColorTexture,
+        SpecularTint = m.SpecularTint,
+        Anisotropic = m.Anisotropic,
+        AnisotropicRotation = m.AnisotropicRotation,
+        Sheen = m.Sheen,
+        SheenTint = m.SheenTint,
+        Clearcoat = m.Clearcoat,
+        ClearcoatRoughness = m.ClearcoatRoughness,
+        Subsurface = m.Subsurface,
+        SubsurfaceColor = ToColor(m.SubsurfaceColor),
+        SubsurfaceRadius = m.SubsurfaceRadius,
+        DisplacementScale = m.DisplacementScale,
+        DisplacementMidlevel = m.DisplacementMidlevel,
+        DisplacementMethod = m.DisplacementMethod,
+        Textures = m.Textures.Select(ToMessage).ToList(),
+    };
+
+    public static MaterialTexture ToMessage(TextureRecord t) => new()
+    {
+        Slot = t.Slot,
+        Path = t.Path,
+        Amount = t.Amount,
+        Flags = t.Flags,
+        Projection = t.Projection,
+        Transform = t.Transform?.ToArray(),
+        BoxBlend = t.BoxBlend,
     };
 
     public static LayerUpsert ToMessage(LayerRecord l) => new()
@@ -180,5 +205,8 @@ public static class ProtocolMapping
         HdriPath = e.HdriPath,
         HdriRotationDeg = e.HdriRotationDeg,
         GroundShadowCatcher = e.GroundShadowCatcher,
+        GroundMode = e.GroundMode,
+        GroundElevation = e.GroundElevation,
+        Lights = e.Lights,
     };
 }

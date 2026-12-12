@@ -21,8 +21,10 @@ def log(text):
 def camera(doc, scene, n):
     view = doc.Views.ActiveView
     vp = view.ActiveViewport
-    if scene == "interior":
+    if scene in ("interior", "room"):
         eye, target, height = P(-2550 + 26*n, 910, 1700), P(-3600, -2270, 1390), 1.02
+    elif scene == "facade":
+        eye, target, height = P(14500, -22000, 8800), P(0, -400, 1300), .66
     elif scene == "exterior":
         eye, target, height = P(43700 + 620*n, -35200, 25800), P(12000, 9000, 8900), 0.59
     else:
@@ -115,7 +117,10 @@ def change_sun(doc, label):
 def start(folder):
     if folder:
         os.mkdir(path(folder))
-        System.Environment.SetEnvironmentVariable("RS_SMOKE_DIAGRAM", folder if folder in ("Clay", "Line", "Paper", "Muted") else None)
+        photo = folder in ("morning-sun", "golden-hour", "overcast-soft", "gallery-white", "dusk-interior")
+        mode = "Photo" if photo else folder if folder in ("Clay", "Line", "Paper", "Muted") else None
+        System.Environment.SetEnvironmentVariable("RS_SMOKE_DIAGRAM", mode)
+        System.Environment.SetEnvironmentVariable("RS_SMOKE_PRESET", folder if photo else None)
         System.Environment.SetEnvironmentVariable("RS_SMOKE_RENDER_DIR", path(folder))
     write("start", Stopwatch.GetTimestamp())
 
@@ -174,6 +179,23 @@ def execute(args):
         camera(doc, args[2], 0)
         if env("RS_SMOKE_SUN") == "1":
             change_sun(doc, "morning")
+    elif op == "lamp":
+        start(None)
+        lamp = Rhino.Geometry.Light()
+        lamp.LightStyle = Rhino.Geometry.LightStyle.WorldPoint
+        lamp.Location = P(0, 0, 1700)
+        lamp.Intensity = 1.0
+        lamp.PowerWatts = 1000
+        lamp.Diffuse = System.Drawing.Color.OrangeRed if scene == "warm" else System.Drawing.Color.Blue
+        lamp.IsEnabled = scene != "off"
+        if scene == "warm":
+            i = doc.Lights.Add(lamp)
+            if i < 0:
+                raise Exception("could not add lamp")
+            write("lamp-index", i)
+        elif not doc.Lights.Modify(int(read("lamp-index")), lamp):
+            raise Exception("could not change lamp")
+        doc.Views.Redraw()
     elif op == "sun":
         start(None)
         change_sun(doc, scene)

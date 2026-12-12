@@ -34,7 +34,7 @@ public enum ClientState
 /// session that starts with a snapshot. Sink calls happen on the connection's receive thread,
 /// one session at a time.
 /// </summary>
-public sealed class SceneClient : IDisposable
+public sealed partial class SceneClient : IDisposable
 {
     private readonly string _pipeName;
     private readonly ISceneSink _sink;
@@ -195,6 +195,8 @@ public sealed class SceneClient : IDisposable
                     receiver.ErrorReceived += e => ErrorReceived?.Invoke(e);
                     // (The receiver isolates exceptions from these observers.)
                     _receiver = receiver;
+                    OpenViewSettingsChannel(conn, w.SessionId);
+                    OpenMaterialLibraryChannel(conn, w.SessionId);
                     welcome.TrySetResult(w);
                     return;
                 case ErrorMessage err when receiver is null:
@@ -205,6 +207,8 @@ public sealed class SceneClient : IDisposable
                     Log($"plugin said goodbye: {bye.Reason}");
                     return;
             }
+            if (receiver is not null && TryDispatchViewSettings(m)) return;
+            if (receiver is not null && TryDispatchMaterialLibrary(m)) return;
             receiver?.HandleMessage(m);
         }
         conn.DecodeFailed += (_, type, e) => receiver?.HandleDecodeFailure(type, e);
@@ -246,6 +250,8 @@ public sealed class SceneClient : IDisposable
             receiver?.Dispose();
             _connection = null;
             _receiver = null;
+            CloseViewSettingsChannel(conn);
+            CloseMaterialLibraryChannel(conn);
             Session = null;
             reader.Dispose();
         }

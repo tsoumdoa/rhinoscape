@@ -19,11 +19,13 @@ public class StructLayoutTests
         { typeof(rs_session_info), 144 },    // 4+4+4 + 128@12 + 4@140
         { typeof(rs_mesh_desc), 56 },        // 4+pad + 3 ptr@8 + u32@32 +pad + ptr@40 + u32@48 +pad
         { typeof(rs_instance_desc), 168 },   // 4+pad + u64@8 + 16 doubles@16 + 5 x 4@144 + pad
-        { typeof(rs_material_desc), 72 },    // 4 + 3f@4 + 6f@16 + 3f@40 + f@52 + i32@56 + pad + ptr@64
-        { typeof(rs_layer_desc), 20 },
+        { typeof(rs_material_desc), 144 },   // 0.4: ...ptr@64 (72); 0.5: 8f@72 + 3f@104 + 3f@116 + 2u@128 + ptr@136
+        { typeof(rs_texture_desc), 80 },     // 4+4 + ptr@8 + f@16 + u@20 + u@24 + 12f@28 + f@76
+        { typeof(rs_layer_desc), 24 },
         { typeof(rs_camera_desc), 128 },     // 4+4 + 3 x 3d@8 + 2d@80 + 2d@96 + 2d@112
-        { typeof(rs_environment_desc), 72 }, // 4+4 + 3f@8 + f@20 + 3d@24 + 2f@48 + ptr@56 + f@64 + i32@68
-        { typeof(rs_look_desc), 36 },
+        { typeof(rs_environment_desc), 96 },
+        { typeof(rs_light_desc), 128 },
+        { typeof(rs_look_desc), 60 },       // 0.4 fields (36) + haze, haze_distance, haze_color[3], glare
         { typeof(rs_render_settings), 32 },
         { typeof(rs_render_status), 520 },
         { typeof(rs_frame_info), 40 },       // 6 x 4 + u64@24 + double@32
@@ -64,6 +66,19 @@ public class StructLayoutTests
         { typeof(rs_material_desc), "emission_strength", 52 },
         { typeof(rs_material_desc), "thin_walled", 56 },
         { typeof(rs_material_desc), "base_color_texture", 64 },
+        { typeof(rs_material_desc), "specular_tint", 72 },
+        { typeof(rs_material_desc), "subsurface", 100 },
+        { typeof(rs_material_desc), "subsurface_color", 104 },
+        { typeof(rs_material_desc), "subsurface_radius", 116 },
+        { typeof(rs_material_desc), "displacement_method", 128 },
+        { typeof(rs_material_desc), "texture_count", 132 },
+        { typeof(rs_material_desc), "textures", 136 },
+        { typeof(rs_texture_desc), "slot", 4 },
+        { typeof(rs_texture_desc), "path", 8 },
+        { typeof(rs_texture_desc), "amount", 16 },
+        { typeof(rs_texture_desc), "projection", 24 },
+        { typeof(rs_texture_desc), "transform", 28 },
+        { typeof(rs_texture_desc), "box_blend", 76 },
         { typeof(rs_layer_desc), "visible", 16 },
         { typeof(rs_camera_desc), "eye", 8 },
         { typeof(rs_camera_desc), "target", 32 },
@@ -81,8 +96,15 @@ public class StructLayoutTests
         { typeof(rs_environment_desc), "hdri_path", 56 },
         { typeof(rs_environment_desc), "hdri_rotation_deg", 64 },
         { typeof(rs_environment_desc), "ground_shadow_catcher", 68 },
+        { typeof(rs_environment_desc), "lights", 72 },
+        { typeof(rs_environment_desc), "light_count", 80 },
+        { typeof(rs_environment_desc), "ground_elevation", 88 },
+        { typeof(rs_light_desc), "power", 112 },
         { typeof(rs_look_desc), "exposure_ev", 12 },
         { typeof(rs_look_desc), "vignette", 32 },
+        { typeof(rs_look_desc), "haze", 36 },
+        { typeof(rs_look_desc), "haze_color", 44 },
+        { typeof(rs_look_desc), "glare", 56 },
         { typeof(rs_render_settings), "mode", 12 },
         { typeof(rs_render_settings), "ao_distance", 24 },
         { typeof(rs_render_settings), "flags", 28 },
@@ -105,11 +127,12 @@ public class StructLayoutTests
         Assert.Equal(144u, rs_session_info.Create().struct_size);
         Assert.Equal(56u, rs_mesh_desc.Create().struct_size);
         Assert.Equal(168u, rs_instance_desc.Create().struct_size);
-        Assert.Equal(72u, rs_material_desc.Create().struct_size);
-        Assert.Equal(20u, rs_layer_desc.Create().struct_size);
+        Assert.Equal(144u, rs_material_desc.Create().struct_size);
+        Assert.Equal(80u, rs_texture_desc.Create().struct_size);
+        Assert.Equal(24u, rs_layer_desc.Create().struct_size);
         Assert.Equal(128u, rs_camera_desc.Create().struct_size);
-        Assert.Equal(72u, rs_environment_desc.Create().struct_size);
-        Assert.Equal(36u, rs_look_desc.Create().struct_size);
+        Assert.Equal(96u, rs_environment_desc.Create().struct_size);
+        Assert.Equal(60u, rs_look_desc.Create().struct_size);
         Assert.Equal(32u, rs_render_settings.Create().struct_size);
         Assert.Equal(520u, rs_render_status.Create().struct_size);
         Assert.Equal(40u, rs_frame_info.Create().struct_size);

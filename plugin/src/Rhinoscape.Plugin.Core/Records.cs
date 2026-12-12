@@ -103,6 +103,26 @@ public sealed record MaterialRecord
     public float EmissionStrength { get; init; }
     public bool ThinWalled { get; init; }
     public string? BaseColorTexture { get; init; }
+
+    // API 0.5 / MaterialUpsert extension (F6). Defaults leave the M0 wire layout unchanged.
+    public float SpecularTint { get; init; }
+    public float Anisotropic { get; init; }
+    /// <summary>0..1 of a full turn.</summary>
+    public float AnisotropicRotation { get; init; }
+    public float Sheen { get; init; }
+    public float SheenTint { get; init; }
+    public float Clearcoat { get; init; }
+    public float ClearcoatRoughness { get; init; }
+    public float Subsurface { get; init; }
+    /// <summary>Linear Rec.709.</summary>
+    public Rgb SubsurfaceColor { get; init; }
+    /// <summary>Metres; 0 = core default.</summary>
+    public float SubsurfaceRadius { get; init; }
+    /// <summary>Metres for a white texel above midlevel; 0 = no displacement.</summary>
+    public float DisplacementScale { get; init; }
+    public float DisplacementMidlevel { get; init; }
+    public Rhinoscape.Protocol.DisplacementMethod DisplacementMethod { get; init; }
+    public ValueList<TextureRecord> Textures { get; init; } = ValueList<TextureRecord>.Empty;
 }
 
 /// <summary>Maps to LayerUpsert / rs_layer_desc. Visible is the effective (parent-inherited) visibility.</summary>
@@ -162,4 +182,7 @@ public sealed record EnvironmentRecord
     public string? HdriPath { get; init; }
     public float HdriRotationDeg { get; init; }
     public bool GroundShadowCatcher { get; init; }
+    public uint GroundMode { get; init; }
+    public double GroundElevation { get; init; }
+    public Rhinoscape.Protocol.DocumentLight[] Lights { get; init; } = Array.Empty<Rhinoscape.Protocol.DocumentLight>();
 }

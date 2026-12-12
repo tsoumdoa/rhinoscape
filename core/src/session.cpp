@@ -111,8 +111,13 @@ void rs_session::ensure_display_locked() {
     // Line has an unoccluded layer-colour pass. Apply bounded, filtered
     // contact shading to it instead of crushing back-facing surfaces to black.
     const auto& source = line_scene && frame.albedo.size() == frame.color.size() ? frame.albedo : frame.color;
+    // Haze and glare are lighting effects: never on Line's unlit layer colours.
+    rs_look_desc lk = look;
+    if (frame_mode == RS_MODE_LINE) lk.haze = lk.glare = 0;
+    const float* depth = frame.depth.size() >= size_t(frame.width) * frame.height ? frame.depth.data() : nullptr;
     if (source.size() >= size_t(frame.width) * frame.height * 4)
-        rs::look::apply(source.data(), frame.width, frame.height, look, display.data(), size_t(frame.width) * 4, 0, true);
+        rs::look::apply(source.data(), frame.width, frame.height, lk, display.data(), size_t(frame.width) * 4, 0, true,
+                        depth);
     else
         std::memset(display.data(), 0, bytes);
     if (frame_mode == RS_MODE_LINE && line_scene) rs::diagram::line(*line_scene, frame, display);

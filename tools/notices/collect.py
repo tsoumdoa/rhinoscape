@@ -371,6 +371,7 @@ How it is organised
   paper001.txt       ambientCG Paper 001, embedded in the core (CC0 1.0).
                      Staged from assets/ by the Windows app build.
   environments.txt   Poly Haven HDRIs (CC0 1.0), authors and asset hashes.
+  materials.txt      CC0 material sources, credits and scan hashes.
   managed/<id>/      .NET assemblies and their native helpers (app only)
   native/<id>/       the native render core: Cycles and the libraries it uses
 
@@ -414,7 +415,7 @@ Known gaps and limitations
    that has not been confirmed with the Blender/Cycles maintainers. It needs
    review before release.
 
-3. The HIP kernel lib/kernel_gfx1151.fatbin.zst is compiled from Cycles with
+3. The HIP kernels lib/kernel_gfx*.fatbin.zst are compiled from Cycles with
    the AMD HIP SDK 6.4. It may contain device-library code from ROCm (for
    example the LLVM-based device libraries and HIP headers). Those components
    are not listed here.
@@ -565,7 +566,20 @@ def check(build_dir: Path) -> int:
         asset = build_dir / path
         if not asset.is_file() or hashlib.sha256(asset.read_bytes()).hexdigest() != digest:
             errors.append(f"Missing or modified environment {path}")
-    known = {c["id"] for c in COMPONENTS} | {"own", "polyhaven"}
+    sources = REPO / "assets" / "materials"
+    inventory = sources / "library.json"
+    material_files = {"Materials/library.json": hashlib.sha256(inventory.read_bytes()).hexdigest()}
+    for item in json.loads(inventory.read_text(encoding="utf-8"))["materials"]:
+        for filename, digest in item["files"].items():
+            material_files[f"Materials/{item['key']}/{filename}"] = digest
+    for path, digest in material_files.items():
+        asset = build_dir / path
+        if not asset.is_file() or hashlib.sha256(asset.read_bytes()).hexdigest() != digest:
+            errors.append(f"Missing or modified material asset {path}")
+    manifest = shipped / "materials.txt"
+    if not manifest.is_file() or manifest.read_bytes() != (sources / "SOURCES.txt").read_bytes():
+        errors.append("Missing or outdated materials.txt")
+    known = {c["id"] for c in COMPONENTS} | {"own", "polyhaven", "material-library"}
     unmapped = []
     for p in sorted(build_dir.rglob("*")):
         if not p.is_file():
@@ -578,6 +592,8 @@ def check(build_dir: Path) -> int:
             ids = ["dotnet-apphost"]
         if rel in panoramas:
             ids = ["polyhaven"]
+        if rel in material_files:
+            ids = ["material-library"]
         if ids is None:
             unmapped.append(rel)
             continue

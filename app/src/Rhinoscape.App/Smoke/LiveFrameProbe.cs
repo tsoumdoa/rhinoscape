@@ -22,7 +22,8 @@ internal static class LiveFrameProbe
             renderer.BenchmarkViewport = new Avalonia.Size(1280, 720);
         var commits = new ConcurrentDictionary<ulong, Commit>();
         // The sun case compares a fixed model while varying only the environment.
-        bool compareLight = Environment.GetEnvironmentVariable("RS_SMOKE_SUN") != "1";
+        bool compareLight = Environment.GetEnvironmentVariable("RS_SMOKE_SUN") != "1" &&
+                            Environment.GetEnvironmentVariable("RS_SMOKE_LAMPS") != "1";
         float[]? depth = null;
         renderer.Remote!.Committing += (revision, ticks, _) =>
             commits[revision] = new(ticks, probe.Describe(compareLight), renderer.Remote.AppliedCamera,
@@ -49,11 +50,13 @@ internal static class LiveFrameProbe
             {
                 process.Id, process.PeakWorkingSet64, commit.Scene, commit.AppliedCamera,
                 commit.FrustumAspect, renderer.Remote.FailedCommits, commit.CamerasApplied, commit.Light,
+                Lamps = commit.Light?.Lights?.Select(l => new { l.Kind, l.Power, l.Location.X,
+                    l.Location.Y, l.Location.Z, l.Color.R, l.Color.G, l.Color.B }),
             }));
             File.AppendAllText(Path.Combine(directory, "cameras.log"),
                 $"r{frame.scene_revision} peakWorkingSet={process.PeakWorkingSet64} {commit.AppliedCamera}\n");
             if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null &&
-                Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM") is "Clay" or "Line" or "Paper" or "Muted")
+                Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM") is "Clay" or "Line" or "Paper" or "Muted" or "Photo")
                 _ = ExportDiagrams(renderer, prefix);
             else
                 File.Move(prefix + ".tmp", prefix + ".txt");

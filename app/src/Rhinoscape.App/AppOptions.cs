@@ -34,7 +34,7 @@ public sealed class AppOptions
           --pipe <name>          connect to the Rhino plugin
           --core <dir>           folder containing rhinoscape_core.dll
           --backend <b>          auto | reference | cycles
-          --device <d>           auto | cpu | hip | hiprt | cuda | optix
+          --device <d>           auto | cpu | hip | hiprt | cuda | optix | oneapi | metal
           --transparent          render with a transparent sky
           --no-shadows           disable cast shadows and ambient occlusion
           --smoke <path>         render the demo or connected scene to .png or .exr,
@@ -48,6 +48,7 @@ public sealed class AppOptions
     public static AppOptions Parse(IReadOnlyList<string> args)
     {
         var o = new AppOptions();
+        bool lightingSpecified = false;
         for (int i = 0; i < args.Count; i++)
         {
             string a = args[i];
@@ -56,6 +57,7 @@ public sealed class AppOptions
             {
                 case "--demo": o.Demo = true; break;
                 case "--lighting":
+                    lightingSpecified = true;
                     var id = Next();
                     o.Lighting = LightingSource.Available(true, true).FirstOrDefault(x =>
                         x.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
@@ -86,7 +88,7 @@ public sealed class AppOptions
                     break;
                 }
                 case "--backend": o.Backend = Enum.Parse<RsBackendKind>(Next(), ignoreCase: true); break;
-                case "--device": o.Device = Enum.Parse<RsDeviceKind>(Next(), ignoreCase: true); break;
+                case "--device": o.Device = ParseDevice(Next()); break;
                 case "-h" or "--help" or "/?": o.Help = true; break;
                 default: throw new ArgumentException($"unknown argument '{a}'");
             }
@@ -98,6 +100,8 @@ public sealed class AppOptions
         if (o.Width == 0 || o.Height == 0) throw new ArgumentException("--size must be non-zero");
         if (o.SmokeOutput is { } file && Path.GetExtension(file).ToLowerInvariant() is not (".png" or ".exr"))
             throw new ArgumentException("--smoke expects a .png or .exr path");
+        if (!lightingSpecified && o.Pipe != null && o.Mode is not (ViewMode.Line or ViewMode.Muted))
+            o.Lighting = LightingSource.Rhino;
         if (o.Lighting == LightingSource.Rhino && o.Pipe == null)
             throw new ArgumentException("Rhino sun requires --pipe");
         if (o.Lighting.Asset != null && o.Backend == RsBackendKind.Reference)
@@ -108,4 +112,10 @@ public sealed class AppOptions
             throw new ArgumentException("Lighting selection applies to Photo, Clay and Paper");
         return o;
     }
+
+    // Exact names only: Enum.Parse would also accept "42" or "cpu,hip" (= HipRt).
+    internal static RsDeviceKind ParseDevice(string value) =>
+        Enum.GetNames<RsDeviceKind>().FirstOrDefault(n => n.Equals(value, StringComparison.OrdinalIgnoreCase)) is { } name
+            ? Enum.Parse<RsDeviceKind>(name)
+            : throw new ArgumentException($"unknown device '{value}' (auto | cpu | hip | hiprt | cuda | optix | oneapi | metal)");
 }

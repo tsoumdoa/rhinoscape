@@ -116,6 +116,30 @@ public class SceneStoreTests
     }
 
     [Fact]
+    public void Direct_material_reassignment_and_undo_reuse_queue_ids_without_affecting_block_leaves()
+    {
+        var store = NewStore();
+        store.SetMesh(Chair, 0, Tri());
+        store.UpsertInstance(1, Inst(Chair));
+        store.UpsertInstance(2, Inst(Chair, 5, BlockA));
+        var sink = new ModelSink();
+        Assert.True(store.Commit(sink));
+        var original = Assert.Single(sink.Materials).Key;
+        var oak = store.ResolveMaterialKey(42, new MaterialSource { Kind = MaterialKind.Plaster, Name = "oak" });
+        Assert.NotEqual(42u, oak);
+        store.RefreshObjectMaterials(new Dictionary<Guid, uint> { [Chair] = oak });
+        Assert.True(store.Commit(sink));
+        Assert.Single(sink.Instances.Values, i => i.MaterialId == original);
+        Assert.Single(sink.Instances.Values, i => i.MaterialId != original);
+        var wall = store.ResolveMaterialKey(999, new MaterialSource { Kind = MaterialKind.Plaster, Name = "wall" });
+        Assert.Equal(42u, wall);
+        store.RefreshObjectMaterials(new Dictionary<Guid, uint> { [Chair] = wall });
+        Assert.True(store.Commit(sink));
+        Assert.All(sink.Instances.Values, i => Assert.Equal(original, i.MaterialId));
+        Assert.Single(sink.Meshes);
+    }
+
+    [Fact]
     public void First_commit_defines_meshes_before_instances_and_shares_block_meshes()
     {
         var store = NewStore();

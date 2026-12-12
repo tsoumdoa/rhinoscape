@@ -6,14 +6,16 @@ An open-source renderer for Rhino (working name). A separate app, live-linked to
 Rhino, built on Cycles, aimed at tasteful realistic stills and clean diagrams
 with almost no setup. Private until v0.
 
-**Private Windows v0 candidate.** [Clay, Line, Paper and Muted](docs/v0.md)
-render live in Rhino 8. Save the preview, render a larger PNG or export
+**Private Windows 0.1.0 candidate.** [Photo](docs/photo.md) and
+[Clay, Line, Paper and Muted](docs/v0.md) render live in Rhino 8.
+Save the preview, render a larger PNG or export
 a multi-channel OpenEXR. The [Windows packaging guide](packaging/README.md)
 covers the unsigned app installer and Rhino plugin. Review the
 [release blockers](docs/v0.md#before-public-distribution) before sharing binaries.
 
-**Lighting in 0.0.2.** In Photo, Clay or Paper, open **Lighting** to follow
-Rhino’s sun or rotate one of six bundled HDR panoramas. [Lighting guide and tests](docs/lighting.md).
+**Update both packages together.** The plugin and app now speak protocol 2.
+Use [Rhino lighting or six bundled panoramas](docs/lighting.md), apply one of
+[32 materials](docs/library.md), and [save settings per named view](docs/named-views.md).
 
 **M0 passed on Windows with Rhino 8 and the Radeon 8060S.** The published app
 rendered all three prepared views within the preview budget and recovered

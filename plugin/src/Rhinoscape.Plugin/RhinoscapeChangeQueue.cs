@@ -100,9 +100,9 @@ internal sealed class RhinoscapeChangeQueue : ChangeQueue
         });
 
     protected override void ApplySunChanges(Rhino.Geometry.Light sun) =>
-        Guard(nameof(ApplySunChanges), () => _store.SetEnvironment(RhinoConvert.Sun(sun)));
+        Guard(nameof(ApplySunChanges), () => _store.SetSun(RhinoConvert.Sun(sun)));
 
-    // Point/spot/area lights are not in the M0 protocol; counted so we can see they arrive.
+    // DocumentLights reads the entire active light table immediately after each flush.
     protected override void ApplyLightChanges(List<CqLight> lights) => Count(nameof(ApplyLightChanges), lights.Count);
 
     protected override void ApplyMaterialChanges(List<CqMaterial> mats) =>
@@ -221,7 +221,7 @@ internal sealed class RhinoscapeChangeQueue : ChangeQueue
     {
         if (_store.HasMaterial(key)) return;
         var rm = mi?.RenderMaterial ?? MaterialFromId(key);
-        _store.SetMaterial(key, RhinoConvert.Material(rm));
+        _store.SetMaterial(key, RhinoConvert.Material(rm, _store.MetresPerUnit));
     }
 
     /// <summary>

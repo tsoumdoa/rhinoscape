@@ -93,12 +93,21 @@ public partial class App : Application
             if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null &&
                 Environment.GetEnvironmentVariable("RS_SMOKE_SUN") == "1")
                 vm.Lighting = LightingSource.Rhino;
-            if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null && diagram is "Clay" or "Line" or "Paper" or "Muted")
+            if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null && diagram is "Clay" or "Line" or "Paper" or "Muted" or "Photo")
             {
                 vm.SelectedMode = Enum.Parse<ViewMode>(diagram);
-                vm.MaxSamples = 16;
+                vm.Lighting = LightingSource.Local;
+                vm.MaxSamples = diagram == "Photo" ? 64 : 16;
+                if (diagram == "Photo")
+                    vm.SelectedPresetItem = vm.PresetItems.Single(item =>
+                        item.Preset.Id == Environment.GetEnvironmentVariable("RS_SMOKE_PRESET"));
             }
             vm.Initialize();
+            // F8: the curated material library (read from the Materials folder next to the app).
+            vm.MaterialLibrary = new MaterialLibraryViewModel(Library.LoadedLibrary.Load())
+            {
+                CameraProvider = () => _renderer?.Remote?.AppliedCamera,
+            };
 
             if (connected)
             {
@@ -119,6 +128,8 @@ public partial class App : Application
         ISceneSink sink = _renderer!.Remote!;
         if (Environment.GetEnvironmentVariable("RS_SMOKE_RENDER_DIR") is { Length: > 0 } dir)
             sink = Smoke.LiveFrameProbe.Attach(_renderer, dir);
+        var layerDirectory = new Library.LayerDirectorySink(sink); // F8: session layer ids for material targets
+        sink = layerDirectory;
         var client = new SceneClient(pipe, sink, new SceneClientOptions
         {
             AppVersion = typeof(App).Assembly.GetName().Version?.ToString() ?? "0.0.1",
@@ -126,6 +137,8 @@ public partial class App : Application
         });
         // Client events arrive on pipe threads; the view model lives on the UI thread.
         void Ui(Action a) => Dispatcher.UIThread.Post(a);
+        _renderer.Remote!.LayerPathsChanged += paths => Ui(() => vm.RefreshLayers(paths));
+        vm.GhostChanged += _renderer.SetGhost;
         client.StateChanged += s => Ui(() =>
         {
             switch (s)
@@ -143,6 +156,8 @@ public partial class App : Application
         client.SnapshotRequested += (reason, _) => Ui(() => vm.StatusMessage = "Resyncing: " + reason);
         client.ErrorReceived += e => Ui(() => vm.StatusMessage = $"Rhino: {e.Code} {e.Message}");
         client.Committed += (_, snapshot) => { if (snapshot) Ui(() => vm.StatusMessage = null); };
+        Sync.NamedViewLink.Attach(client, vm, Ui); // F10: settings per Rhino named view
+        if (vm.MaterialLibrary is { } library) Sync.MaterialLibrarySession.Attach(client, library, layerDirectory, Ui); // F8
         _client = client;
         if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null)
             client.Disconnected += d =>

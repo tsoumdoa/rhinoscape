@@ -24,7 +24,7 @@ def close(a, b):
 def verify(root, case):
     host = json.loads((root / "host.json").read_text())
     require(host["driver"] and host["rhino"].startswith("8."), "Missing driver or wrong Rhino version")
-    fixtures = list(CAMERAS) if case == "all" else ([] if case in ("sync", "diagrams", "sun") else [case])
+    fixtures = list(CAMERAS) if case == "all" else ([] if case in ("sync", "diagrams", "sun", "lamps", "photos") else [case])
     labels = []
     for name in fixtures:
         labels.extend([name] + [f"{name}-{n}" for n in range(1, 21)])
@@ -36,6 +36,10 @@ def verify(root, case):
         labels.extend(["Clay", "Line", "Paper", "Muted"])
     if case == "sun":
         labels.extend(["morning", "evening", "dim", "disabled", "restored"])
+    if case == "lamps":
+        labels.extend(["unlit", "warm", "blue", "off"])
+    if case == "photos":
+        labels.extend(["morning-sun", "golden-hour", "overcast-soft", "gallery-white", "dusk-interior"])
     data = [json.loads(line) for line in (root / "results.jsonl").read_text().splitlines()]
     require([r["label"] for r in data] == labels, "Missing, duplicate or out-of-order captures")
     rows = {r["label"]: r for r in data}
@@ -53,6 +57,16 @@ def verify(root, case):
                 f"{label}: missing or wrong bitmap")
         images[label] = hashlib.sha256(png).digest()
 
+    if case == "photos":
+        from PIL import Image
+        exports = set()
+        for label, row in rows.items():
+            path = root / (row["frame"] + "-large.png")
+            with Image.open(path) as photo:
+                lo, hi = photo.convert("L").getextrema()
+                require(photo.size == (1920, 1080) and hi - lo > 50, label + ": empty or wrong size")
+            exports.add(hashlib.sha256(path.read_bytes()).digest())
+        require(len(exports) == len(rows), "Photo presets rendered identically")
     if case == "diagrams":
         # Pillow is only needed for comparing decoded export pixels.
         from PIL import Image, ImageChops
@@ -106,6 +120,18 @@ def verify(root, case):
                 "Lighting changes did not affect the render")
         require(close(summary["sun"]["morning"]["direction"], summary["sun"]["restored"]["direction"]),
                 "Sun did not return to its original direction")
+    if case == "lamps":
+        require(not rows["unlit"]["Lamps"] and not rows["off"]["Lamps"], "Lamp was not switched off")
+        for name in labels:
+            row = rows[name]
+            require(row["Id"] == rows["unlit"]["Id"] and row["Scene"] == rows["unlit"]["Scene"]
+                    and close(row["AppliedCamera"], rows["unlit"]["AppliedCamera"]), name + ": scene changed")
+        for name, channel in [("warm", "R"), ("blue", "B")]:
+            lamp, = rows[name]["Lamps"]
+            require(lamp["Kind"] == 0 and close(lamp["Z"], 1.7) and lamp["Power"] > 0 and
+                    close(lamp[channel], 1), name + ": wrong lamp " + str(lamp))
+        require(len({images[k] for k in labels[:3]}) == 3, "Lamp did not change the image")
+        summary["lamps"] = {k: rows[k]["Lamps"] for k in labels}
     # Check every scene and recovery pair even if a launch was slow.
     timing_errors = []
     for name in fixtures:
@@ -172,7 +198,7 @@ def verify(root, case):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("--case", default="all", choices=[*CAMERAS, "all", "sync", "diagrams", "sun"])
+    parser.add_argument("--case", default="all", choices=[*CAMERAS, "all", "sync", "diagrams", "sun", "lamps", "photos"])
     args = parser.parse_args()
     result = verify(args.root, args.case)
     (args.root / "summary.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

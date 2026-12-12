@@ -3,6 +3,9 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.png binary
+*.jpg binary
+assets/materials/library.json text eol=lf
+assets/materials/SOURCES.txt text eol=lf
 *.r8 binary
 *.exr binary
 *.hdr binary

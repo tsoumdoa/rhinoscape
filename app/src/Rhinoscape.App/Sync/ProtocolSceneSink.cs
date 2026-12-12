@@ -25,6 +25,22 @@ public sealed class ProtocolSceneSink : P.ISceneSink
 {
     private readonly ISceneSink _target;
     private readonly List<Action> _ops = new();
+    private readonly Dictionary<uint, LayerData> _layers = new();
+    private bool _layersChanged;
+    private string? _ghostPath;
+    public event Action<string[]>? LayerPathsChanged;
+
+    // Called by RenderController under SceneLock. This override never leaves the app.
+    public void ApplyGhost(string? path)
+    {
+        foreach (var (id, layer) in _layers)
+            if (IsGhost(layer, path) != IsGhost(layer, _ghostPath))
+                _target.UpsertLayer(id, layer with { Ghost = IsGhost(layer, path) });
+        _ghostPath = path;
+    }
+
+    private static bool IsGhost(LayerData layer, string? path) =>
+        !string.IsNullOrEmpty(path) && layer.FullPath == path;
     private bool _batchHasClear;
     private CameraData? _batchCamera;
     private P.EnvironmentMessage? _batchEnvironment;
@@ -80,7 +96,7 @@ public sealed class ProtocolSceneSink : P.ISceneSink
         _batchCamera = null;
         _batchEnvironment = null;
         _batchHasClear = true;
-        _ops.Add(_target.Clear);
+        _ops.Add(() => { _target.Clear(); _layers.Clear(); _layersChanged = true; });
     }
 
     public void SetMesh(ulong meshId, P.MeshData mesh)
@@ -111,7 +127,13 @@ public sealed class ProtocolSceneSink : P.ISceneSink
     {
         var data = Map(l);
         uint id = l.LayerId;
-        _ops.Add(() => { _target.UpsertLayer(id, data); LayersSet++; });
+        _ops.Add(() =>
+        {
+            _layers[id] = data;
+            _layersChanged = true;
+            _target.UpsertLayer(id, data with { Ghost = IsGhost(data, _ghostPath) });
+            LayersSet++;
+        });
     }
 
     /// <summary>
@@ -120,8 +142,7 @@ public sealed class ProtocolSceneSink : P.ISceneSink
     /// </summary>
     public void RemoveMaterial(uint materialId) { }
 
-    /// <summary>The core has no layer removal; a no-op (layers never hide instances anyway).</summary>
-    public void RemoveLayer(uint layerId) { }
+    public void RemoveLayer(uint layerId) => _ops.Add(() => _layersChanged |= _layers.Remove(layerId));
 
     public void SetCamera(P.CameraMessage camera)
     {
@@ -140,6 +161,17 @@ public sealed class ProtocolSceneSink : P.ISceneSink
 
     // Called under SceneLock for snapshots, sun changes and local lighting switches.
     private EnvironmentData? ResolveEnvironment(P.EnvironmentMessage? remote)
+    {
+        var skyLight = ResolveSky(remote);
+        if (remote == null || skyLight == null || (remote.Lights.Length == 0 && remote.GroundMode == 0)) return skyLight;
+        return skyLight with
+        {
+            Lights = remote.Lights, GroundMode = remote.GroundMode,
+            GroundElevation = remote.GroundElevation, GroundShadowCatcher = remote.GroundShadowCatcher,
+        };
+    }
+
+    private EnvironmentData? ResolveSky(P.EnvironmentMessage? remote)
     {
         if (FollowRhinoSun && remote is { Kind: P.EnvironmentKind.Uniform or P.EnvironmentKind.SunSky })
         {
@@ -171,6 +203,7 @@ public sealed class ProtocolSceneSink : P.ISceneSink
     {
         bool snapshot = _batchHasClear;
         bool resetAspect = false;
+        string[]? paths = null;
         lock (SceneLock)
         {
             var previousLight = AppliedEnvironment;
@@ -178,10 +211,11 @@ public sealed class ProtocolSceneSink : P.ISceneSink
             {
                 foreach (var op in _ops) op();
                 var remote = _batchEnvironment ?? (snapshot ? null : RemoteEnvironment);
-                if (snapshot || (FollowRhinoSun && _batchEnvironment != null))
+                if (snapshot || _batchEnvironment != null)
                 {
-                    AppliedEnvironment = ResolveEnvironment(remote);
-                    if (AppliedEnvironment != null) _target.SetEnvironment(AppliedEnvironment);
+                    var light = ResolveEnvironment(remote);
+                    if (light != null && (snapshot || light != AppliedEnvironment)) _target.SetEnvironment(light);
+                    AppliedEnvironment = light;
                 }
                 if (_cameraLocked)
                 {
@@ -201,6 +235,12 @@ public sealed class ProtocolSceneSink : P.ISceneSink
                 Committing?.Invoke(revision, Stopwatch.GetTimestamp(), snapshot);
                 _target.Commit(revision);
                 RemoteEnvironment = remote;
+                if (_layersChanged)
+                {
+                    paths = _layers.Values.Select(l => l.FullPath).OfType<string>()
+                        .Where(p => p.Length > 0).Distinct().Order(StringComparer.OrdinalIgnoreCase).ToArray();
+                    _layersChanged = false;
+                }
                 Commits++;
                 _needsSnapshot = false;
             }
@@ -220,6 +260,7 @@ public sealed class ProtocolSceneSink : P.ISceneSink
             }
         }
         if (resetAspect) FrustumAspectChanged?.Invoke(null);
+        if (paths != null) LayerPathsChanged?.Invoke(paths);
         Committed?.Invoke(revision, snapshot);
     }
 
@@ -238,9 +279,20 @@ public sealed class ProtocolSceneSink : P.ISceneSink
     public static InstanceData Map(P.InstanceUpsert i)
         => new(i.MeshId, (double[])i.Transform.Clone(), i.MaterialId, i.LayerId, i.ObjectIndex, i.Visible, i.CastShadows);
 
+    /// <summary>
+    /// Texture paths are the plugin's local files (same machine): the core skips files that do not
+    /// exist, so a missing or remote path shows the plain material colour.
+    /// </summary>
     public static MaterialData Map(P.MaterialUpsert m)
         => new(C(m.BaseColor), m.Metallic, m.Roughness, m.Specular, m.Transmission, m.Ior, m.Alpha,
-            C(m.EmissionColor), m.EmissionStrength, m.ThinWalled, m.BaseColorTexture, m.Name);
+            C(m.EmissionColor), m.EmissionStrength, m.ThinWalled, m.BaseColorTexture, m.Name,
+            m.SpecularTint, m.Anisotropic, m.AnisotropicRotation, m.Sheen, m.SheenTint, m.Clearcoat, m.ClearcoatRoughness,
+            m.Subsurface, C(m.SubsurfaceColor), m.SubsurfaceRadius, m.DisplacementScale, m.DisplacementMidlevel,
+            (uint)m.DisplacementMethod,
+            m.Textures is { Count: > 0 }
+                ? m.Textures.Select(t => new TextureData((uint)t.Slot, t.Path, t.Amount, (uint)t.Flags, (uint)t.Projection,
+                    (float[]?)t.Transform?.Clone(), t.BoxBlend)).ToArray()
+                : null);
 
     /// <summary>Visible is forced on: layer visibility must not hide instances (the plugin handles visibility).</summary>
     public static LayerData Map(P.LayerUpsert l) => new(C(l.Color), Visible: true, l.FullPath);

@@ -48,7 +48,12 @@ pwsh tools/cycles/fetch.ps1                  # clone + pin + filtered lib pull (
 pwsh tools/cycles/build.ps1                  # CPU only  -> %RS_DEPS_DIR%\install\cycles-cpu
 pwsh tools/cycles/build.ps1 -Hip             # + HIP kernels for gfx1151 -> install\cycles-hip
 pwsh tools/cycles/build.ps1 -Hip -HipRT      # + HIP RT (cycles.exe only, see below)
+pwsh tools/cycles/build.ps1 -KernelsOnly -HipArch shipping -KernelOutDir D:\rs-kernels   # extra HIP fatbins, isolated
+pwsh tools/cycles/build.ps1 -DryRun -Cuda -Hip   # print the resolved plan; no toolchain needed
 ```
+
+More HIP architectures, CUDA/OptiX, oneAPI, Metal, device selection and CI:
+see [devices.md](devices.md).
 
 `fetch.ps1` applies `tools/cycles/patches/*.patch` after every (forced)
 checkout. There is one patch:

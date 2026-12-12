@@ -1,7 +1,7 @@
 // rscore-cli: builds a synthetic test scene, renders each mode to PNG and
 // prints timings. Links the core objects directly so it can report BVH stats.
 //
-//   rscore-cli [--backend reference|cycles|auto] [--device auto|cpu|hip]
+//   rscore-cli [--backend reference|cycles|auto] [--device auto|cpu|hip|hiprt|cuda|optix|oneapi|metal]
 //              [--denoiser auto|off|cpu|gpu] [--samples N] [--width W] [--height H]
 //              [--modes clay,line,photo] [--out DIR] [--grid XxY] [--threads N]
 //              [--camera ex,ey,ez,tx,ty,tz] [--list-devices]
@@ -11,6 +11,7 @@
 
 #include "backends/reference/reference_backend.h"
 #include "session.h"
+#include "device_select.h"
 #ifdef RS_WITH_CYCLES
 #include "backends/cycles/cycles_backend.h"
 #endif
@@ -101,7 +102,7 @@ int list_devices() {
 
 int usage() {
     std::fprintf(stderr,
-                 "usage: rscore-cli [--backend reference|cycles|auto] [--device auto|cpu|hip]\n"
+                 "usage: rscore-cli [--backend reference|cycles|auto] [--device auto|cpu|hip|hiprt|cuda|optix|oneapi|metal]\n"
                  "                  [--denoiser auto|off|cpu|gpu] [--samples N] [--width W] [--height H]\n"
                  "                  [--modes clay,line,photo,paper,muted] [--out DIR] [--grid XxY] [--threads N]\n"
                  "                  [--camera ex,ey,ez,tx,ty,tz] [--list-devices]\n");
@@ -129,11 +130,9 @@ int main(int argc, char** argv) {
             else if (b == "auto") backend = RS_BACKEND_AUTO;
             else return usage();
         } else if (a == "--device" && (v = next())) {
-            std::string d = v;
-            if (d == "auto") device = RS_DEVICE_AUTO;
-            else if (d == "cpu") device = RS_DEVICE_CPU;
-            else if (d == "hip") device = RS_DEVICE_HIP;
-            else return usage();
+            const auto d = rs::parse_device_kind(v);
+            if (!d) return usage();
+            device = *d;
         } else if (a == "--denoiser" && (v = next())) {
             std::string d = v;
             if (d == "auto") denoiser = RS_DENOISE_AUTO;

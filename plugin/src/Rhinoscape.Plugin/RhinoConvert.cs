@@ -106,7 +106,7 @@ internal static class RhinoConvert
         return SunMath.FromSun(sun.IsEnabled, ToVec(sun.Direction), sun.Intensity);
     }
 
-    public static MaterialSource Material(RenderMaterial? rm)
+    public static MaterialSource Material(RenderMaterial? rm, double metresPerUnit = 1.0)
     {
         if (rm == null) return new MaterialSource { Kind = MaterialKind.Default, Name = "Rhino default" };
         var kind = KindOf(rm.TypeId);
@@ -129,6 +129,8 @@ internal static class RhinoConvert
             Transparency = m.Transparency,
             Ior = m.IndexOfRefraction,
             DiffuseTexturePath = string.IsNullOrEmpty(texture) ? m.GetBitmapTexture()?.FileReference?.FullPath : texture,
+            MetresPerUnit = metresPerUnit > 0 && !double.IsNaN(metresPerUnit) ? metresPerUnit : 1.0,
+            Textures = new ValueList<TextureSource>(Textures(rm, m.IsPhysicallyBased)),
         };
         if (m.IsPhysicallyBased && m.PhysicallyBased is { } pbr)
         {
@@ -144,9 +146,82 @@ internal static class RhinoConvert
                 PbrOpacityRoughness = pbr.OpacityRoughness,
                 PbrAlpha = pbr.Alpha,
                 PbrEmission = Rgb(pbr.Emission),
+                PbrSpecularTint = pbr.SpecularTint,
+                PbrAnisotropic = pbr.Anisotropic,
+                PbrAnisotropicRotation = pbr.AnisotropicRotation,
+                PbrSheen = pbr.Sheen,
+                PbrSheenTint = pbr.SheenTint,
+                PbrClearcoat = pbr.Clearcoat,
+                PbrClearcoatRoughness = pbr.ClearcoatRoughness,
+                PbrSubsurface = pbr.Subsurface,
+                PbrSubsurfaceColor = Rgb(pbr.SubsurfaceScatteringColor),
+                PbrSubsurfaceRadius = pbr.SubsurfaceScatteringRadius,
+                PbrUseBaseColorAlpha = pbr.UseBaseColorTextureAlphaForObjectAlphaTransparencyTexture,
             };
         }
+        if (Verbose && src.Textures.Count > 0)
+            Log.Info($"  material '{src.Name}' textures: " + string.Join("; ", src.Textures.Select(t =>
+                $"{t.Slot} amount {t.Amount} normal {t.IsNormalMap} linear {t.IsLinear} {t.Projection} repeat {t.Repeating} ch {t.MappingChannel} '{t.Path}'")), commandLine: false);
         return src;
+    }
+
+    private static readonly bool Verbose = System.Environment.GetEnvironmentVariable("RHINOSCAPE_VERBOSE") == "1";
+    /// <summary>Bake size for procedural textures (and image textures Rhino can only simulate).</summary>
+    private const int BakeSize = 1024;
+
+    /// <summary>
+    /// Every enabled child-slot texture the core can use. PBR materials are read from their Pbr*
+    /// slots, legacy ones from Diffuse/Transparency; both share Bump. Image textures keep their
+    /// file; procedurals are baked by Rhino's texture simulation.
+    /// </summary>
+    private static List<TextureSource> Textures(RenderMaterial rm, bool pbr)
+    {
+        var list = new List<TextureSource>();
+        foreach (RhinoTextureSlot slot in Enum.GetValues(typeof(RhinoTextureSlot)))
+        {
+            bool pbrSlot = slot.ToString().StartsWith("Pbr", StringComparison.Ordinal);
+            if (slot != RhinoTextureSlot.Bump && pbrSlot != pbr) continue;
+            if (!Enum.TryParse(slot.ToString(), out RenderMaterial.StandardChildSlots std)) continue;
+            try
+            {
+                var name = rm.TextureChildSlotName(std);
+                if (string.IsNullOrEmpty(name) || !rm.ChildSlotOn(name)) continue;
+                if (rm.FindChild(name) is not RenderTexture rt) continue;
+                if (!TextureTranslator.IsSupported(slot))
+                {
+                    if (Verbose) Log.Info($"  material '{rm.Name}': {slot} texture is not supported, ignored", commandLine: false);
+                    continue;
+                }
+                var path = TexturePath(rt);
+                if (string.IsNullOrEmpty(path)) continue;
+                list.Add(new TextureSource
+                {
+                    Slot = slot,
+                    Path = path!,
+                    Amount = rm.ChildSlotAmount(name),
+                    IsNormalMap = rt.IsNormalMap(),
+                    IsLinear = rt.IsLinear(),
+                    Projection = (RhinoProjection)(int)rt.GetProjectionMode(),
+                    Repeating = rt.GetWrapType() == TextureWrapType.Repeating,
+                    MappingChannel = rt.GetMappingChannel(),
+                    LocalMapping = new ValueList<double>(ToArray(rt.LocalMappingTransform)),
+                });
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"material '{rm.Name}': reading the {slot} texture failed", ex);
+            }
+        }
+        return list;
+    }
+
+    private static string? TexturePath(RenderTexture rt)
+    {
+        using var sim = rt.SimulatedTexture(RenderTexture.TextureGeneration.Allow, BakeSize, null);
+        if (sim == null) return null;
+        var path = sim.Filename;
+        if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) path = sim.OriginalFilename;
+        return string.IsNullOrEmpty(path) ? null : path;
     }
 
     private static MaterialKind KindOf(Guid typeId)

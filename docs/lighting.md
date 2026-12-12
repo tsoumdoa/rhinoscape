@@ -1,14 +1,14 @@
-# Lighting in Windows build 0.0.2
+# Lighting in Windows build 0.1.0
 
 Choose **Photo**, **Clay** or **Paper**. In the left rail, open **Lighting**. **Preset lighting** starts with Overcast soft. Choosing another source keeps the current exposure adjustment. Returning to preset lighting restores the selected preset and its time of day. Line uses layer colours and Muted keeps its fixed overcast light.
 
 ## Follow the document sun
 
-In a live Rhino session choose **Rhino sun**. Change the sun in Rhino, using manual direction or the document’s location, north, date and time. Rhino computes the direction. The plugin passes it and the intensity to Cycles, which uses a physical sky and a separate directional light. Disabling the sun in Rhino changes the environment to a uniform sky. If the initial snapshot has no usable sun data, the app falls back to Overcast soft.
+Live sessions start with **Rhino sun**. Change the sun in Rhino with manual direction or the document’s location, north, date and time. Rhino computes the direction. Cycles uses a physical sky and a separate directional light. Disabling the sun in Rhino changes the environment to a uniform sky. When no sun data arrives, the app uses Overcast soft.
 
 The app keeps the latest document light even during local lighting edits. Switching to Rhino sun applies that light immediately. A new document snapshot replaces the previous light. Camera lock leaves lighting updates enabled. As with other scene changes, a Rhino edit during a fresh export cancels the render.
 
-The current strength scale is 3 times Rhino’s intensity. This is an artistic starting point. Photometric agreement with Rhino Raytraced has not been measured. The app follows the sun only. It does not load environment paths from incoming scene messages.
+Solar strength is three times Rhino’s intensity. Photometric agreement with Rhino Raytraced has not been measured. [Document lamps, portals and ground](photo.md) are controlled separately. The app does not load environment paths from incoming scene messages.
 
 ## Use a panorama
 

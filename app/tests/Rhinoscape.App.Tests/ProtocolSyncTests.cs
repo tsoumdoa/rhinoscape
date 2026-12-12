@@ -164,7 +164,8 @@ public class ProtocolSyncTests
         public void UpsertInstance(ulong instanceId, InstanceData instance) => Calls.Add($"inst {instanceId} visible={instance.Visible}");
         public void RemoveInstance(ulong instanceId) => Calls.Add($"-inst {instanceId}");
         public void UpsertMaterial(uint materialId, MaterialData material) => Calls.Add($"mat {materialId}");
-        public void UpsertLayer(uint layerId, LayerData layer) => Calls.Add($"layer {layerId} visible={layer.Visible}");
+        public void UpsertLayer(uint layerId, LayerData layer) =>
+            Calls.Add($"layer {layerId} visible={layer.Visible}" + (layer.Ghost ? " ghost" : ""));
         public void SetCamera(CameraData camera) => Calls.Add($"camera {camera.Eye.X}");
         public void SetEnvironment(EnvironmentData environment) => Calls.Add($"env {environment.Kind}");
         public void Commit(ulong revision)
@@ -172,6 +173,30 @@ public class ProtocolSyncTests
             if (FailCommit) throw new CoreException(RsStatus.InvalidArg, "rs_scene_commit", "dangling mesh");
             Calls.Add($"commit {revision}");
         }
+    }
+
+    [Fact]
+    public void Ghost_uses_full_path_survives_snapshot_and_clears_without_touching_other_layers()
+    {
+        var core = new Recorder();
+        var sink = new ProtocolSceneSink(core);
+        string[]? paths = null;
+        sink.LayerPathsChanged += p => paths = p;
+        sink.Clear();
+        sink.SetLayer(new P.LayerUpsert { LayerId = 2, FullPath = "Site::Wall" });
+        sink.SetLayer(new P.LayerUpsert { LayerId = 3, FullPath = "Room::Wall" });
+        sink.Commit(1);
+        Assert.Equal(new[] { "Room::Wall", "Site::Wall" }, paths);
+        core.Calls.Clear();
+        sink.ApplyGhost("Site::Wall");
+        Assert.Equal("layer 2 visible=True ghost", Assert.Single(core.Calls));
+        sink.Clear();
+        sink.SetLayer(new P.LayerUpsert { LayerId = 4, FullPath = "Site::Wall" });
+        sink.Commit(2);
+        Assert.Contains("layer 4 visible=True ghost", core.Calls);
+        sink.ApplyGhost(null);
+        Assert.Equal("layer 4 visible=True", core.Calls.Last());
+        Assert.Equal(3u, CoreSceneSink.ToNative(new LayerData(default, true, "A::Glazing", true)).flags);
     }
 
     [Fact]

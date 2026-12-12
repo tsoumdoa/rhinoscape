@@ -38,6 +38,12 @@
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../../../assets/environments/*.hdr" Link="Environments/%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- F8 material library: catalogue, maps and swatches; its licence manifest goes with the notices. -->
+    <None Include="../../../assets/materials/library.json;../../../assets/materials/**/*.jpg;../../../assets/materials/**/*.png"
+          Link="Materials/%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../../assets/materials/SOURCES.txt" Link="ThirdPartyNotices/materials.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!--

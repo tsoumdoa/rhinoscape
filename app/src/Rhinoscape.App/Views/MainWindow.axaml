@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Rhinoscape.App.ViewModels"
+        xmlns:views="using:Rhinoscape.App.Views"
         x:Class="Rhinoscape.App.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Title="rhinoscape"
@@ -91,8 +92,20 @@
     <!-- Right drawer: Advanced, closed by default -->
     <Border Grid.Row="0" Grid.Column="2" Width="248" IsVisible="{Binding IsAdvancedOpen}"
             Background="{StaticResource RsRailBrush}" BorderBrush="{StaticResource RsLineBrush}" BorderThickness="1,0,0,0">
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
       <StackPanel Margin="14,8,14,14">
         <TextBlock Classes="caption" Text="Advanced" FontSize="12" Foreground="White" />
+        <StackPanel IsVisible="{Binding CanUseDocumentLighting}">
+          <CheckBox Content="Rhino lights" IsChecked="{Binding DocumentLights}" />
+          <CheckBox Content="Window portals" IsChecked="{Binding WindowPortals}"
+                    ToolTip.Tip="Guide Photo sampling through glazed openings." />
+          <CheckBox Content="Rhino ground plane" IsChecked="{Binding DocumentGround}"
+                    ToolTip.Tip="Use the document ground in Photo, including its shadow-only setting." />
+          <TextBlock Classes="caption" Text="Ghost layer as glass" />
+          <ComboBox ItemsSource="{Binding GhostChoices}" SelectedItem="{Binding GhostLayer}"
+                    IsEnabled="{Binding !IsLine}" HorizontalAlignment="Stretch"
+                    ToolTip.Tip="Render one layer as glass without editing the Rhino model. Unavailable in Line." />
+        </StackPanel>
 
         <Grid ColumnDefinitions="*,Auto">
           <TextBlock Classes="caption" Text="Max samples (0 = no limit)" />
@@ -106,12 +119,34 @@
         <Slider Minimum="0.25" Maximum="2" Value="{Binding ResolutionScale}" TickFrequency="0.05"
                 IsSnapToTickEnabled="True" Margin="0,-10,0,0" />
 
+        <!-- Named views (F10): settings saved per Rhino named view, in the .3dm -->
+        <TextBlock Classes="caption" Text="Named view" />
+        <ComboBox ItemsSource="{Binding NamedViewItems}" SelectedItem="{Binding SelectedNamedView}"
+                  IsEnabled="{Binding HasNamedViews}" HorizontalAlignment="Stretch" />
+        <UniformGrid Columns="3" Margin="0,6,0,0">
+          <Button Classes="flat" Content="Save" Command="{Binding SaveNamedViewCommand}" HorizontalAlignment="Stretch"
+                  HorizontalContentAlignment="Center" ToolTip.Tip="Store the current settings with this named view (in the model; save the .3dm in Rhino to keep them)" />
+          <Button Classes="flat" Content="Recall" Command="{Binding RecallNamedViewCommand}" HorizontalAlignment="Stretch"
+                  HorizontalContentAlignment="Center" ToolTip.Tip="Apply this named view's saved settings" />
+          <Button Classes="flat" Content="Forget" Command="{Binding ForgetNamedViewCommand}" HorizontalAlignment="Stretch"
+                  HorizontalContentAlignment="Center" ToolTip.Tip="Remove this named view's saved settings from the model" />
+        </UniformGrid>
+        <CheckBox Content="Recall when restored in Rhino" IsChecked="{Binding RecallOnViewRestore}" FontSize="12" />
+        <TextBlock Text="{Binding NamedViewHint}" FontSize="11" TextWrapping="Wrap" Foreground="{StaticResource RsMutedTextBrush}" />
+
         <TextBlock Classes="caption" Text="Render device" />
         <TextBlock Text="{Binding RenderDevice}" FontSize="12" TextWrapping="Wrap" />
         <TextBlock Classes="caption" Text="Denoise device" />
         <TextBlock Text="{Binding DenoiseDevice}" FontSize="12" />
+        <!-- Material library (F8) -->
+        <ContentControl Content="{Binding MaterialLibrary}">
+          <ContentControl.ContentTemplate>
+            <DataTemplate x:DataType="vm:MaterialLibraryViewModel"><views:MaterialLibraryView /></DataTemplate>
+          </ContentControl.ContentTemplate>
+        </ContentControl>
         <Button Classes="flat" Content="Third-party notices" Click="OpenNotices" Margin="0,18,0,0" />
       </StackPanel>
+      </ScrollViewer>
     </Border>
 
     <!-- Bottom bar: sync status, camera lock, export -->

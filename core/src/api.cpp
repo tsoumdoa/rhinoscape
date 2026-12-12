@@ -118,22 +118,74 @@ bool same(const rs::Instance& a, const rs::Instance& b) {
            a.layer_id == b.layer_id && a.object_index == b.object_index && a.visible == b.visible &&
            a.cast_shadows == b.cast_shadows;
 }
-bool same(const rs::Material& a, const rs::Material& b) {
-    return a.base_color == b.base_color && a.metallic == b.metallic && a.roughness == b.roughness &&
-           a.specular == b.specular && a.transmission == b.transmission && a.ior == b.ior && a.alpha == b.alpha &&
-           a.emission_color == b.emission_color && a.emission_strength == b.emission_strength &&
-           a.thin_walled == b.thin_walled && a.base_color_texture == b.base_color_texture;
+bool same(const rs::Material& a, const rs::Material& b) { return a == b; }
+
+// rs_material_desc as of API 0.4 ends at base_color_texture; 0.5 fields are
+// read only when struct_size covers them (see core.h).
+constexpr size_t kMaterialDescV04 = offsetof(rs_material_desc, specular_tint);
+constexpr size_t kTextureDescV05 = sizeof(rs_texture_desc);
+constexpr uint32_t kMaxTextures = 64;
+
+#define RS_HAS_FIELD(p, T, f) (size_t((p)->struct_size) >= offsetof(T, f) + sizeof(((T*)nullptr)->f))
+
+float clamp01(float v) { return std::clamp(v, 0.0f, 1.0f); }
+
+// Validates and copies the API 0.5 part of a material description.
+// Returns an error message, or nullptr on success.
+const char* read_material_v05(const rs_material_desc* d, rs::Material& m) {
+    if (!RS_HAS_FIELD(d, rs_material_desc, textures)) return nullptr;
+    const float vals[] = {d->specular_tint, d->anisotropic, d->anisotropic_rotation, d->sheen, d->sheen_tint,
+                          d->clearcoat, d->clearcoat_roughness, d->subsurface, d->subsurface_color[0],
+                          d->subsurface_color[1], d->subsurface_color[2], d->subsurface_radius,
+                          d->displacement_scale, d->displacement_midlevel};
+    if (!all_finite(std::begin(vals), std::end(vals))) return "rs_material_set: non-finite value";
+    m.specular_tint = clamp01(d->specular_tint);
+    m.anisotropic = clamp01(d->anisotropic);
+    m.anisotropic_rotation = d->anisotropic_rotation - std::floor(d->anisotropic_rotation); // wraps
+    m.sheen = clamp01(d->sheen);
+    m.sheen_tint = clamp01(d->sheen_tint);
+    m.clearcoat = clamp01(d->clearcoat);
+    m.clearcoat_roughness = clamp01(d->clearcoat_roughness);
+    m.subsurface = clamp01(d->subsurface);
+    for (int i = 0; i < 3; ++i) m.subsurface_color[i] = std::max(0.0f, d->subsurface_color[i]);
+    m.subsurface_radius = d->subsurface_radius > 0 ? d->subsurface_radius : 0.01f;
+    m.displacement_scale = d->displacement_scale;
+    m.displacement_midlevel = d->displacement_midlevel;
+    m.displacement_method = d->displacement_method == RS_DISPLACE_TRUE ? RS_DISPLACE_TRUE : RS_DISPLACE_BUMP;
+    if (d->texture_count == 0) return nullptr;
+    if (d->texture_count > kMaxTextures) return "rs_material_set: more than 64 textures";
+    if (!d->textures) return "rs_material_set: textures is null";
+    const uint32_t stride = d->textures[0].struct_size;
+    if (stride < kTextureDescV05) return "rs_material_set: textures[0].struct_size too small";
+    const auto* base = reinterpret_cast<const unsigned char*>(d->textures);
+    for (uint32_t i = 0; i < d->texture_count; ++i) {
+        const auto* t = reinterpret_cast<const rs_texture_desc*>(base + size_t(i) * stride);
+        if (t->struct_size != stride) return "rs_material_set: textures differ in struct_size";
+        if (t->slot >= RS_TEX_SLOT_COUNT || !t->path || !*t->path) continue; // newer slot or no image
+        if (!std::isfinite(t->amount) || !std::isfinite(t->box_blend) ||
+            !all_finite(std::begin(t->transform), std::end(t->transform)))
+            return "rs_material_set: non-finite texture value";
+        rs::Texture tex;
+        tex.slot = t->slot;
+        tex.path = t->path;
+        tex.amount = std::max(0.0f, t->amount);
+        tex.flags = t->flags;
+        tex.projection = t->projection <= RS_TEXPROJ_WORLD_BOX ? t->projection : uint32_t(RS_TEXPROJ_UV);
+        if (std::any_of(std::begin(t->transform), std::end(t->transform), [](float v) { return v != 0; }))
+            std::copy(std::begin(t->transform), std::end(t->transform), tex.transform.begin());
+        tex.box_blend = clamp01(t->box_blend);
+        m.textures.push_back(std::move(tex));
+    }
+    return nullptr;
 }
+
 bool same(const rs::Camera& a, const rs::Camera& b) {
     return a.projection == b.projection && a.eye == b.eye && a.target == b.target && a.up == b.up &&
            a.fov_y_deg == b.fov_y_deg && a.ortho_height == b.ortho_height && a.lens_shift == b.lens_shift &&
            a.near_clip == b.near_clip && a.far_clip == b.far_clip;
 }
 bool same(const rs::Environment& a, const rs::Environment& b) {
-    return a.kind == b.kind && a.sky_color == b.sky_color && a.strength == b.strength &&
-           a.sun_direction == b.sun_direction && a.sun_strength == b.sun_strength &&
-           a.sun_angle_deg == b.sun_angle_deg && a.hdri_path == b.hdri_path &&
-           a.hdri_rotation_deg == b.hdri_rotation_deg && a.ground_shadow_catcher == b.ground_shadow_catcher;
+    return a == b;
 }
 
 rs_status copy_rows(const uint8_t* src, size_t src_stride, uint8_t* dst, size_t dst_stride, uint32_t rows) {
@@ -349,7 +401,11 @@ RS_API rs_status RS_CALL rs_material_set(rs_session* s, uint32_t material_id, co
     const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
     return guarded(fn_name, [&] {
         RS_CHECK_SESSION(s);
-        RS_CHECK_STRUCT(d, "mat");
+        // API 0.4 callers pass the shorter struct (no 0.5 fields).
+        if (!d) return fail(RS_ERR_INVALID_ARG, "rs_material_set: mat is null");
+        if (d->struct_size < kMaterialDescV04)
+            return fail(RS_ERR_INVALID_ARG, "rs_material_set: mat->struct_size " + std::to_string(d->struct_size) +
+                                                " < " + std::to_string(kMaterialDescV04));
         const float vals[] = {d->base_color[0], d->base_color[1], d->base_color[2], d->metallic, d->roughness,
                               d->specular, d->transmission, d->ior, d->alpha, d->emission_color[0],
                               d->emission_color[1], d->emission_color[2], d->emission_strength};
@@ -367,6 +423,14 @@ RS_API rs_status RS_CALL rs_material_set(rs_session* s, uint32_t material_id, co
         m.emission_strength = d->emission_strength;
         m.thin_walled = d->thin_walled != 0;
         if (d->base_color_texture) m.base_color_texture = d->base_color_texture;
+        if (const char* err = read_material_v05(d, m)) return fail(RS_ERR_INVALID_ARG, err);
+        const bool has_base_tex = std::any_of(m.textures.begin(), m.textures.end(),
+                                              [](const rs::Texture& t) { return t.slot == RS_TEX_BASE_COLOR; });
+        if (!m.base_color_texture.empty() && !has_base_tex) {
+            rs::Texture t;
+            t.path = m.base_color_texture;
+            m.textures.insert(m.textures.begin(), std::move(t));
+        }
         auto it = s->materials.find(material_id);
         if (it != s->materials.end() && same(it->second, m)) return RS_OK;
         s->materials[material_id] = std::move(m);
@@ -379,19 +443,25 @@ RS_API rs_status RS_CALL rs_layer_set(rs_session* s, uint32_t layer_id, const rs
     const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
     return guarded(fn_name, [&] {
         RS_CHECK_SESSION(s);
-        RS_CHECK_STRUCT(d, "layer");
+        if (!d || d->struct_size < offsetof(rs_layer_desc, flags))
+            return fail(RS_ERR_INVALID_ARG, "rs_layer_set: short descriptor");
         if (!all_finite(std::begin(d->color), std::end(d->color)))
             return fail(RS_ERR_INVALID_ARG, "rs_layer_set: non-finite colour");
         rs::Layer l;
         l.color = {d->color[0], d->color[1], d->color[2]};
         l.visible = d->visible != 0;
+        if (RS_HAS_FIELD(d, rs_layer_desc, flags)) {
+            l.glazing = (d->flags & 1u) != 0;
+            l.ghost = (d->flags & 2u) != 0;
+        }
         auto it = s->layers.find(layer_id);
         const bool existed = it != s->layers.end();
         const rs::Layer old = existed ? it->second : rs::Layer{};
-        if (existed && old.color == l.color && old.visible == l.visible) return RS_OK;
+        const bool altered = !existed || old.visible != l.visible || old.ghost != l.ghost || old.glazing != l.glazing;
+        if (!altered && old.color == l.color) return RS_OK;
         s->layers[layer_id] = l;
         // Visibility changes what geometry exists; colour feeds LINE-mode fills.
-        if (!existed || old.visible != l.visible) s->dirty_geometry = true;
+        if (altered) s->dirty_geometry = true;
         if (!existed || old.color != l.color) s->dirty_materials = true;
         return RS_OK;
     });
@@ -445,7 +515,8 @@ RS_API rs_status RS_CALL rs_environment_set(rs_session* s, const rs_environment_
     const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
     return guarded(fn_name, [&] {
         RS_CHECK_SESSION(s);
-        RS_CHECK_STRUCT(d, "env");
+        if (!d || d->struct_size < offsetof(rs_environment_desc, lights))
+            return fail(RS_ERR_INVALID_ARG, "rs_environment_set: truncated descriptor");
         if (d->kind < RS_ENV_UNIFORM || d->kind > RS_ENV_HDRI)
             return fail(RS_ERR_INVALID_ARG, "rs_environment_set: unknown kind");
         if (d->kind == RS_ENV_HDRI && s->backend->kind() == RS_BACKEND_REFERENCE)
@@ -470,6 +541,32 @@ RS_API rs_status RS_CALL rs_environment_set(rs_session* s, const rs_environment_
         if (d->hdri_path) e.hdri_path = d->hdri_path;
         e.hdri_rotation_deg = d->hdri_rotation_deg;
         e.ground_shadow_catcher = d->ground_shadow_catcher != 0;
+        if (d->struct_size >= sizeof(*d)) {
+            if (d->ground_mode > 2 || !std::isfinite(d->ground_elevation) || d->light_count > 4096 ||
+                (d->light_count && !d->lights))
+                return fail(RS_ERR_INVALID_ARG, "rs_environment_set: invalid ground or light array");
+            e.ground_mode = d->ground_mode;
+            e.ground_elevation = d->ground_elevation;
+            e.lights.reserve(d->light_count);
+            for (uint32_t i = 0; i < d->light_count; ++i) {
+                const auto& l = d->lights[i];
+                if (l.kind > 4 || !std::isfinite(l.power) || l.power < 0 || !(l.smooth >= 0 && l.smooth <= 1) ||
+                    !(l.spot_angle >= 0 && l.spot_angle <= 3.142f))
+                    return fail(RS_ERR_INVALID_ARG, "rs_environment_set: invalid lamp");
+                rs::Lamp lamp;
+                lamp.kind = l.kind;
+                for (int j = 0; j < 3; ++j) {
+                    if (!(l.color[j] >= 0 && l.color[j] <= 1) || !(std::abs(l.location[j]) < 1e15) ||
+                        !(std::abs(l.direction[j]) < 1e15) || !(std::abs(l.u[j]) < 1e15) || !(std::abs(l.v[j]) < 1e15))
+                        return fail(RS_ERR_INVALID_ARG, "rs_environment_set: invalid lamp vector");
+                    lamp.location[j] = l.location[j]; lamp.color[j] = l.color[j];
+                    lamp.direction[j] = l.direction[j]; lamp.u[j] = l.u[j]; lamp.v[j] = l.v[j];
+                }
+                lamp.power = l.power; lamp.angle = l.spot_angle; lamp.smooth = l.smooth;
+                lamp.shadows = l.cast_shadows != 0;
+                e.lights.push_back(lamp);
+            }
+        }
         if (same(e, s->environment)) return RS_OK;
         s->environment = std::move(e);
         s->dirty_environment = true;
@@ -515,7 +612,8 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
         if (!d || d->struct_size < offsetof(rs_render_settings, flags))
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: missing or truncated settings");
         const uint32_t flags = d->struct_size >= sizeof(rs_render_settings) ? d->flags : 0;
-        if (flags & ~uint32_t(RS_RENDER_TRANSPARENT | RS_RENDER_NO_SHADOWS))
+        if (flags & ~uint32_t(RS_RENDER_TRANSPARENT | RS_RENDER_NO_SHADOWS | RS_RENDER_NO_LAMPS |
+                              RS_RENDER_NO_PORTALS | RS_RENDER_GROUND))
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: unsupported flags");
         if (d->width == 0 || d->height == 0 || d->width > 16384 || d->height > 16384)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: width/height must be 1..16384");
@@ -534,6 +632,9 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
         s->settings.ao_distance = d->ao_distance > 0 ? d->ao_distance : 1.0f;
         s->settings.transparent = (flags & RS_RENDER_TRANSPARENT) != 0;
         s->settings.shadows = (flags & RS_RENDER_NO_SHADOWS) == 0;
+        s->settings.lamps = !(flags & RS_RENDER_NO_LAMPS);
+        s->settings.portals = !(flags & RS_RENDER_NO_PORTALS);
+        s->settings.ground = (flags & RS_RENDER_GROUND) != 0;
         s->render_active = true;
         try {
             s->restart_render(rs_session::clock::now());
@@ -571,21 +672,30 @@ RS_API rs_status RS_CALL rs_look_set(rs_session* s, const rs_look_desc* d) {
     const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
     const rs_status st = guarded(fn_name, [&]() -> rs_status {
         RS_CHECK_SESSION(s);
-        RS_CHECK_STRUCT(d, "look");
-        if (d->view != RS_VIEW_AGX && d->view != RS_VIEW_STANDARD)
+        // API 0.4 callers pass the struct without haze/glare: those stay 0.
+        if (!d || d->struct_size < offsetof(rs_look_desc, haze))
+            return fail(RS_ERR_INVALID_ARG, "rs_look_set: look is null or its struct_size is too small");
+        rs_look_desc l{};
+        std::memcpy(&l, d, std::min<size_t>(d->struct_size, sizeof(rs_look_desc)));
+        if (l.view != RS_VIEW_AGX && l.view != RS_VIEW_STANDARD)
             return fail(RS_ERR_INVALID_ARG, "rs_look_set: unknown view transform");
-        const float vals[] = {d->exposure_ev, d->white_balance_k, d->contrast, d->saturation, d->grain, d->vignette};
+        const float vals[] = {l.exposure_ev, l.white_balance_k, l.contrast, l.saturation, l.grain, l.vignette,
+                              l.haze, l.haze_distance, l.haze_color[0], l.haze_color[1], l.haze_color[2], l.glare};
         if (!all_finite(std::begin(vals), std::end(vals))) return fail(RS_ERR_INVALID_ARG, "rs_look_set: non-finite value");
-        if (d->white_balance_k < 1000 || d->white_balance_k > 40000)
+        if (l.white_balance_k < 1000 || l.white_balance_k > 40000)
             return fail(RS_ERR_INVALID_ARG, "rs_look_set: white_balance_k must be in [1000, 40000]");
-        if (!(d->contrast > 0) || d->saturation < 0)
+        if (!(l.contrast > 0) || l.saturation < 0)
             return fail(RS_ERR_INVALID_ARG, "rs_look_set: contrast must be > 0 and saturation >= 0");
+        if (l.haze_distance < 0 || l.haze_color[0] < 0 || l.haze_color[1] < 0 || l.haze_color[2] < 0)
+            return fail(RS_ERR_INVALID_ARG, "rs_look_set: haze_distance and haze_color must be >= 0");
         std::lock_guard<std::mutex> lock(s->frame_mutex);
-        s->look = *d;
+        s->look = l;
         s->look.struct_size = sizeof(rs_look_desc);
-        s->look.exposure_ev = std::clamp(d->exposure_ev, -32.0f, 32.0f);
-        s->look.grain = std::clamp(d->grain, 0.0f, 1.0f);
-        s->look.vignette = std::clamp(d->vignette, 0.0f, 1.0f);
+        s->look.exposure_ev = std::clamp(l.exposure_ev, -32.0f, 32.0f);
+        s->look.grain = std::clamp(l.grain, 0.0f, 1.0f);
+        s->look.vignette = std::clamp(l.vignette, 0.0f, 1.0f);
+        s->look.haze = std::clamp(l.haze, 0.0f, 1.0f);
+        s->look.glare = std::clamp(l.glare, 0.0f, 1.0f);
         s->display_valid = false;
         return RS_OK;
     });

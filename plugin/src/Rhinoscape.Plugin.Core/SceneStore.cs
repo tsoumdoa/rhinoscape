@@ -43,7 +43,7 @@ public sealed record SceneStats(int Instances, int Meshes, long Triangles, long 
 /// <see cref="WriteCommittedSnapshot"/> may run on any thread (the protocol builds snapshots on
 /// the thread pool); it only reads committed state, under the same lock Commit applies it with.
 /// </summary>
-public sealed class SceneStore
+public sealed partial class SceneStore
 {
     private readonly record struct MeshKey(Guid ObjectId, int Index);
 
@@ -183,6 +183,34 @@ public sealed class SceneStore
 
     public bool HasMaterial(uint materialKey) => _materialSources.ContainsKey(materialKey);
 
+    /// <summary>Reuse the queue's key after undo even when RenderHash differs from the queue CRC.</summary>
+    public uint ResolveMaterialKey(uint renderHash, MaterialSource material)
+    {
+        if (_materialSources.TryGetValue(renderHash, out var current) && current == material)
+            return renderHash;
+        foreach (var existing in _materialSources)
+            if (existing.Value == material) return existing.Key;
+        // A pre-existing queue material with the same hash can still be in use.
+        while (_materialSources.ContainsKey(renderHash)) renderHash = unchecked(renderHash + 1);
+        SetMaterial(renderHash, material);
+        return renderHash;
+    }
+
+    /// <summary>Rhino can change object materials without sending an instance delta.
+    /// Resolve only affected top-level objects, keeping the queue authoritative for block leaves.</summary>
+    public void RefreshObjectMaterials(IReadOnlyDictionary<Guid, uint> materials)
+    {
+        if (materials.Count == 0) return;
+        var changes = new List<(uint Id, uint Key)>();
+        foreach (var pair in _sources)
+        {
+            var src = pair.Value;
+            if (src.InstancePath.Count == 0 && materials.TryGetValue(src.ObjectId, out var key) &&
+                src.MaterialKey != key) changes.Add((pair.Key, key));
+        }
+        foreach (var change in changes) SetInstanceMaterial(change.Id, change.Key);
+    }
+
     public void SetMaterial(uint materialKey, MaterialSource source)
     {
         if (_materialSources.TryGetValue(materialKey, out var old) && old == source) return;
@@ -241,6 +269,21 @@ public sealed class SceneStore
     }
 
     public void SetEnvironment(EnvironmentRecord environment) => _environment = environment;
+
+    // The ChangeQueue reports sun independently of the document's other lights.
+    public void SetSun(EnvironmentRecord sun) => _environment = _environment == null ? sun : sun with
+    {
+        Lights = _environment.Lights, GroundMode = _environment.GroundMode,
+        GroundElevation = _environment.GroundElevation, GroundShadowCatcher = _environment.GroundShadowCatcher
+    };
+
+    public void SetLighting(Rhinoscape.Protocol.DocumentLight[] lights, uint mode, double z, bool shadowOnly)
+    {
+        var current = _environment ?? new EnvironmentRecord { SunStrength = 0 };
+        if (mode == current.GroundMode && z == current.GroundElevation &&
+            shadowOnly == current.GroundShadowCatcher && current.Lights.SequenceEqual(lights)) return;
+        _environment = current with { Lights = lights, GroundMode = mode, GroundElevation = z, GroundShadowCatcher = shadowOnly };
+    }
 
     public bool HasPendingChanges =>
         _dirtyInstances.Count > 0 || _dirtyMaterials.Count > 0 || _dirtyLayers.Count > 0 || _purgedLayers.Count > 0 ||

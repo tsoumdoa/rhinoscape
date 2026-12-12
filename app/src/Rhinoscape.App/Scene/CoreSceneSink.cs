@@ -22,13 +22,17 @@ public sealed class CoreSceneSink(CoreSession session) : ISceneSink
     public void RemoveInstance(ulong instanceId) => Session.RemoveInstance(instanceId);
 
     public void UpsertMaterial(uint materialId, MaterialData material)
-        => Session.SetMaterial(materialId, ToNative(material), material.BaseColorTexture);
+    {
+        var (textures, paths) = ToNativeTextures(material);
+        Session.SetMaterial(materialId, ToNative(material), material.BaseColorTexture, textures, paths);
+    }
 
     public void UpsertLayer(uint layerId, LayerData layer) => Session.SetLayer(layerId, ToNative(layer));
 
     public void SetCamera(CameraData camera) => Session.SetCamera(ToNative(camera));
 
-    public void SetEnvironment(EnvironmentData environment) => Session.SetEnvironment(ToNative(environment), environment.HdriPath);
+    public void SetEnvironment(EnvironmentData environment) =>
+        Session.SetEnvironment(ToNative(environment), environment.HdriPath, environment.Lights);
 
     public void Commit(ulong revision)
     {
@@ -65,7 +69,44 @@ public sealed class CoreSceneSink(CoreSession session) : ISceneSink
         d.emission_color[0] = m.EmissionColor.R; d.emission_color[1] = m.EmissionColor.G; d.emission_color[2] = m.EmissionColor.B;
         d.emission_strength = m.EmissionStrength;
         d.thin_walled = m.ThinWalled ? 1 : 0;
-        return d; // base_color_texture is marshalled by CoreSession.SetMaterial
+        d.specular_tint = m.SpecularTint;
+        d.anisotropic = m.Anisotropic;
+        d.anisotropic_rotation = m.AnisotropicRotation;
+        d.sheen = m.Sheen;
+        d.sheen_tint = m.SheenTint;
+        d.clearcoat = m.Clearcoat;
+        d.clearcoat_roughness = m.ClearcoatRoughness;
+        d.subsurface = m.Subsurface;
+        d.subsurface_color[0] = m.SubsurfaceColor.R; d.subsurface_color[1] = m.SubsurfaceColor.G; d.subsurface_color[2] = m.SubsurfaceColor.B;
+        d.subsurface_radius = m.SubsurfaceRadius;
+        d.displacement_scale = m.DisplacementScale;
+        d.displacement_midlevel = m.DisplacementMidlevel;
+        d.displacement_method = m.DisplacementMethod;
+        return d; // base_color_texture and textures are marshalled by CoreSession.SetMaterial
+    }
+
+    /// <summary>Texture records (paths separate: CoreSession marshals them), at most 64 as the core allows.</summary>
+    public static unsafe (rs_texture_desc[]? Textures, string?[]? Paths) ToNativeTextures(MaterialData m)
+    {
+        var list = m.Textures?.Where(t => !string.IsNullOrEmpty(t.Path)).Take(64).ToArray();
+        if (list is not { Length: > 0 }) return (null, null);
+        var native = new rs_texture_desc[list.Length];
+        var paths = new string?[list.Length];
+        for (int i = 0; i < list.Length; i++)
+        {
+            var t = list[i];
+            var d = rs_texture_desc.Create();
+            d.slot = t.Slot;
+            d.amount = t.Amount;
+            d.flags = t.Flags;
+            d.projection = t.Projection;
+            if (t.Transform is { Length: 12 } tf)
+                for (int k = 0; k < 12; k++) d.transform[k] = tf[k];
+            d.box_blend = t.BoxBlend;
+            native[i] = d;
+            paths[i] = t.Path;
+        }
+        return (native, paths);
     }
 
     public static unsafe rs_layer_desc ToNative(LayerData l)
@@ -73,6 +114,9 @@ public sealed class CoreSceneSink(CoreSession session) : ISceneSink
         var d = rs_layer_desc.Create();
         d.color[0] = l.Color.R; d.color[1] = l.Color.G; d.color[2] = l.Color.B;
         d.visible = l.Visible ? 1 : 0;
+        if (l.FullPath?.Contains("glass", StringComparison.OrdinalIgnoreCase) == true ||
+            l.FullPath?.Contains("glazing", StringComparison.OrdinalIgnoreCase) == true) d.flags |= 1;
+        if (l.Ghost) d.flags |= 2;
         return d;
     }
 
@@ -108,6 +152,8 @@ public sealed class CoreSceneSink(CoreSession session) : ISceneSink
         d.sun_angle_deg = e.SunAngleDeg;
         d.hdri_rotation_deg = e.HdriRotationDeg;
         d.ground_shadow_catcher = e.GroundShadowCatcher ? 1 : 0;
+        d.ground_mode = e.GroundMode;
+        d.ground_elevation = e.GroundElevation;
         return d; // hdri_path is marshalled by CoreSession.SetEnvironment
     }
 }

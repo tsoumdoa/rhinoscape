@@ -75,6 +75,35 @@ public partial class MainViewModel : ObservableObject
     public bool IsMuted => SelectedMode == ViewMode.Muted;
     [ObservableProperty] private bool _transparentBackground;
     [ObservableProperty] private bool _shadows = true;
+    [ObservableProperty] private bool _documentLights = true;
+    [ObservableProperty] private bool _windowPortals = true;
+    [ObservableProperty] private bool _documentGround;
+    public sealed record GhostChoice(string? Path)
+    {
+        public override string ToString() => Path ?? "No override";
+    }
+    [ObservableProperty] private GhostChoice[] _ghostChoices = [new(null)];
+    [ObservableProperty] private GhostChoice? _ghostLayer = new(null);
+    public event Action<string?>? GhostChanged;
+    private bool _refreshingLayers;
+    public void RefreshLayers(string[] paths)
+    {
+        var previous = GhostLayer?.Path;
+        _refreshingLayers = true;
+        try
+        {
+            GhostChoices = [new(null), .. paths.Select(p => new GhostChoice(p))];
+            GhostLayer = GhostChoices.FirstOrDefault(c => c.Path == previous) ?? GhostChoices[0];
+        }
+        finally { _refreshingLayers = false; }
+        if (previous != GhostLayer?.Path) GhostChanged?.Invoke(GhostLayer?.Path);
+    }
+    partial void OnGhostLayerChanged(GhostChoice? value)
+    {
+        if (!_refreshingLayers) GhostChanged?.Invoke(value?.Path);
+    }
+    public bool CanUseDocumentLighting => LightingSources.Contains(LightingSource.Rhino) &&
+        _host?.SessionInfo?.Backend == RsBackendKind.Cycles;
     [ObservableProperty] private PresetItem _selectedPresetItem;
     [ObservableProperty] private double _timeOfDay;
     [ObservableProperty] private double _exposureEv;
@@ -227,9 +256,13 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnTransparentBackgroundChanged(bool value) => PushRenderOptions();
     partial void OnShadowsChanged(bool value) => PushRenderOptions();
+    partial void OnDocumentLightsChanged(bool value) => PushRenderOptions();
+    partial void OnWindowPortalsChanged(bool value) => PushRenderOptions();
+    partial void OnDocumentGroundChanged(bool value) => PushRenderOptions();
     public RenderParams CurrentRenderOptions => new(SelectedMode, (uint)Math.Clamp(Math.Round(MaxSamples ?? 0), 0, 1_000_000),
         Math.Clamp(ResolutionScale, 0.1, 4), (TransparentBackground ? RenderFlags.Transparent : 0) |
-        (Shadows ? 0 : RenderFlags.NoShadows));
+        (Shadows ? 0 : RenderFlags.NoShadows) | (DocumentLights ? 0 : RenderFlags.NoLamps) |
+        (WindowPortals ? 0 : RenderFlags.NoPortals) | (DocumentGround ? RenderFlags.Ground : 0));
 
     private void PushEnvironment() => _host?.SetEnvironment(Lighting.Resolve(SelectedPreset, TimeOfDay, Rotation),
         Lighting == LightingSource.Rhino);

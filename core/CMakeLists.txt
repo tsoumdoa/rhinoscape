@@ -41,6 +41,7 @@ target_compile_definitions(rs_core_headers INTERFACE RS_CORE_BUILD)
 add_library(rs_core_obj OBJECT
   src/api.cpp
   src/session.cpp
+  src/device_select.cpp
   src/look/look.cpp
   src/look/diagram.cpp
   src/backends/reference/bvh.cpp
@@ -90,9 +91,11 @@ if(RS_BUILD_TESTS)
     tests/test_api.cpp
     tests/test_look.cpp
     tests/test_diagram.cpp
-    tests/test_reference.cpp)
+    tests/test_reference.cpp
+    tests/test_materials.cpp
+    tests/test_device_select.cpp)
   if(TARGET rs_backend_cycles)
-    target_sources(rs_core_tests PRIVATE tests/test_cycles.cpp)
+    target_sources(rs_core_tests PRIVATE tests/test_cycles.cpp tests/test_cycles_materials.cpp)
   endif()
   target_link_libraries(rs_core_tests PRIVATE rs_core_obj doctest_header)
   target_include_directories(rs_core_tests PRIVATE tools)

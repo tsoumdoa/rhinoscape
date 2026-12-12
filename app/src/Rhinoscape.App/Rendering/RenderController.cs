@@ -37,6 +37,8 @@ public sealed class RenderController : IRenderHost, IDisposable
     private double? _aspect;
     private CameraData? _pendingCamera;
     private (EnvironmentData Light, bool FollowSun)? _pendingEnvironment;
+    private string? _pendingGhost;
+    public void SetGhost(string? path) => _pendingGhost = path ?? "";
     private LookData? _pendingLook;
     private volatile bool _restartPending;
     private RenderParams _options = new(ViewMode.Photo, 256, 1.0);
@@ -203,7 +205,8 @@ public sealed class RenderController : IRenderHost, IDisposable
 
     private void ApplyPending(bool restart = true)
     {
-        if ((_pendingCamera is not null || _pendingEnvironment is not null) && _hasScene) CommitPendingScene();
+        if ((_pendingCamera is not null || _pendingEnvironment is not null || _pendingGhost != null) && _hasScene)
+            CommitPendingScene();
         if (_pendingLook is { } look)
         {
             _session.SetLook(look.ToNative()); // fires the frame callback (API 0.2), so the pump re-reads
@@ -236,6 +239,11 @@ public sealed class RenderController : IRenderHost, IDisposable
         if (!Monitor.TryEnter(_sceneLock)) return;
         try
         {
+            if (_pendingGhost is { } path)
+            {
+                _remote?.ApplyGhost(path);
+                _pendingGhost = null;
+            }
             if (_pendingCamera is { } cam)
             {
                 if (_remote != null)

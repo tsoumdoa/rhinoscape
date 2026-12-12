@@ -14,6 +14,7 @@ struct CyclesStats {
     uint32_t objects = 0;      // Cycles objects created for visible instances
     uint32_t meshes = 0;       // Cycles meshes (one per mesh x shader pair)
     uint32_t mesh_builds = 0;  // Cycles meshes created since the backend was created
+    uint32_t portals = 0;      // glazed openings, each sampled from both sides
     uint32_t sessions = 0;     // Cycles sessions created (> 1 after recovering from a failure)
 };
 
