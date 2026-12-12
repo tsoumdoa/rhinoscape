@@ -1,0 +1,18 @@
+diff --git a/third_party/hipew/src/hipew.c b/third_party/hipew/src/hipew.c
+index 4a5efa4c0..e38fc07aa 100644
+--- a/third_party/hipew/src/hipew.c
++++ b/third_party/hipew/src/hipew.c
+@@ -242,8 +242,11 @@ static int hipewHipInit(void)
+ {
+   /* Library paths. */
+ #ifdef _WIN32
+-  /* Expected in C:/Windows/System32 or similar, no path needed. */
+-  const char *hip_paths[] = {WIN_DRIVER, NULL};
++  /* Expected in C:/Windows/System32 or similar, no path needed.
++   * rhinoscape: prefer the HIP 7 runtime, which the OpenImageDenoise HIP device of the
++   * pinned library bundle uses. OIDN can only read device pointers that were allocated
++   * by the same HIP runtime instance, so both must load the same DLL. */
++  const char *hip_paths[] = {"amdhip64_7.dll", WIN_DRIVER, NULL};
+ #elif defined(__APPLE__)
+   /* Default installation path. */
+   const char *hip_paths[] = {"", NULL};

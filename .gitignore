@@ -1,0 +1,16 @@
+# build output
+build/
+out/
+bin/
+obj/
+*.user
+.vs/
+.vscode/
+*.suo
+artifacts/
+# local deps live outside the repo, but just in case
+.deps/
+external/
+# benchmark scratch renders (results markdown/json are committed)
+tools/bench/out/
+*.log

@@ -1,0 +1,64 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Rhinoscape.App.App"
+             RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <SolidColorBrush x:Key="RsRailBrush" Color="#1B1C1E" />
+    <SolidColorBrush x:Key="RsViewportBrush" Color="#111213" />
+    <SolidColorBrush x:Key="RsLineBrush" Color="#2A2B2E" />
+    <SolidColorBrush x:Key="RsMutedTextBrush" Color="#8A8D93" />
+    <SolidColorBrush x:Key="RsAccentBrush" Color="#C9B48A" />
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme />
+
+    <Style Selector="TextBlock.caption">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="Foreground" Value="{StaticResource RsMutedTextBrush}" />
+      <Setter Property="Margin" Value="0,14,0,6" />
+    </Style>
+    <Style Selector="TextBlock.value">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="Foreground" Value="{StaticResource RsMutedTextBrush}" />
+      <Setter Property="HorizontalAlignment" Value="Right" />
+    </Style>
+
+    <!-- Mode pills -->
+    <Style Selector="ListBox.pills">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style Selector="ListBox.pills ListBoxItem">
+      <Setter Property="Padding" Value="9,4" />
+      <Setter Property="Margin" Value="0,0,4,4" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="ListBox.pills ListBoxItem:selected /template/ ContentPresenter">
+      <Setter Property="Background" Value="#3A3B3F" />
+    </Style>
+
+    <!-- Preset tiles -->
+    <Style Selector="ListBox.tiles">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style Selector="ListBox.tiles ListBoxItem">
+      <Setter Property="Padding" Value="3" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="ListBox.tiles ListBoxItem:selected /template/ ContentPresenter">
+      <Setter Property="Background" Value="#34353A" />
+    </Style>
+
+    <Style Selector="Button.flat, ToggleButton.flat">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Padding" Value="10,4" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+  </Application.Styles>
+</Application>

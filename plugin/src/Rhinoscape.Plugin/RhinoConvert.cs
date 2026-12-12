@@ -1,0 +1,163 @@
+using Rhino;
+using Rhino.Display;
+using Rhino.DocObjects;
+using Rhino.Geometry;
+using Rhino.Render;
+using Rhinoscape.Plugin.Core;
+
+namespace Rhinoscape.Plugin;
+
+/// <summary>The only place RhinoCommon types are turned into Rhino-independent sources.</summary>
+internal static class RhinoConvert
+{
+    /// <summary>Metres per model unit, including custom unit systems (scale stored in the document).</summary>
+    public static double MetresPerUnit(RhinoDoc doc)
+    {
+        if (doc.ModelUnitSystem == UnitSystem.CustomUnits)
+            return doc.GetCustomUnitSystem(true, out _, out double metresPerCustomUnit) && metresPerCustomUnit > 0 && !double.IsNaN(metresPerCustomUnit)
+                ? metresPerCustomUnit
+                : 1.0;
+        var known = Units.MetresPerUnit((int)doc.ModelUnitSystem);
+        if (known.HasValue) return known.Value;
+        var s = RhinoMath.UnitScale(doc.ModelUnitSystem, UnitSystem.Meters); // None and future systems
+        return s > 0 && !double.IsNaN(s) ? s : 1.0;
+    }
+
+    public static double[] ToArray(Transform t) => new[]
+    {
+        t.M00, t.M01, t.M02, t.M03,
+        t.M10, t.M11, t.M12, t.M13,
+        t.M20, t.M21, t.M22, t.M23,
+        t.M30, t.M31, t.M32, t.M33,
+    };
+
+    public static Vec3 ToVec(Point3d p) => new(p.X, p.Y, p.Z);
+    public static Vec3 ToVec(Vector3d v) => new(v.X, v.Y, v.Z);
+
+    /// <summary>
+    /// Copies a Rhino render mesh out into a triangle mesh rebased to its bounding-box centre.
+    /// Positions are read in double precision (Rhino may store double vertices) so geometry far
+    /// from the world origin keeps its precision; the origin goes into the instance transform.
+    /// </summary>
+    public static RebasedMesh? ToMesh(Mesh m)
+    {
+        int vc = m.Vertices.Count;
+        if (vc < 3 || m.Faces.Count == 0) return null;
+        var pts = m.Vertices.ToPoint3dArray();
+        var positions = new double[pts.Length * 3];
+        for (int i = 0; i < pts.Length; i++)
+        {
+            positions[i * 3] = pts[i].X; positions[i * 3 + 1] = pts[i].Y; positions[i * 3 + 2] = pts[i].Z;
+        }
+        var normals = m.Normals.Count == vc ? m.Normals.ToFloatArray() : null;
+        var uvs = m.TextureCoordinates.Count == vc ? m.TextureCoordinates.ToFloatArray() : null;
+        var faces = m.Faces.ToIntArray(false);
+        if (faces.Length != m.Faces.Count * 4)
+        {
+            // Defensive: the 4-per-face layout of ToIntArray(false) is assumed, not documented.
+            faces = new int[m.Faces.Count * 4];
+            for (int i = 0; i < m.Faces.Count; i++)
+            {
+                var f = m.Faces[i];
+                faces[i * 4] = f.A; faces[i * 4 + 1] = f.B; faces[i * 4 + 2] = f.C; faces[i * 4 + 3] = f.D;
+            }
+        }
+        return MeshBuilder.FromRhinoFacesRebased(positions, normals, uvs, faces);
+    }
+
+    public static IEnumerable<LayerSource> Layers(RhinoDoc doc)
+    {
+        foreach (var l in doc.Layers)
+        {
+            if (l == null) continue;
+            yield return new LayerSource
+            {
+                Id = l.Id,
+                ParentId = l.ParentLayerId,
+                FullPath = l.FullPath ?? l.Name ?? "",
+                Visible = l.IsVisible,
+                IsDeleted = l.IsDeleted,
+                R = l.Color.R,
+                G = l.Color.G,
+                B = l.Color.B,
+            };
+        }
+    }
+
+    public static CameraSource Camera(RhinoViewport vp)
+    {
+        var vi = new ViewportInfo(vp);
+        vi.GetFrustum(out double l, out double r, out double b, out double t, out double n, out double f);
+        return new CameraSource
+        {
+            IsParallel = vi.IsParallelProjection,
+            Location = ToVec(vi.CameraLocation),
+            Direction = ToVec(vi.CameraDirection),
+            Up = ToVec(vi.CameraUp),
+            Target = ToVec(vi.TargetPoint),
+            Left = l, Right = r, Bottom = b, Top = t, Near = n, Far = f,
+            ViewportName = vp.Name ?? "",
+        };
+    }
+
+    public static EnvironmentRecord Sun(Light? sun)
+    {
+        if (sun == null) return SunMath.FromSun(false, new Vec3(0, 0, -1), 0);
+        return SunMath.FromSun(sun.IsEnabled, ToVec(sun.Direction), sun.Intensity);
+    }
+
+    public static MaterialSource Material(RenderMaterial? rm)
+    {
+        if (rm == null) return new MaterialSource { Kind = MaterialKind.Default, Name = "Rhino default" };
+        var kind = KindOf(rm.TypeId);
+        using var m = rm.ToMaterial(RenderTexture.TextureGeneration.Skip);
+        var src = new MaterialSource
+        {
+            Name = rm.Name ?? "",
+            Kind = kind,
+            Diffuse = Rgb(m.DiffuseColor),
+            Reflection = Rgb(m.ReflectionColor),
+            TransparentColor = Rgb(m.TransparentColor),
+            Emission = Rgb(m.EmissionColor),
+            Reflectivity = m.Reflectivity,
+            Shine = m.Shine,
+            Transparency = m.Transparency,
+            Ior = m.IndexOfRefraction,
+            DiffuseTexturePath = m.GetBitmapTexture()?.FileReference?.FullPath,
+        };
+        if (m.IsPhysicallyBased && m.PhysicallyBased is { } pbr)
+        {
+            src = src with
+            {
+                IsPhysicallyBased = true,
+                PbrBaseColor = Rgb(pbr.BaseColor),
+                PbrMetallic = pbr.Metallic,
+                PbrRoughness = pbr.Roughness,
+                PbrSpecular = pbr.Specular,
+                PbrOpacity = pbr.Opacity,
+                PbrOpacityIor = pbr.OpacityIOR,
+                PbrOpacityRoughness = pbr.OpacityRoughness,
+                PbrAlpha = pbr.Alpha,
+                PbrEmission = Rgb(pbr.Emission),
+            };
+        }
+        return src;
+    }
+
+    private static MaterialKind KindOf(Guid typeId)
+    {
+        if (typeId == ContentUuids.PhysicallyBasedMaterialType) return MaterialKind.PhysicallyBased;
+        if (typeId == ContentUuids.PlasterMaterialType) return MaterialKind.Plaster;
+        if (typeId == ContentUuids.PlasticMaterialType) return MaterialKind.Plastic;
+        if (typeId == ContentUuids.PaintMaterialType) return MaterialKind.Paint;
+        if (typeId == ContentUuids.MetalMaterialType) return MaterialKind.Metal;
+        if (typeId == ContentUuids.GlassMaterialType) return MaterialKind.Glass;
+        if (typeId == ContentUuids.GemMaterialType) return MaterialKind.Gem;
+        if (typeId == ContentUuids.EmissionMaterialType) return MaterialKind.Emission;
+        if (typeId == ContentUuids.PictureMaterialType) return MaterialKind.Picture;
+        return MaterialKind.Custom;
+    }
+
+    private static Core.Rgb Rgb(System.Drawing.Color c) => new(c.R / 255f, c.G / 255f, c.B / 255f);
+    private static Core.Rgb Rgb(Color4f c) => new(c.R, c.G, c.B);
+}

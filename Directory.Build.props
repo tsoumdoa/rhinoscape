@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <Company>rhinoscape contributors</Company>
+    <Product>rhinoscape</Product>
+    <Version>0.0.1</Version>
+  </PropertyGroup>
+</Project>

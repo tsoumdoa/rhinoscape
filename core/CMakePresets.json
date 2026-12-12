@@ -1,0 +1,83 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "windows-release",
+      "displayName": "Windows Release (Ninja, MSVC)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "cl"
+      }
+    },
+    {
+      "name": "windows-release-cycles",
+      "inherits": "windows-release",
+      "displayName": "Windows Release with Cycles",
+      "binaryDir": "${sourceDir}/build/release-cycles",
+      "cacheVariables": {
+        "RS_WITH_CYCLES": "ON"
+      }
+    },
+    {
+      "name": "windows-debug",
+      "inherits": "windows-release",
+      "binaryDir": "${sourceDir}/build/debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "windows-zig-release",
+      "displayName": "Windows Release (Ninja, Zig clang fallback, no MSVC needed)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/zig",
+      "toolchainFile": "${sourceDir}/cmake/zig-windows.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows-release",
+      "configurePreset": "windows-release"
+    },
+    {
+      "name": "windows-release-cycles",
+      "configurePreset": "windows-release-cycles"
+    },
+    {
+      "name": "windows-debug",
+      "configurePreset": "windows-debug"
+    },
+    {
+      "name": "windows-zig-release",
+      "configurePreset": "windows-zig-release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "windows-release",
+      "configurePreset": "windows-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-release-cycles",
+      "configurePreset": "windows-release-cycles",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-zig-release",
+      "configurePreset": "windows-zig-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,179 @@
+using Avalonia.Media;
+using Rhinoscape.App.Interop;
+using Rhinoscape.App.Look;
+using Rhinoscape.App.Rendering;
+using Rhinoscape.App.Scene;
+using Rhinoscape.App.ViewModels;
+
+namespace Rhinoscape.App.Tests;
+
+public class MainViewModelTests
+{
+    private sealed class FakeHost : IRenderHost
+    {
+        public List<EnvironmentData> Environments { get; } = [];
+        public List<LookData> Looks { get; } = [];
+        public List<RenderParams> Options { get; } = [];
+        public List<NavigateKind> Navigations { get; } = [];
+
+        public event Action<IImage, rs_frame_info>? FrameUpdated { add { } remove { } }
+        public SessionInfo? SessionInfo => new(RsBackendKind.Reference, RsDeviceKind.Cpu, "Test CPU", RsDenoiserDevice.Off);
+        public void SetEnvironment(EnvironmentData environment) => Environments.Add(environment);
+        public void SetLook(LookData look) => Looks.Add(look);
+        public void SetRenderOptions(RenderParams options) => Options.Add(options);
+        public void SetViewportSize(double width, double height) { }
+        public void Navigate(NavigateKind kind, double dx, double dy, double viewHeight) => Navigations.Add(kind);
+        public List<bool> CameraLocks { get; } = [];
+        public void SetCameraLocked(bool locked) => CameraLocks.Add(locked);
+        public Task<string> ExportPngAsync(string path, ExportSize size, IProgress<string>? progress = null) => Task.FromResult(path);
+
+        public void Reset() { Environments.Clear(); Looks.Clear(); Options.Clear(); Navigations.Clear(); }
+    }
+
+    private static (MainViewModel Vm, FakeHost Host) Create()
+    {
+        var host = new FakeHost();
+        var vm = new MainViewModel(host, SyncStatus.Demo);
+        vm.Initialize();
+        return (vm, host);
+    }
+
+    [Fact]
+    public void First_run_is_Photo_with_Overcast_soft_and_pushes_everything_once()
+    {
+        var (vm, host) = Create();
+        Assert.Equal(ViewMode.Photo, vm.SelectedMode);
+        Assert.Same(Presets.OvercastSoft, vm.SelectedPreset);
+        Assert.Equal(Presets.OvercastSoft.DefaultHour, vm.TimeOfDay);
+        Assert.Equal(0, vm.ExposureEv);
+        Assert.Single(host.Environments);
+        Assert.Single(host.Looks);
+        Assert.Single(host.Options);
+        Assert.Equal(EnvironmentKind.Uniform, host.Environments[0].Kind);
+        Assert.Equal(ViewMode.Photo, host.Options[0].Mode);
+        Assert.False(vm.IsAdvancedOpen);
+        Assert.Equal("Test CPU (Cpu, Reference)", vm.RenderDevice);
+        Assert.Equal("Off", vm.DenoiseDevice);
+    }
+
+    [Fact]
+    public void Selecting_a_preset_sets_environment_and_look_together_and_resets_time_and_exposure()
+    {
+        var (vm, host) = Create();
+        vm.ExposureEv = 1.5;
+        vm.TimeOfDay = 8;
+        host.Reset();
+
+        vm.SelectedPresetItem = vm.PresetItems.Single(p => p.Preset == Presets.GoldenHour);
+
+        Assert.Equal(Presets.GoldenHour.DefaultHour, vm.TimeOfDay);
+        Assert.Equal(0, vm.ExposureEv);
+        var env = Assert.Single(host.Environments);
+        var look = Assert.Single(host.Looks);
+        Assert.Empty(host.Options); // a preset never restarts with new render options
+        Assert.Equal(EnvironmentKind.SunSky, env.Kind);
+        Assert.True(env.SunDirection.Z < 0.35, "golden hour sun is low");
+        Assert.True(env.SunDirection.Z > 0, "golden hour sun is above the horizon");
+        Assert.True(look.WhiteBalanceK > 6500, "golden hour is warm");
+        Assert.Equal(Presets.GoldenHour.Look.ExposureEv, look.ExposureEv);
+    }
+
+    [Fact]
+    public void Exposure_changes_only_the_look()
+    {
+        var (vm, host) = Create();
+        host.Reset();
+        vm.ExposureEv = -1;
+        Assert.Empty(host.Environments);
+        Assert.Empty(host.Options);
+        Assert.Equal(-1f + Presets.OvercastSoft.Look.ExposureEv, Assert.Single(host.Looks).ExposureEv);
+        Assert.Equal("−1.0 EV", vm.ExposureText);
+    }
+
+    [Fact]
+    public void Time_of_day_changes_only_the_environment_and_moves_the_sun()
+    {
+        var (vm, host) = Create();
+        vm.SelectedPresetItem = vm.PresetItems.Single(p => p.Preset == Presets.MorningSun);
+        host.Reset();
+
+        vm.TimeOfDay = 12;
+        vm.TimeOfDay = 17;
+
+        Assert.Empty(host.Looks);
+        Assert.Equal(2, host.Environments.Count);
+        var noon = host.Environments[0].SunDirection;
+        var late = host.Environments[1].SunDirection;
+        Assert.True(noon.Z > late.Z, "sun is higher at noon");
+        Assert.True(noon.Y < 0, "noon sun is to the south (-Y)");
+        Assert.True(late.X < 0, "afternoon sun is in the west (-X)");
+        Assert.Equal("17:00", vm.TimeOfDayText);
+    }
+
+    [Fact]
+    public void Diagram_modes_restart_with_the_mode_and_drop_grain_and_vignette()
+    {
+        var (vm, host) = Create();
+        vm.SelectedPresetItem = vm.PresetItems.Single(p => p.Preset == Presets.GoldenHour);
+        host.Reset();
+
+        vm.SelectedMode = ViewMode.Clay;
+
+        Assert.Equal(ViewMode.Clay, Assert.Single(host.Options).Mode);
+        var look = Assert.Single(host.Looks);
+        Assert.Equal(0f, look.Grain);
+        Assert.Equal(0f, look.Vignette);
+        Assert.Empty(host.Environments);
+
+        host.Reset();
+        vm.SelectedMode = ViewMode.Photo;
+        Assert.True(Assert.Single(host.Looks).Vignette > 0);
+    }
+
+    [Fact]
+    public void Advanced_settings_restart_rendering()
+    {
+        var (vm, host) = Create();
+        host.Reset();
+        vm.MaxSamples = 1024;
+        vm.ResolutionScale = 0.5;
+        Assert.Equal(2, host.Options.Count);
+        Assert.Equal(new RenderParams(ViewMode.Photo, 1024, 0.5), host.Options[^1]);
+    }
+
+    [Fact]
+    public void Camera_lock_blocks_navigation()
+    {
+        var (vm, host) = Create();
+        vm.Navigate(NavigateKind.Orbit, 5, 0, 500);
+        vm.CameraLocked = true;
+        vm.Navigate(NavigateKind.Orbit, 5, 0, 500);
+        Assert.Single(host.Navigations);
+    }
+
+    [Fact]
+    public void Every_preset_builds_a_valid_environment_across_the_day()
+    {
+        foreach (var preset in Presets.All)
+        for (double h = Presets.MinHour; h <= Presets.MaxHour; h += 0.5)
+        {
+            var env = preset.Environment(h);
+            Assert.Equal(preset.Kind, env.Kind);
+            Assert.InRange(env.SunDirection.Length, 0.999, 1.001);
+            Assert.True(env.Strength > 0);
+        }
+        Assert.Equal(5, Presets.All.Count);
+        Assert.Equal(["Overcast soft", "Morning sun", "Golden hour", "Gallery white", "Dusk interior"], Presets.All.Select(p => p.Name));
+    }
+
+    [Fact]
+    public void No_core_view_model_is_inert()
+    {
+        var vm = new MainViewModel(null, SyncStatus.Disconnected, "no core");
+        vm.Initialize();
+        vm.SelectedMode = ViewMode.Line;
+        vm.Navigate(NavigateKind.Zoom, 0, 1, 100);
+        Assert.False(vm.HasCore);
+        Assert.Equal("Disconnected", vm.SyncText);
+    }
+}

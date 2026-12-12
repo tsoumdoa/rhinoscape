@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Rhino-independent translation layer. No RhinoCommon reference, so it can be unit
+    tested on any .NET and loaded by the plugin on both of Rhino 8's runtimes
+    (.NET Framework 4.8 and .NET 7/8/10).
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RootNamespace>Rhinoscape.Plugin.Core</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Wire types, the MeshId hash (MeshHasher) and XxHash64 (Xxh64) come from the shared protocol library. No other dependencies. -->
+    <ProjectReference Include="..\..\..\protocol\src\Rhinoscape.Protocol\Rhinoscape.Protocol.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Rhinoscape.Plugin.Core.Tests" />
+  </ItemGroup>
+
+</Project>

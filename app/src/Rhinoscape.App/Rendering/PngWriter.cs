@@ -1,0 +1,107 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+using System.Text;
+
+namespace Rhinoscape.App.Rendering;
+
+/// <summary>
+/// Minimal dependency-free PNG encoder for RGBA8 frames (works headless, no
+/// Avalonia needed). Input is premultiplied (as rs_frame_read_display returns);
+/// PNG stores straight alpha, so colour is un-premultiplied on the way out.
+/// </summary>
+public static class PngWriter
+{
+    public static void Write(string path, ReadOnlySpan<byte> rgbaPremultiplied, int width, int height, int stride)
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
+        Write(fs, rgbaPremultiplied, width, height, stride);
+    }
+
+    public static void Write(Stream output, ReadOnlySpan<byte> rgbaPremultiplied, int width, int height, int stride)
+    {
+        if (width <= 0 || height <= 0) throw new ArgumentOutOfRangeException(nameof(width), "empty image");
+        if (stride < width * 4 || rgbaPremultiplied.Length < stride * (height - 1) + width * 4)
+            throw new ArgumentException("pixel buffer too small for the given size and stride");
+
+        output.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+        Span<byte> ihdr = stackalloc byte[13];
+        BinaryPrimitives.WriteInt32BigEndian(ihdr, width);
+        BinaryPrimitives.WriteInt32BigEndian(ihdr[4..], height);
+        ihdr[8] = 8;  // bit depth
+        ihdr[9] = 6;  // colour type RGBA
+        ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+        WriteChunk(output, "IHDR", ihdr);
+
+        // sRGB chunk: the display buffer is sRGB-encoded.
+        WriteChunk(output, "sRGB", [0]);
+
+        using var idat = new MemoryStream();
+        using (var z = new ZLibStream(idat, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            var row = new byte[1 + width * 4];
+            for (int y = 0; y < height; y++)
+            {
+                row[0] = 0; // filter: none
+                var src = rgbaPremultiplied.Slice(y * stride, width * 4);
+                for (int x = 0; x < width * 4; x += 4)
+                {
+                    byte a = src[x + 3];
+                    if (a == 255 || a == 0)
+                    {
+                        row[1 + x] = src[x]; row[2 + x] = src[x + 1]; row[3 + x] = src[x + 2];
+                    }
+                    else
+                    {
+                        row[1 + x] = (byte)Math.Min(255, (src[x] * 255 + a / 2) / a);
+                        row[2 + x] = (byte)Math.Min(255, (src[x + 1] * 255 + a / 2) / a);
+                        row[3 + x] = (byte)Math.Min(255, (src[x + 2] * 255 + a / 2) / a);
+                    }
+                    row[4 + x] = a;
+                }
+                z.Write(row);
+            }
+        }
+        WriteChunk(output, "IDAT", idat.GetBuffer().AsSpan(0, (int)idat.Length));
+        WriteChunk(output, "IEND", []);
+    }
+
+    private static void WriteChunk(Stream s, string type, ReadOnlySpan<byte> data)
+    {
+        Span<byte> header = stackalloc byte[8];
+        BinaryPrimitives.WriteInt32BigEndian(header, data.Length);
+        Encoding.ASCII.GetBytes(type, header[4..]);
+        s.Write(header);
+        s.Write(data);
+        uint crc = Crc32.Update(0xFFFFFFFFu, header[4..]);
+        crc = Crc32.Update(crc, data) ^ 0xFFFFFFFFu;
+        Span<byte> c = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(c, crc);
+        s.Write(c);
+    }
+
+    private static class Crc32
+    {
+        private static readonly uint[] Table = Build();
+
+        private static uint[] Build()
+        {
+            var t = new uint[256];
+            for (uint n = 0; n < 256; n++)
+            {
+                uint c = n;
+                for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+                t[n] = c;
+            }
+            return t;
+        }
+
+        public static uint Update(uint crc, ReadOnlySpan<byte> data)
+        {
+            foreach (var b in data) crc = Table[(crc ^ b) & 0xFF] ^ (crc >> 8);
+            return crc;
+        }
+    }
+}
