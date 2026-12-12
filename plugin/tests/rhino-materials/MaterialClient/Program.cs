@@ -128,6 +128,18 @@ try
     else
     {
         var beforeLayer = Rhino("layer-material " + layer.FullPath);
+        foreach (var candidate in LayerNames())
+        {
+            if (Rhino("lock-layer " + candidate.FullPath) != "ok") continue;
+            var count = Rhino("material-count");
+            var refused = Assign("brushed-steel", MaterialTargetKind.Layer,
+                q => { q.LayerId = candidate.LayerId; q.LayerPath = candidate.FullPath; });
+            Check(refused.Status == MaterialAssignStatus.Locked, "locked layer is refused");
+            Check(Rhino("material-count") == count, "refusal creates no material");
+            Check(Rhino("unlock-layer " + candidate.FullPath) == "ok", "unlocked the test layer");
+            break;
+        }
+        LayerUpsert[] LayerNames() { lock (model) return model.Layers.Values.Where(l => l.Visible).ToArray(); }
         Check(Assign("brushed-steel", MaterialTargetKind.Layer, q => { q.LayerId = layer.LayerId; q.LayerPath = layer.FullPath + "-stale"; }).Status == MaterialAssignStatus.UnknownLayer, "stale layer path is refused");
         Check(Assign("brushed-steel", MaterialTargetKind.Layer, q => { q.LayerId = 999_999; q.LayerPath = layer.FullPath; }).Status == MaterialAssignStatus.UnknownLayer, "unknown layer id is refused");
         var r = Assign("brushed-steel", MaterialTargetKind.Layer, q => { q.LayerId = layer.LayerId; q.LayerPath = layer.FullPath; });

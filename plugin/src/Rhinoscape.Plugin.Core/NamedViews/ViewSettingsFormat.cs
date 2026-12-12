@@ -65,7 +65,7 @@ public static class ViewSettingsFormat
             catch (Exception) { return false; }
             map[part.Substring(0, eq)] = value;
         }
-        if (!map.TryGetValue("v", out var v) || !int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out int version) || version < 1)
+        if (!map.TryGetValue("v", out var v) || !int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out int version) || version != Version)
             return false;
         if (!map.TryGetValue("mode", out var mode) || !map.TryGetValue("lighting", out var lighting)) return false;
 

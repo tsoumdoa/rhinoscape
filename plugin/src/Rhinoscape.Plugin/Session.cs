@@ -51,7 +51,8 @@ internal sealed class Session : IDisposable
         _pluginId = pluginId;
         DocSerial = doc.RuntimeSerialNumber;
         DocName = string.IsNullOrEmpty(doc.Name) ? "(untitled)" : doc.Name;
-        DocumentId = GetOrCreateDocumentId(doc);
+        // Respect legacy ids without marking a clean document modified just by opening the renderer.
+        DocumentId = DocumentIds.Resolve(doc.Strings.GetValue(DocStringSection, DocStringDocumentId), doc.Path);
         PipeName = $"rhinoscape-{Process.GetCurrentProcess().Id}-{doc.RuntimeSerialNumber}";
     }
 
@@ -78,19 +79,6 @@ internal sealed class Session : IDisposable
     public static void CloseAll(string reason)
     {
         foreach (var s in Sessions.Values.ToList()) s.Close(reason);
-    }
-
-    /// <summary>
-    /// The .3dm's stable id: stored in the document's string table (saved with the file); for a
-    /// saved but untagged file it is derived from the path, so reopening without saving keeps it.
-    /// </summary>
-    private static Guid GetOrCreateDocumentId(RhinoDoc doc)
-    {
-        var stored = doc.Strings.GetValue(DocStringSection, DocStringDocumentId);
-        var id = DocumentIds.Resolve(stored, doc.Path);
-        if (!Guid.TryParse(stored, out var s) || s != id)
-            doc.Strings.SetString(DocStringSection, DocStringDocumentId, id.ToString("D"));
-        return id;
     }
 
     /// <summary>
@@ -194,11 +182,6 @@ internal sealed class Session : IDisposable
         {
             Focus(_app);
             Log.Info($"app already running (pid {_app.Id}); focused");
-            return;
-        }
-        if (!app.Found)
-        {
-            Log.Info($"app not found; tried: {string.Join("; ", app.Tried)}. Start it yourself with --pipe {PipeName}");
             return;
         }
         var psi = new ProcessStartInfo(app.Path!, $"--pipe {PipeName}")

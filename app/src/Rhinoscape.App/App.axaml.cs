@@ -75,7 +75,7 @@ public partial class App : Application
 
             var vm = new MainViewModel(_renderer,
                 connected ? SyncStatus.Connecting : o.Demo ? SyncStatus.Demo : SyncStatus.Disconnected,
-                connected ? $"Connecting to {o.Pipe}…" : o.Demo ? null : "Not connected to Rhino. Run RhinoscapeOpen in Rhino, or start with --demo.");
+                connected ? "Connecting to Rhino…" : o.Demo ? null : "Not connected to Rhino. Run RhinoscapeOpen in Rhino, or start with --demo.");
             _renderer.Error += msg => vm.StatusMessage = msg;
             string? lastRenderError = null;
             _renderer.RenderErrorChanged += error =>
@@ -104,13 +104,9 @@ public partial class App : Application
             }
             vm.Initialize();
             // F8: the curated material library (read from the Materials folder next to the app).
-            vm.MaterialLibrary = new MaterialLibraryViewModel(Library.LoadedLibrary.Load())
-            {
-                CameraProvider = () => _renderer?.Remote?.AppliedCamera,
-            };
-
             if (connected)
             {
+                vm.MaterialLibrary = new MaterialLibraryViewModel(Library.LoadedLibrary.Load());
                 StartClient(o.Pipe!, vm);
             }
             return vm;
@@ -147,23 +143,38 @@ public partial class App : Application
                     if (vm.SyncStatus != SyncStatus.Disconnected) vm.SetSync(SyncStatus.Connecting);
                     break;
                 case ClientState.Disconnected or ClientState.Stopped:
-                    vm.SetSync(SyncStatus.Disconnected);
+                    if (vm.SyncStatus != SyncStatus.Disconnected) vm.SetSync(SyncStatus.Disconnected);
                     break;
             }
         });
         client.Connected += w => Ui(() => vm.SetSync(SyncStatus.Connected, w.DocumentName));
-        client.Disconnected += info => Ui(() => { vm.SetSync(SyncStatus.Disconnected); vm.StatusMessage = "Disconnected from Rhino; reconnecting…"; });
-        client.SnapshotRequested += (reason, _) => Ui(() => vm.StatusMessage = "Resyncing: " + reason);
-        client.ErrorReceived += e => Ui(() => vm.StatusMessage = $"Rhino: {e.Code} {e.Message}");
-        client.Committed += (_, snapshot) => { if (snapshot) Ui(() => vm.StatusMessage = null); };
+        client.Disconnected += info => Ui(() =>
+        {
+            vm.SetSync(SyncStatus.Disconnected);
+            if (info.Clean)
+            {
+                // An intentional Close or document shutdown ends this window. A broken
+                // connection still retries and gets a fresh snapshot.
+                (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
+                return;
+            }
+            vm.StatusMessage = "Connection lost. Reconnecting to Rhino…";
+        });
+        client.SnapshotRequested += (_, _) => Ui(() => vm.WaitForSnapshot("Updating the scene from Rhino…"));
+        client.ErrorReceived += e => Ui(() =>
+        {
+            if (e.Code == ErrorCode.VersionMismatch)
+            {
+                vm.SetSync(SyncStatus.Disconnected);
+                vm.StatusMessage = "Update the Rhino plugin and app together, then reopen Rhinoscape.";
+                _ = client.StopAsync("version mismatch");
+            }
+            else vm.StatusMessage = $"Rhino: {e.Message}";
+        });
+        client.Committed += (_, snapshot) => { if (snapshot) Ui(vm.SnapshotReceived); };
         Sync.NamedViewLink.Attach(client, vm, Ui); // F10: settings per Rhino named view
         if (vm.MaterialLibrary is { } library) Sync.MaterialLibrarySession.Attach(client, library, layerDirectory, Ui); // F8
         _client = client;
-        if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null)
-            client.Disconnected += d =>
-            {
-                if (d.Clean) Ui(() => (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown());
-            };
         client.Start();
     }
 }

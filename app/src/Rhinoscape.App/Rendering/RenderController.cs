@@ -83,8 +83,10 @@ public sealed class RenderController : IRenderHost, IDisposable
             {
                 EnvironmentProvider = () => _environment ?? Look.Presets.Default.Environment(Look.Presets.Default.DefaultHour),
             };
-            _remote.Committing += (_, _, _) =>
+            _remote.Committing += (_, _, snapshot) =>
             {
+                // Reconnects may reuse a revision. Ignore the pre-snapshot bitmap even in that case.
+                if (snapshot) Interlocked.Exchange(ref _lastCounter, _session.FrameCounter);
                 if (!_remote.CameraLocked) ApplyAspect(_remote.FrustumAspect);
             };
         }
@@ -308,9 +310,10 @@ public sealed class RenderController : IRenderHost, IDisposable
     private void PumpFrame()
     {
         long counter = _session.FrameCounter;
-        if (counter == _lastCounter) return;
+        if (counter == Interlocked.Read(ref _lastCounter)) return;
         if (!_session.TryReadDisplay(ref _buffer, out int stride, out var info)) return;
-        _lastCounter = counter;
+        if (_remote != null && (info.scene_revision != Revision || _remote.NeedsSnapshot)) return;
+        Interlocked.Exchange(ref _lastCounter, counter);
         if (info.width == 0 || info.height == 0) return;
 
         var size = new PixelSize((int)info.width, (int)info.height);

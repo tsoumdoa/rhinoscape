@@ -170,6 +170,7 @@ internal sealed class MaterialLibraryLink : IDisposable
                 if (layer == null || layer.IsDeleted) return Result(request, MaterialAssignStatus.UnknownLayer, "That layer no longer exists.");
                 if (!string.Equals(layer.FullPath, request.LayerPath, StringComparison.Ordinal))
                     return Result(request, MaterialAssignStatus.UnknownLayer, "The layer list was out of date; try again.");
+                if (layer.IsLocked) return Result(request, MaterialAssignStatus.Locked, "Unlock that layer in Rhino first.");
                 return AssignToLayer(doc, plan, layer, request);
             }
             default:
@@ -182,9 +183,11 @@ internal sealed class MaterialLibraryLink : IDisposable
         uint changed = 0;
         string name = plan.Name;
         uint undo = doc.BeginUndoRecord($"Apply material {plan.Name}");
+        if (undo == 0) return Result(request, MaterialAssignStatus.Failed, "Enable Undo in Rhino before applying a material.");
+        RenderMaterial? created = null;
         try
         {
-            var rm = FindOrCreate(doc, plan);
+            var rm = FindOrCreate(doc, plan, out created);
             name = rm.Name;
             foreach (var obj in objects)
             {
@@ -196,9 +199,16 @@ internal sealed class MaterialLibraryLink : IDisposable
         }
         finally
         {
-            if (undo != 0) doc.EndUndoRecord(undo);
+            try
+            {
+                if (changed == 0 && created != null) doc.RenderMaterials.Remove(created);
+            }
+            finally { doc.EndUndoRecord(undo); }
         }
         doc.Views.Redraw();
+        if (changed > 0 && changed < objects.Count)
+            return Result(request, MaterialAssignStatus.Failed,
+                $"Only {changed} of {objects.Count} objects changed. Undo in Rhino to revert them.", name, changed);
         return changed == 0
             ? Result(request, MaterialAssignStatus.Failed, "Rhino did not accept the change.")
             : Result(request, MaterialAssignStatus.Applied, $"Applied {name} to {changed} object{(changed == 1 ? "" : "s")}. Undo in Rhino.", name, changed);
@@ -207,18 +217,24 @@ internal sealed class MaterialLibraryLink : IDisposable
     private MaterialAssignResult AssignToLayer(RhinoDoc doc, LibraryMaterialPlan plan, Layer layer, MaterialAssign request)
     {
         string name = plan.Name;
-        bool ok;
+        bool ok = false;
         uint undo = doc.BeginUndoRecord($"Apply material {plan.Name} to layer {layer.Name}");
+        if (undo == 0) return Result(request, MaterialAssignStatus.Failed, "Enable Undo in Rhino before applying a material.");
+        RenderMaterial? created = null;
         try
         {
-            var rm = FindOrCreate(doc, plan);
+            var rm = FindOrCreate(doc, plan, out created);
             name = rm.Name;
             layer.RenderMaterial = rm; // a table layer: Modify commits the change (undoably)
             ok = doc.Layers.Modify(layer, layer.Index, true);
         }
         finally
         {
-            if (undo != 0) doc.EndUndoRecord(undo);
+            try
+            {
+                if (!ok && created != null) doc.RenderMaterials.Remove(created);
+            }
+            finally { doc.EndUndoRecord(undo); }
         }
         doc.Views.Redraw();
         if (!ok) return Result(request, MaterialAssignStatus.Failed, "Rhino did not accept the layer change.");
@@ -230,8 +246,9 @@ internal sealed class MaterialLibraryLink : IDisposable
     }
 
     /// <summary>Reuses a material made earlier from the same library entry, else creates it.</summary>
-    private static RenderMaterial FindOrCreate(RhinoDoc doc, LibraryMaterialPlan plan)
+    private static RenderMaterial FindOrCreate(RhinoDoc doc, LibraryMaterialPlan plan, out RenderMaterial? created)
     {
+        created = null;
         foreach (var existing in doc.RenderMaterials)
             if (existing != null && MaterialLibraryPlanner.NotesMatch(existing.Notes, plan.Marker)) return existing;
 
@@ -288,6 +305,7 @@ internal sealed class MaterialLibraryLink : IDisposable
         if (rm.TypeId != ContentUuids.PhysicallyBasedMaterialType)
             Log.Info($"material '{plan.Name}' was created as {rm.TypeName}, not a Physically Based material", commandLine: false);
         if (!doc.RenderMaterials.Add(rm)) throw new InvalidOperationException("Rhino did not add the material to the document.");
+        created = rm;
         return rm;
     }
 

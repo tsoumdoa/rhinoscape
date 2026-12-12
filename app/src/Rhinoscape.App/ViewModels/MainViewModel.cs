@@ -126,14 +126,51 @@ public partial class MainViewModel : ObservableObject
     // ---- bottom bar ----
 
     [ObservableProperty] private SyncStatus _syncStatus;
-    [ObservableProperty] private bool _cameraLocked;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate))] private bool _cameraLocked;
     [ObservableProperty] private string? _statusMessage;
     [ObservableProperty] private string _sampleText = "";
-    [ObservableProperty] private IImage? _frame;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanUseFrame))] private IImage? _frame;
+    private const string WaitingForPreview = "Rendering the first preview…";
+    private bool _hasSnapshot;
+    private long _syncGeneration;
+    public bool IsDemo => SyncStatus == SyncStatus.Demo;
+    public bool IsLive => SyncStatus == SyncStatus.Connected && _hasSnapshot;
+    public bool CanUseFrame => HasCore && Frame != null && (IsDemo || IsLive);
+    public bool CanNavigate => IsDemo && !CameraLocked && !IsExporting;
+    public bool ShowRhinoLights => CanUseDocumentLighting && UsesLighting;
+    public bool ShowPhotoOptions => CanUseDocumentLighting && SelectedMode == ViewMode.Photo;
+    public bool ShowGhost => CanUseDocumentLighting && !IsLine;
+
+    public void WaitForSnapshot(string message)
+    {
+        _hasSnapshot = false;
+        IsMaterialsOpen = false;
+        _syncGeneration++;
+        ExportCommand.Cancel();
+        Frame = null;
+        SampleText = "";
+        StatusMessage = message;
+        NotifySession();
+    }
+
+    public void SnapshotReceived()
+    {
+        _hasSnapshot = true;
+        StatusMessage = WaitingForPreview;
+        NotifySession();
+    }
+
+    private void NotifySession()
+    {
+        OnPropertyChanged(nameof(IsLive));
+        OnPropertyChanged(nameof(CanUseFrame));
+        OnPropertyChanged(nameof(SyncText));
+    }
 
     [ObservableProperty] private string? _documentName;
 
-    public string SyncText => SyncStatus == SyncStatus.Connected && !string.IsNullOrEmpty(DocumentName)
+    public string SyncText => SyncStatus == SyncStatus.Connected && !_hasSnapshot ? "Syncing…"
+        : SyncStatus == SyncStatus.Connected && !string.IsNullOrEmpty(DocumentName)
         ? $"Connected · {DocumentName}"
         : SyncStatus.ToString();
 
@@ -142,10 +179,13 @@ public partial class MainViewModel : ObservableObject
     {
         if (documentName is not null) DocumentName = documentName;
         SyncStatus = status;
-        OnPropertyChanged(nameof(SyncText));
-        if (status == SyncStatus.Connected && StatusMessage is { } m && m.StartsWith("Not connected", StringComparison.Ordinal))
-            StatusMessage = null;
+        if (status == SyncStatus.Disconnected)
+        {
+            WaitForSnapshot("Waiting for Rhino…");
+        }
+        else NotifySession();
     }
+
     private static readonly IReadOnlyList<ExportSize> FreshSizes = ExportSize.Standard.Skip(1).ToArray();
     public IReadOnlyList<ExportSize> ExportSizes => ExportExr ? FreshSizes : ExportSize.Standard;
     [ObservableProperty] private bool _exportExr;
@@ -158,7 +198,7 @@ public partial class MainViewModel : ObservableObject
         SelectedExportSize = value && size.IsCurrentFrame ? FreshSizes[0] : size;
     }
     [ObservableProperty] private ExportSize _selectedExportSize = ExportSize.Standard[0];
-    [ObservableProperty] private bool _isExporting;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate))] private bool _isExporting;
 
     /// <summary>Set by the view. A null path means the picker was cancelled.</summary>
     public Func<Task<string?>>? PickExportPath { get; set; }
@@ -166,6 +206,9 @@ public partial class MainViewModel : ObservableObject
     // ---- right drawer (Advanced) ----
 
     [ObservableProperty] private bool _isAdvancedOpen;
+    [ObservableProperty] private bool _isMaterialsOpen;
+    partial void OnIsAdvancedOpenChanged(bool value) { if (value) IsMaterialsOpen = false; }
+    partial void OnIsMaterialsOpenChanged(bool value) { if (value) IsAdvancedOpen = false; }
     [ObservableProperty] private decimal? _maxSamples = 256; // decimal? to match NumericUpDown.Value
     [ObservableProperty] private double _resolutionScale = 1.0;
     public string RenderDevice { get; }
@@ -217,6 +260,9 @@ public partial class MainViewModel : ObservableObject
         NotifyLighting();
         OnPropertyChanged(nameof(IsLine));
         OnPropertyChanged(nameof(IsMuted));
+        OnPropertyChanged(nameof(ShowRhinoLights));
+        OnPropertyChanged(nameof(ShowPhotoOptions));
+        OnPropertyChanged(nameof(ShowGhost));
         PushRenderOptions();
         PushLook();
     }
@@ -250,7 +296,11 @@ public partial class MainViewModel : ObservableObject
         PushRenderOptions();
     }
 
-    partial void OnSyncStatusChanged(SyncStatus value) => OnPropertyChanged(nameof(SyncText));
+    partial void OnSyncStatusChanged(SyncStatus value)
+    {
+        OnPropertyChanged(nameof(IsDemo));
+        OnPropertyChanged(nameof(CanNavigate));
+    }
 
     partial void OnCameraLockedChanged(bool value) => _host?.SetCameraLocked(value);
 
@@ -272,29 +322,27 @@ public partial class MainViewModel : ObservableObject
 
     // ---- commands ----
 
-    [RelayCommand]
-    private void ToggleAdvanced() => IsAdvancedOpen = !IsAdvancedOpen;
-
     [RelayCommand(IncludeCancelCommand = true)]
     private async Task ExportAsync(CancellationToken cancellationToken)
     {
-        if (_host is null || IsExporting) return;
+        if (_host is null || IsExporting || !CanUseFrame) return;
+        long generation = _syncGeneration;
         try
         {
             var path = PickExportPath is null ? null : await PickExportPath();
-            if (string.IsNullOrEmpty(path)) return;
+            if (string.IsNullOrEmpty(path) || generation != _syncGeneration || !CanUseFrame) return;
             string extension = ExportExr ? ".exr" : ".png";
             if (!Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException($"Choose a filename ending in {extension}.");
             IsExporting = true;
             StatusMessage = ExportExr ? "Preparing EXR…" : "Preparing PNG…";
-            var progress = new Progress<string>(s => { if (IsExporting) StatusMessage = s; });
+            var progress = new Progress<string>(s => { if (IsExporting && generation == _syncGeneration) StatusMessage = s; });
             await _host.ExportAsync(path, SelectedExportSize, ExportExr, progress, cancellationToken);
-            StatusMessage = $"Saved {Path.GetFileName(path)}";
+            if (generation == _syncGeneration) StatusMessage = $"Saved {Path.GetFileName(path)}";
         }
         catch (OperationCanceledException ex)
         {
-            StatusMessage = cancellationToken.IsCancellationRequested ? "Export cancelled" : ex.Message;
+            if (generation == _syncGeneration) StatusMessage = cancellationToken.IsCancellationRequested ? "Export cancelled" : ex.Message;
         }
         catch (Exception ex)
         {
@@ -307,7 +355,7 @@ public partial class MainViewModel : ObservableObject
 
     public void Navigate(NavigateKind kind, double dx, double dy, double viewHeight)
     {
-        if (CameraLocked || _host is null) return;
+        if (!CanNavigate || _host is null) return;
         _host.Navigate(kind, dx, dy, viewHeight);
     }
 
@@ -315,6 +363,8 @@ public partial class MainViewModel : ObservableObject
 
     private void OnFrameUpdated(IImage image, rs_frame_info info)
     {
+        if (!IsDemo && !_hasSnapshot) return;
+        if (StatusMessage == WaitingForPreview) StatusMessage = null;
         Frame = image;
         uint max = CurrentRenderOptions.MaxSamples;
         string samples = max > 0 ? $"{info.samples} / {max}" : $"{info.samples}";

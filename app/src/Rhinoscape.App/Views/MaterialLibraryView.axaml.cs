@@ -9,8 +9,7 @@ using Rhinoscape.App.ViewModels;
 namespace Rhinoscape.App.Views;
 
 /// <summary>
-/// The material library drawer. Swatches can be dragged onto the viewport (see
-/// <see cref="MaterialDrop"/>) or onto a layer row here.
+/// Drag swatches onto explicit layer targets in the drawer.
 /// </summary>
 public partial class MaterialLibraryView : UserControl
 {

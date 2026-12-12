@@ -83,7 +83,7 @@ public sealed class NamedViewSettingsService
         }
 
         var camera = _doc.ActiveCamera();
-        var match = camera is CameraPose c ? NamedViewMatcher.Match(c, views, v => Stored(v) != null) : null;
+        var match = camera is CameraPose c ? NamedViewMatcher.Match(c, views) : null;
 
         var list = new NamedViewList { ActiveView = match?.Name };
         foreach (var v in views) list.Views.Add(new NamedViewEntry { Name = v.Name, HasSettings = Stored(v) != null });
@@ -96,7 +96,8 @@ public sealed class NamedViewSettingsService
         bool fresh = _sessionFresh;
         bool moved = match?.Name != _lastMatch;
         _sessionFresh = false;
-        _lastMatch = match?.Name;
+        // A detour through an unnamed viewport must not erase unsaved look adjustments.
+        if (match != null) _lastMatch = match.Name;
         if (match != null && (fresh || moved) && Stored(match) is ViewSettings settings)
         {
             var reason = fresh ? ViewSettingsReason.SessionStart : ViewSettingsReason.ViewRestored;
@@ -133,6 +134,16 @@ public sealed class NamedViewSettingsService
         try
         {
             var (primary, fallback) = Entries(view, views);
+            // Save can also delete the legacy name entry during migration. Protect both keys.
+            foreach (var key in new[] { primary, fallback })
+            {
+                if (key != null && _doc.ReadData(key) is { } raw && !ViewSettingsFormat.TryParse(raw, out _, out _))
+                {
+                    Reply(session, save.RequestId, ViewSettingsStatus.Failed, view.Name,
+                        "Existing settings are unreadable or from another version. Nothing changed.");
+                    return;
+                }
+            }
             if (save.Remove)
             {
                 bool any = false;

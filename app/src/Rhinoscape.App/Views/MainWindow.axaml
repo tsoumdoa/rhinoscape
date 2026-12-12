@@ -16,7 +16,7 @@
       <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="14,8,14,14">
           <TextBlock Classes="caption" Text="Mode" />
-          <ListBox Classes="pills" ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}">
+          <ListBox Classes="pills" AutomationProperties.Name="Render mode" ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}">
             <ListBox.ItemsPanel>
               <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
             </ListBox.ItemsPanel>
@@ -29,18 +29,18 @@
           <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource RsMutedTextBrush}"
                      Text="Muted keeps the original materials under soft light with reduced saturation." IsVisible="{Binding IsMuted}" />
           <TextBlock Classes="caption" Text="Lighting" IsVisible="{Binding ShowLightingPicker}" />
-          <ComboBox ItemsSource="{Binding LightingSources}" SelectedItem="{Binding Lighting}"
+          <ComboBox ItemsSource="{Binding LightingSources}" AutomationProperties.Name="Lighting" SelectedItem="{Binding Lighting}"
                     HorizontalAlignment="Stretch" IsVisible="{Binding ShowLightingPicker}" />
           <TextBlock FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" Foreground="{StaticResource RsMutedTextBrush}"
-                     Text="Adjust the sun in Rhino. Turning it off gives an even sky. If no sun data arrives, the app uses Overcast soft." IsVisible="{Binding ShowSun}" />
+                     Text="Adjust the sun in Rhino, or choose Preset lighting for five looks." IsVisible="{Binding ShowSun}" />
           <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding ShowRotation}">
             <TextBlock Classes="caption" Text="Rotation" />
             <TextBlock Grid.Column="1" Classes="value" Margin="0,14,0,6" Text="{Binding RotationText}" />
           </Grid>
-          <Slider Minimum="0" Maximum="360" Value="{Binding Rotation}" IsVisible="{Binding ShowRotation}"
+          <Slider Minimum="0" AutomationProperties.Name="Sky rotation" Maximum="360" Value="{Binding Rotation}" IsVisible="{Binding ShowRotation}"
                   TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="15" Margin="0,-10,0,0" />
           <TextBlock Classes="caption" Text="Preset" IsVisible="{Binding ShowPresets}" />
-          <ListBox Classes="tiles" ItemsSource="{Binding PresetItems}" SelectedItem="{Binding SelectedPresetItem}"
+          <ListBox Classes="tiles" AutomationProperties.Name="Preset" ItemsSource="{Binding PresetItems}" SelectedItem="{Binding SelectedPresetItem}"
                    IsVisible="{Binding ShowPresets}">
             <ListBox.ItemsPanel>
               <ItemsPanelTemplate><UniformGrid Columns="2" /></ItemsPanelTemplate>
@@ -59,14 +59,14 @@
             <TextBlock Classes="caption" Text="Time of day" />
             <TextBlock Grid.Column="1" Classes="value" Margin="0,14,0,6" Text="{Binding TimeOfDayText}" />
           </Grid>
-          <Slider Minimum="{Binding MinHour}" Maximum="{Binding MaxHour}" Value="{Binding TimeOfDay}" IsVisible="{Binding ShowPresets}"
+          <Slider Minimum="{Binding MinHour}" AutomationProperties.Name="Time of day" Maximum="{Binding MaxHour}" Value="{Binding TimeOfDay}" IsVisible="{Binding ShowPresets}"
                   SmallChange="0.25" LargeChange="1" Margin="0,-10,0,0" />
 
           <Grid ColumnDefinitions="*,Auto">
             <TextBlock Classes="caption" Text="Exposure" />
             <TextBlock Grid.Column="1" Classes="value" Margin="0,14,0,6" Text="{Binding ExposureText}" />
           </Grid>
-          <Slider Minimum="-3" Maximum="3" Value="{Binding ExposureEv}" SmallChange="0.1" LargeChange="0.5"
+          <Slider Minimum="-3" AutomationProperties.Name="Exposure in EV" Maximum="3" Value="{Binding ExposureEv}" SmallChange="0.1" LargeChange="0.5"
                   TickFrequency="0.1" IsSnapToTickEnabled="True" Margin="0,-10,0,0" />
           <TextBlock Classes="caption" Text="Scene" />
           <CheckBox Content="Shadows" IsChecked="{Binding Shadows}" />
@@ -78,102 +78,105 @@
 
     <!-- Image: fills the rest of the window -->
     <Border x:Name="Viewport" Grid.Row="0" Grid.Column="1" Background="{StaticResource RsViewportBrush}"
-            ClipToBounds="True" Cursor="SizeAll">
+            ClipToBounds="True">
       <Panel>
         <Image Source="{Binding Frame}" Stretch="Uniform" />
-        <TextBlock Text="{Binding SampleText}" FontSize="11" Opacity="0.55"
-                   HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="10,6" />
+        <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="10,8" Background="#C0111213"
+                IsVisible="{Binding Frame, Converter={x:Static ObjectConverters.IsNotNull}}" Padding="8,4" CornerRadius="4">
+          <TextBlock Text="{Binding SampleText}" FontSize="11" Foreground="White" />
+        </Border>
         <TextBlock Text="{Binding StatusMessage}" IsVisible="{Binding Frame, Converter={x:Static ObjectConverters.IsNull}}"
                    Foreground="{StaticResource RsMutedTextBrush}" TextWrapping="Wrap" MaxWidth="420"
                    HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" />
       </Panel>
     </Border>
 
-    <!-- Right drawer: Advanced, closed by default -->
+    <!-- The two drawers share the same space. Neither changes the camera. -->
+    <Border Grid.Column="2" Width="292" IsVisible="{Binding IsMaterialsOpen}" Background="{StaticResource RsRailBrush}"
+            BorderBrush="{StaticResource RsLineBrush}" BorderThickness="1,0,0,0">
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <views:MaterialLibraryView DataContext="{Binding MaterialLibrary}" Margin="14,8,14,14" />
+      </ScrollViewer>
+    </Border>
     <Border Grid.Row="0" Grid.Column="2" Width="248" IsVisible="{Binding IsAdvancedOpen}"
             Background="{StaticResource RsRailBrush}" BorderBrush="{StaticResource RsLineBrush}" BorderThickness="1,0,0,0">
       <ScrollViewer VerticalScrollBarVisibility="Auto">
       <StackPanel Margin="14,8,14,14">
-        <TextBlock Classes="caption" Text="Advanced" FontSize="12" Foreground="White" />
+        <StackPanel IsVisible="{Binding IsLive}">
+          <!-- Named views (F10): settings saved per Rhino named view, in the .3dm -->
+          <TextBlock Classes="caption" Text="Named view settings" />
+          <ComboBox ItemsSource="{Binding NamedViewItems}" AutomationProperties.Name="Named view" SelectedItem="{Binding SelectedNamedView}"
+                    IsEnabled="{Binding HasNamedViews}" HorizontalAlignment="Stretch" />
+          <UniformGrid Columns="3" Margin="0,6,0,0">
+            <Button Classes="flat" Content="Save" Command="{Binding SaveNamedViewCommand}" HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Center" ToolTip.Tip="Store the current settings with this named view (in the model; save the .3dm in Rhino to keep them)" />
+            <Button Classes="flat" Content="Recall" Command="{Binding RecallNamedViewCommand}" HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Center" ToolTip.Tip="Apply this named view's saved settings" />
+            <Button Classes="flat" Content="Forget" Command="{Binding ForgetNamedViewCommand}" HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Center" ToolTip.Tip="Remove this named view's saved settings from the model" />
+          </UniformGrid>
+          <CheckBox Content="Auto-recall settings" IsChecked="{Binding RecallOnViewRestore}" FontSize="12" />
+          <TextBlock Text="{Binding NamedViewHint}" FontSize="11" TextWrapping="Wrap" Foreground="{StaticResource RsMutedTextBrush}" />
+        </StackPanel>
+        <TextBlock Classes="caption" Text="Render settings" FontSize="12" Foreground="White" />
         <StackPanel IsVisible="{Binding CanUseDocumentLighting}">
-          <CheckBox Content="Rhino lights" IsChecked="{Binding DocumentLights}" />
-          <CheckBox Content="Window portals" IsChecked="{Binding WindowPortals}"
+          <CheckBox Content="Rhino lights" IsVisible="{Binding ShowRhinoLights}" IsChecked="{Binding DocumentLights}" />
+          <CheckBox Content="Window portals" IsVisible="{Binding ShowPhotoOptions}" IsChecked="{Binding WindowPortals}"
                     ToolTip.Tip="Guide Photo sampling through glazed openings." />
-          <CheckBox Content="Rhino ground plane" IsChecked="{Binding DocumentGround}"
+          <CheckBox Content="Rhino ground plane" IsVisible="{Binding ShowPhotoOptions}" IsChecked="{Binding DocumentGround}"
                     ToolTip.Tip="Use the document ground in Photo, including its shadow-only setting." />
-          <TextBlock Classes="caption" Text="Ghost layer as glass" />
-          <ComboBox ItemsSource="{Binding GhostChoices}" SelectedItem="{Binding GhostLayer}"
-                    IsEnabled="{Binding !IsLine}" HorizontalAlignment="Stretch"
+          <TextBlock Classes="caption" Text="Ghost layer as glass" IsVisible="{Binding ShowGhost}" />
+          <ComboBox ItemsSource="{Binding GhostChoices}" AutomationProperties.Name="Ghost layer as glass" SelectedItem="{Binding GhostLayer}"
+                    IsVisible="{Binding ShowGhost}" HorizontalAlignment="Stretch"
                     ToolTip.Tip="Render one layer as glass without editing the Rhino model. Unavailable in Line." />
         </StackPanel>
 
-        <Grid ColumnDefinitions="*,Auto">
-          <TextBlock Classes="caption" Text="Max samples (0 = no limit)" />
-        </Grid>
-        <NumericUpDown Value="{Binding MaxSamples}" Minimum="0" Maximum="65536" Increment="64" FormatString="0" />
+        <TextBlock Classes="caption" Text="Max samples (0 = unlimited preview)" />
+        <NumericUpDown AutomationProperties.Name="Maximum samples" Value="{Binding MaxSamples}" Minimum="0" Maximum="65536" Increment="64" FormatString="0" />
 
         <Grid ColumnDefinitions="*,Auto">
           <TextBlock Classes="caption" Text="Resolution scale" />
           <TextBlock Grid.Column="1" Classes="value" Margin="0,14,0,6" Text="{Binding ResolutionScaleText}" />
         </Grid>
-        <Slider Minimum="0.25" Maximum="2" Value="{Binding ResolutionScale}" TickFrequency="0.05"
+        <Slider Minimum="0.25" AutomationProperties.Name="Preview resolution scale" Maximum="2" Value="{Binding ResolutionScale}" TickFrequency="0.05"
                 IsSnapToTickEnabled="True" Margin="0,-10,0,0" />
-
-        <!-- Named views (F10): settings saved per Rhino named view, in the .3dm -->
-        <TextBlock Classes="caption" Text="Named view" />
-        <ComboBox ItemsSource="{Binding NamedViewItems}" SelectedItem="{Binding SelectedNamedView}"
-                  IsEnabled="{Binding HasNamedViews}" HorizontalAlignment="Stretch" />
-        <UniformGrid Columns="3" Margin="0,6,0,0">
-          <Button Classes="flat" Content="Save" Command="{Binding SaveNamedViewCommand}" HorizontalAlignment="Stretch"
-                  HorizontalContentAlignment="Center" ToolTip.Tip="Store the current settings with this named view (in the model; save the .3dm in Rhino to keep them)" />
-          <Button Classes="flat" Content="Recall" Command="{Binding RecallNamedViewCommand}" HorizontalAlignment="Stretch"
-                  HorizontalContentAlignment="Center" ToolTip.Tip="Apply this named view's saved settings" />
-          <Button Classes="flat" Content="Forget" Command="{Binding ForgetNamedViewCommand}" HorizontalAlignment="Stretch"
-                  HorizontalContentAlignment="Center" ToolTip.Tip="Remove this named view's saved settings from the model" />
-        </UniformGrid>
-        <CheckBox Content="Recall when restored in Rhino" IsChecked="{Binding RecallOnViewRestore}" FontSize="12" />
-        <TextBlock Text="{Binding NamedViewHint}" FontSize="11" TextWrapping="Wrap" Foreground="{StaticResource RsMutedTextBrush}" />
 
         <TextBlock Classes="caption" Text="Render device" />
         <TextBlock Text="{Binding RenderDevice}" FontSize="12" TextWrapping="Wrap" />
         <TextBlock Classes="caption" Text="Denoise device" />
         <TextBlock Text="{Binding DenoiseDevice}" FontSize="12" />
-        <!-- Material library (F8) -->
-        <ContentControl Content="{Binding MaterialLibrary}">
-          <ContentControl.ContentTemplate>
-            <DataTemplate x:DataType="vm:MaterialLibraryViewModel"><views:MaterialLibraryView /></DataTemplate>
-          </ContentControl.ContentTemplate>
-        </ContentControl>
         <Button Classes="flat" Content="Third-party notices" Click="OpenNotices" Margin="0,18,0,0" />
       </StackPanel>
       </ScrollViewer>
     </Border>
 
-    <!-- Bottom bar: sync status, camera lock, export -->
     <Border Grid.Row="1" Grid.ColumnSpan="3" Background="{StaticResource RsRailBrush}"
-            BorderBrush="{StaticResource RsLineBrush}" BorderThickness="0,1,0,0" Height="40">
-      <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" Margin="12,0">
-        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-          <Ellipse x:Name="SyncDot" Width="8" Height="8" />
-          <TextBlock Text="{Binding SyncText}" FontSize="12" VerticalAlignment="Center" />
-        </StackPanel>
-
-        <ToggleButton Grid.Column="1" Classes="flat" Margin="16,0,0,0" IsChecked="{Binding CameraLocked}"
-                      Content="Camera lock" ToolTip.Tip="Keep the current camera (ignore navigation and Rhino view changes)" />
-
-        <TextBlock Grid.Column="2" Text="{Binding StatusMessage}" IsVisible="{Binding Frame, Converter={x:Static ObjectConverters.IsNotNull}}"
-                   FontSize="11" Foreground="{StaticResource RsMutedTextBrush}" VerticalAlignment="Center"
-                   Margin="16,0" TextTrimming="CharacterEllipsis" />
-
-        <Button Grid.Column="3" Classes="flat" Content="Cancel export" IsVisible="{Binding IsExporting}"
+            BorderBrush="{StaticResource RsLineBrush}" BorderThickness="0,1,0,0">
+      <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="12,4">
+        <TextBlock Grid.ColumnSpan="5" Text="{Binding StatusMessage}" TextWrapping="Wrap" MaxLines="3"
+                   ToolTip.Tip="{Binding StatusMessage}" TextTrimming="CharacterEllipsis" FontSize="12"
+                   IsVisible="{Binding Frame, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <Grid Grid.Row="1" ColumnDefinitions="Auto,*" VerticalAlignment="Center" Margin="0,0,10,0">
+          <Ellipse x:Name="SyncDot" Width="8" Height="8" Margin="0,0,7,0" />
+          <TextBlock Grid.Column="1" Text="{Binding SyncText}" TextTrimming="CharacterEllipsis"
+                     ToolTip.Tip="{Binding SyncText}" FontSize="12" VerticalAlignment="Center" />
+        </Grid>
+        <ToggleButton Grid.Row="1" Grid.Column="1" Classes="flat" IsChecked="{Binding CameraLocked}"
+                      IsEnabled="{Binding CanUseFrame}" Content="Camera lock"
+                      ToolTip.Tip="Keep this camera while the model changes" />
+        <ToggleButton Grid.Row="1" Grid.Column="2" Classes="flat" Content="Materials" IsVisible="{Binding !IsDemo}"
+                      IsEnabled="{Binding IsLive}" IsChecked="{Binding IsMaterialsOpen}" />
+        <ToggleButton Grid.Row="1" Grid.Column="3" Classes="flat" Content="Advanced" IsChecked="{Binding IsAdvancedOpen}" />
+        <Button Grid.Row="1" Grid.Column="4" Classes="flat" Content="Cancel export" IsVisible="{Binding IsExporting}"
                 Command="{Binding ExportCancelCommand}" />
-        <Button Grid.Column="3" Classes="flat" Content="Export" IsEnabled="{Binding HasCore}" IsVisible="{Binding !IsExporting}">
+        <Button Grid.Row="1" Grid.Column="4" Content="Export" Margin="8,0,0,0" IsEnabled="{Binding CanUseFrame}"
+                IsVisible="{Binding !IsExporting}" Classes="accent">
           <Button.Flyout>
             <Flyout Placement="TopEdgeAlignedRight">
               <StackPanel Spacing="10" Width="236">
                 <CheckBox Content="OpenEXR with passes" IsChecked="{Binding ExportExr}" />
                 <TextBlock Text="Resolution" FontSize="11" Foreground="{StaticResource RsMutedTextBrush}" />
-                <ComboBox ItemsSource="{Binding ExportSizes}" SelectedItem="{Binding SelectedExportSize}" HorizontalAlignment="Stretch" />
+                <ComboBox ItemsSource="{Binding ExportSizes}" AutomationProperties.Name="Export resolution" SelectedItem="{Binding SelectedExportSize}" HorizontalAlignment="Stretch" />
                 <TextBlock Text="Keeps the current view’s proportions." TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource RsMutedTextBrush}" />
                 <TextBlock Text="Linear RGBA, display, depth, normals, object ID, albedo and AO. Uncompressed." FontSize="11"
                            IsVisible="{Binding ExportExr}" TextWrapping="Wrap" Foreground="{StaticResource RsMutedTextBrush}" />
@@ -184,7 +187,6 @@
           </Button.Flyout>
         </Button>
 
-        <ToggleButton Grid.Column="4" Classes="flat" Content="Advanced" IsChecked="{Binding IsAdvancedOpen}" Margin="4,0,0,0" />
       </Grid>
     </Border>
   </Grid>

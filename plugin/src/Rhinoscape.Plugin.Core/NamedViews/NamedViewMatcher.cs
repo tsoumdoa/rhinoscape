@@ -18,8 +18,8 @@ public sealed record NamedViewInfo(string Name, Guid Id, CameraPose Pose);
 /// </summary>
 public static class NamedViewMatcher
 {
-    /// <summary>Location tolerance relative to the camera's distance from the origin (and at least this many model units).</summary>
-    public const double RelativeLocationTolerance = 1e-6;
+    /// <summary>Relative tolerance, bounded to 1e-6 through 0.01 model units even in georeferenced scenes.</summary>
+    public const double RelativeLocationTolerance = 1e-9;
     /// <summary>1 - cos(angle): about 0.03° for direction, 0.08° for up.</summary>
     public const double DirectionTolerance = 1e-7;
     public const double UpTolerance = 1e-6;
@@ -27,8 +27,9 @@ public static class NamedViewMatcher
     public static bool Matches(CameraPose a, CameraPose b)
     {
         if (a.IsParallel != b.IsParallel) return false;
-        double scale = Math.Max(1.0, Math.Max(a.Location.Length, b.Location.Length));
-        if ((a.Location - b.Location).Length > RelativeLocationTolerance * scale) return false;
+        double scale = Math.Max(a.Location.Length, b.Location.Length);
+        double tolerance = Math.Min(0.01, Math.Max(1e-6, RelativeLocationTolerance * scale));
+        if ((a.Location - b.Location).Length > tolerance) return false;
         var da = a.Direction.Normalized(default);
         var db = b.Direction.Normalized(default);
         if (da == default || db == default || 1 - da.Dot(db) > DirectionTolerance) return false;
@@ -39,19 +40,16 @@ public static class NamedViewMatcher
         return 1 - ua.Dot(ub) <= UpTolerance;
     }
 
-    /// <summary>
-    /// The named view the camera shows, or null. If several match (duplicated views), the first
-    /// one for which <paramref name="preferred"/> is true wins, else the first in table order.
-    /// </summary>
-    public static NamedViewInfo? Match(CameraPose camera, IReadOnlyList<NamedViewInfo> views, Func<NamedViewInfo, bool>? preferred = null)
+    /// <summary>Ambiguous poses require manual recall. Framing alone can distinguish two saved views.</summary>
+    public static NamedViewInfo? Match(CameraPose camera, IReadOnlyList<NamedViewInfo> views)
     {
-        NamedViewInfo? first = null;
-        foreach (var v in views)
+        NamedViewInfo? match = null;
+        foreach (var view in views)
         {
-            if (!Matches(camera, v.Pose)) continue;
-            if (preferred == null || preferred(v)) return v;
-            first ??= v;
+            if (!Matches(camera, view.Pose)) continue;
+            if (match != null) return null;
+            match = view;
         }
-        return first;
+        return match;
     }
 }

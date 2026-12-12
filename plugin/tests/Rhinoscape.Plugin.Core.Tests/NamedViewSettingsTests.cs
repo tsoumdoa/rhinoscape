@@ -88,9 +88,9 @@ public class NamedViewSettingsTests
     public void Format_rejects_malformed_values(string? text) => Assert.False(ViewSettingsFormat.TryParse(text, out _, out _));
 
     [Fact]
-    public void Format_ignores_unknown_keys_from_newer_versions()
+    public void Format_ignores_unknown_keys_in_the_current_version()
     {
-        Assert.True(ViewSettingsFormat.TryParse("v=2;mode=Line;lighting=rhino;future=xyz", out _, out var s));
+        Assert.True(ViewSettingsFormat.TryParse("v=1;mode=Line;lighting=rhino;future=xyz", out _, out var s));
         Assert.Equal("Line", s.Mode);
         Assert.Equal(1, s.ResolutionScale);
         Assert.True(s.Shadows);
@@ -113,11 +113,11 @@ public class NamedViewSettingsTests
     }
 
     [Fact]
-    public void Matcher_prefers_a_duplicate_with_settings()
+    public void Matcher_requires_an_unambiguous_pose()
     {
         var views = new[] { new NamedViewInfo("A", Guid.Empty, Front), new NamedViewInfo("B", Guid.Empty, Front) };
-        Assert.Equal("A", NamedViewMatcher.Match(Front, views)!.Name);
-        Assert.Equal("B", NamedViewMatcher.Match(Front, views, v => v.Name == "B")!.Name);
+        Assert.Null(NamedViewMatcher.Match(Front, views));
+        Assert.Equal("A", NamedViewMatcher.Match(Front, views.Take(1).ToList())!.Name);
         Assert.Null(NamedViewMatcher.Match(Elsewhere, views));
     }
 
@@ -222,11 +222,21 @@ public class NamedViewSettingsTests
         h.Service.Poll();
         Assert.Empty(h.Sent);
 
-        // Away and back: one more apply.
+        // A detour into an unnamed viewport preserves unsaved edits.
         h.Doc.Camera = Elsewhere; h.Service.Poll();
         Assert.Empty(h.Take<ViewSettingsApply>());
         h.Doc.Camera = Front; h.Service.Poll();
-        Assert.Single(h.Take<ViewSettingsApply>());
+        Assert.Empty(h.Take<ViewSettingsApply>());
+
+        // Switching between two distinct named views still recalls both.
+        h.Save("Aerial", Settings("Paper"));
+        h.Sent.Clear();
+        h.Doc.Camera = Aerial; h.Service.Poll();
+        Assert.Equal("Aerial", Assert.Single(h.Take<ViewSettingsApply>()).ViewName);
+        h.Doc.Camera = Front; h.Service.Poll();
+        Assert.Equal("Front", Assert.Single(h.Take<ViewSettingsApply>()).ViewName);
+        h.Service.Handle(h.Live, new ViewSettingsSave { RequestId = 4, ViewName = "Aerial", Remove = true });
+        h.Sent.Clear();
 
         // Staying on it, or saving to it, never re-applies (no echo).
         h.Service.Poll();
@@ -315,6 +325,21 @@ public class NamedViewSettingsTests
         Assert.DoesNotContain(h.Sent, x => x.Message is ViewSettingsApply);
         Assert.False(Assert.Single(h.Take<NamedViewList>()).Views[0].HasSettings);
         Assert.Equal(0, h.Doc.Writes);
+    }
+
+    [Theory]
+    [InlineData("corrupt", true)]
+    [InlineData("v=2;mode=Line;lighting=rhino;future=xyz", false)]
+    public void Save_and_forget_preserve_unsupported_data_in_either_entry(string raw, bool byName)
+    {
+        var h = new Harness();
+        var key = byName ? ViewSettingsFormat.EntryForName("Front") : ViewSettingsFormat.EntryForId(h.Doc.Views[0].Id);
+        h.Doc.Data[key] = raw;
+        h.Start();
+        Assert.Equal(ViewSettingsStatus.Failed, h.Save("Front", Settings()).Status);
+        h.Service.Handle(h.Live, new ViewSettingsSave { RequestId = 2, ViewName = "Front", Remove = true });
+        Assert.Equal(raw, h.Doc.Data[key]);
+        Assert.Equal(0, h.Doc.Writes + h.Doc.Deletes);
     }
 
     [Fact]

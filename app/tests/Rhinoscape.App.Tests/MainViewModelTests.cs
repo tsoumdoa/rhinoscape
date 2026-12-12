@@ -113,6 +113,7 @@ public class MainViewModelTests
     public async Task Export_reports_a_mismatched_extension_or_picker_failure()
     {
         var (vm, _) = Create();
+        vm.Frame = new DrawingImage();
         vm.ExportExr = true;
         vm.PickExportPath = () => Task.FromResult<string?>("image.png");
         await vm.ExportCommand.ExecuteAsync(null);
@@ -230,6 +231,64 @@ public class MainViewModelTests
         host.Reset();
         vm.SelectedMode = ViewMode.Photo;
         Assert.True(Assert.Single(host.Looks).Vignette > 0);
+    }
+
+    [Fact]
+    public async Task Export_waits_for_a_fresh_preview_and_abandons_a_picker_from_a_previous_session()
+    {
+        var host = new FakeHost();
+        var vm = new MainViewModel(host, SyncStatus.Connecting);
+        vm.SetSync(SyncStatus.Connected, "house");
+        Assert.False(vm.IsLive);
+        vm.SnapshotReceived();
+        Assert.True(vm.IsLive);
+        Assert.False(vm.CanUseFrame);
+        vm.Frame = new DrawingImage();
+        Assert.True(vm.CanUseFrame);
+        vm.PickExportPath = () =>
+        {
+            vm.SetSync(SyncStatus.Disconnected);
+            Assert.False(vm.CanUseFrame);
+            Assert.Null(vm.Frame);
+            vm.SetSync(SyncStatus.Connected, "house");
+            vm.SnapshotReceived();
+            vm.Frame = new DrawingImage();
+            return Task.FromResult<string?>("old.png");
+        };
+        await vm.ExportCommand.ExecuteAsync(null);
+        Assert.DoesNotContain("Saved", vm.StatusMessage ?? "");
+        Assert.False(vm.CanNavigate);
+    }
+
+    [Fact]
+    public void Drawers_are_exclusive_and_only_demo_allows_navigation()
+    {
+        var (vm, _) = Create();
+        vm.IsAdvancedOpen = true;
+        vm.IsMaterialsOpen = true;
+        Assert.False(vm.IsAdvancedOpen);
+        vm.IsAdvancedOpen = true;
+        Assert.False(vm.IsMaterialsOpen);
+        Assert.True(vm.CanNavigate);
+        vm.CameraLocked = true;
+        Assert.False(vm.CanNavigate);
+    }
+
+    [Fact]
+    public void Resync_disables_model_actions_until_the_new_snapshot_and_preview()
+    {
+        var vm = new MainViewModel(new FakeHost(), SyncStatus.Connected);
+        vm.SnapshotReceived();
+        vm.Frame = new DrawingImage();
+        vm.IsMaterialsOpen = true;
+        vm.WaitForSnapshot("Updating");
+        Assert.False(vm.IsMaterialsOpen);
+        Assert.False(vm.IsLive);
+        Assert.False(vm.CanUseFrame);
+        vm.SnapshotReceived();
+        Assert.False(vm.CanUseFrame);
+        vm.Frame = new DrawingImage();
+        Assert.True(vm.CanUseFrame);
     }
 
     [Fact]

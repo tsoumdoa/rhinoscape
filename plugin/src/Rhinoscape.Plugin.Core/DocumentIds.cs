@@ -5,7 +5,7 @@ namespace Rhinoscape.Plugin.Core;
 /// <summary>
 /// DocumentId policy: an id stored in the .3dm wins; otherwise a saved file gets an id derived
 /// from its full path (so reopening a file whose tag was never saved gives the same id), and an
-/// unsaved document gets a random one. The caller then stores the id in the document.
+/// unsaved document gets a random one for the session. Opening a session writes no tag.
 /// </summary>
 public static class DocumentIds
 {

@@ -57,6 +57,12 @@ def run(cmd):
         o = doc.Objects.FindId(System.Guid(arg))
         rm = o.RenderMaterial
         return "%s|%s" % (o.Attributes.MaterialSource, rm.Name if rm else "")
+    if op == "lock-layer" or op == "unlock-layer":
+        index = doc.Layers.FindByFullPath(arg, -1)
+        if index < 0 or index == doc.Layers.CurrentLayerIndex: return "unavailable"
+        layer = doc.Layers[index]
+        layer.IsLocked = op == "lock-layer"
+        return "ok" if doc.Layers.Modify(layer, index, True) else "failed"
     if op == "layer-material":
         i = doc.Layers.FindByFullPath(arg, -1)
         if i < 0: return "missing"

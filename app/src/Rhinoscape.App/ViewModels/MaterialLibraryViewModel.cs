@@ -4,7 +4,6 @@ using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Rhinoscape.App.Library;
-using Rhinoscape.App.Scene;
 using Rhinoscape.Protocol;
 
 namespace Rhinoscape.App.ViewModels;
@@ -96,9 +95,6 @@ public sealed partial class MaterialLibraryViewModel : ObservableObject
     public bool IsAvailable => _catalog != null;
     public Func<DateTime> UtcNow { get; set; } = () => DateTime.UtcNow;
 
-    /// <summary>The camera the core renders with (for viewport drops). Set by the app.</summary>
-    public Func<CameraData?>? CameraProvider { get; set; }
-
     [ObservableProperty] private string _selectedCategory = AllCategories;
     [ObservableProperty] private IReadOnlyList<MaterialItem> _items;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(SelectedDetails), nameof(SelectedSource))]
@@ -119,16 +115,16 @@ public sealed partial class MaterialLibraryViewModel : ObservableObject
 
     public string SelectionButtonText => SelectionCount switch
     {
-        0 => "Apply to Rhino selection",
+        0 => "Select objects in Rhino",
         1 => "Apply to 1 selected object",
         var n => $"Apply to {n} selected objects",
     };
 
-    public string SelectedDetails => SelectedMaterial is { } m ? $"{m.Name} · {m.SizeText}" : "Pick a material, or drag one onto the image.";
+    public string SelectedDetails => SelectedMaterial is { } m ? $"{m.Name} · {m.SizeText}" : "Pick a material for a selection or layer.";
     public string SelectedSource => SelectedMaterial?.SourceText ?? "";
     public bool CanDrop => IsAvailable && IsConnected && !IsBusy;
     public string Hint => IsConnected
-        ? "Drag a swatch onto an object in the image or onto a layer. Rhino writes a PBR material into the model; undo there."
+        ? "Changes the Rhino model. Undo in Rhino with Ctrl+Z."
         : "Connect to Rhino (RhinoscapeOpen) to apply materials.";
 
     partial void OnSelectedCategoryChanged(string value) =>
@@ -154,6 +150,7 @@ public sealed partial class MaterialLibraryViewModel : ObservableObject
             Status = "The Rhino session changed before it answered. Check the model and try again.";
         }
         SelectionCount = 0;
+        if (session == null) SetLayers([]);
         IsConnected = session != null && _catalog != null;
     }
 
@@ -190,7 +187,7 @@ public sealed partial class MaterialLibraryViewModel : ObservableObject
 
     // ------------------------------------------------------------------ actions
 
-    private bool CanApplyToSelection() => SelectedMaterial != null && CanDrop;
+    private bool CanApplyToSelection() => SelectionCount > 0 && SelectedMaterial != null && CanDrop;
     private bool CanApplyToLayer() => SelectedMaterial != null && SelectedLayer != null && CanDrop;
 
     [RelayCommand(CanExecute = nameof(CanApplyToSelection))]
@@ -207,25 +204,6 @@ public sealed partial class MaterialLibraryViewModel : ObservableObject
 
     public bool AssignToLayer(string key, LayerTarget layer) =>
         Request(key, MaterialTargetKind.Layer, r => { r.LayerId = layer.LayerId; r.LayerPath = layer.FullPath; });
-
-    public bool AssignByRay(string key, Vec3 origin, Vec3 direction) =>
-        Request(key, MaterialTargetKind.Ray, r =>
-        {
-            r.RayOrigin = new Vector3d(origin.X, origin.Y, origin.Z);
-            r.RayDirection = new Vector3d(direction.X, direction.Y, direction.Z);
-        });
-
-    /// <summary>A drop on the viewport at (x, y) of a view of the given size showing a frame of the given size.</summary>
-    public bool DropOnViewport(string key, double frameWidth, double frameHeight, double viewWidth, double viewHeight, double x, double y)
-    {
-        var camera = CameraProvider?.Invoke();
-        if (camera is null || !ViewportRay.TryCompute(camera, frameWidth, frameHeight, viewWidth, viewHeight, x, y, out var o, out var d))
-        {
-            Status = "Drop the material onto the rendered image.";
-            return false;
-        }
-        return AssignByRay(key, o, d);
-    }
 
     private bool Request(string key, MaterialTargetKind target, Action<MaterialAssign>? fill = null)
     {

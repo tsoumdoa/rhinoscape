@@ -209,6 +209,9 @@ public sealed class ProtocolSceneSink : P.ISceneSink
             var previousLight = AppliedEnvironment;
             try
             {
+                bool holdCamera = _cameraLocked && AppliedCamera != null;
+                bool frozenCameraOnly = holdCamera && !snapshot &&
+                    _batchCamera != null && _batchEnvironment == null && _ops.Count == 0;
                 foreach (var op in _ops) op();
                 var remote = _batchEnvironment ?? (snapshot ? null : RemoteEnvironment);
                 if (snapshot || _batchEnvironment != null)
@@ -217,7 +220,7 @@ public sealed class ProtocolSceneSink : P.ISceneSink
                     if (light != null && (snapshot || light != AppliedEnvironment)) _target.SetEnvironment(light);
                     AppliedEnvironment = light;
                 }
-                if (_cameraLocked)
+                if (holdCamera)
                 {
                     // Locked: the frozen camera survives a snapshot (Clear reset the core's).
                     if (snapshot && AppliedCamera is { } keep) _target.SetCamera(keep);
@@ -232,8 +235,13 @@ public sealed class ProtocolSceneSink : P.ISceneSink
                     resetAspect = FrustumAspect is not null;
                     FrustumAspect = null;
                 }
-                Committing?.Invoke(revision, Stopwatch.GetTimestamp(), snapshot);
-                _target.Commit(revision);
+                // A locked camera-only update advances the wire revision but leaves the
+                // renderer untouched. A running export still belongs to its original frame.
+                if (!frozenCameraOnly)
+                {
+                    Committing?.Invoke(revision, Stopwatch.GetTimestamp(), snapshot);
+                    _target.Commit(revision);
+                }
                 RemoteEnvironment = remote;
                 if (_layersChanged)
                 {

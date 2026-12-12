@@ -318,6 +318,26 @@ public class ProtocolSyncTests
     }
 
     [Fact]
+    public void Lock_accepts_the_first_camera_and_ignores_only_navigation_during_export()
+    {
+        var rec = new Recorder();
+        var sink = new ProtocolSceneSink(rec) { CameraLocked = true };
+        sink.Clear();
+        sink.SetCamera(Camera(4));
+        sink.Commit(1);
+        Assert.Contains("camera 4", rec.Calls);
+        rec.Calls.Clear();
+        sink.SetCamera(Camera(9));
+        sink.Commit(2);
+        Assert.Empty(rec.Calls);
+        Assert.NotEqual(sink.LatestRemoteCamera, sink.AppliedCamera);
+        sink.SetCamera(Camera(10));
+        sink.SetMesh(7, Tri);
+        sink.Commit(3);
+        Assert.Equal(["mesh 7", "commit 3"], rec.Calls);
+    }
+
+    [Fact]
     public void Unlocked_snapshot_without_camera_uses_the_core_default_and_drops_viewport_metadata()
     {
         var rec = new Recorder();

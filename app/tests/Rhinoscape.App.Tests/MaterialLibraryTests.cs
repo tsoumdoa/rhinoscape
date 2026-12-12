@@ -1,70 +1,13 @@
 using System.Runtime.CompilerServices;
 using Rhinoscape.App.Library;
-using Rhinoscape.App.Scene;
 using Rhinoscape.App.ViewModels;
 using P = Rhinoscape.Protocol;
 
 namespace Rhinoscape.App.Tests;
 
-/// <summary>F8 material library: viewport rays, the layer directory and the drawer's request logic.</summary>
+/// <summary>F8 material library: the layer directory and the drawer's request logic.</summary>
 public class MaterialLibraryTests
 {
-    // ---- viewport rays ----
-
-    private static readonly CameraData LookDown = new(new Vec3(0, 0, 10), new Vec3(0, 0, 0), new Vec3(0, 1, 0), FovYDeg: 90);
-
-    [Fact]
-    public void Centre_of_the_frame_looks_at_the_target()
-    {
-        Assert.True(ViewportRay.TryCompute(LookDown, 200, 100, 200, 100, 100, 50, out var o, out var d));
-        Assert.Equal(new Vec3(0, 0, 10), o);
-        Assert.Equal(-1, d.Z, 9);
-        Assert.Equal(0, d.X, 9);
-    }
-
-    [Fact]
-    public void Frame_edges_follow_the_vertical_field_of_view()
-    {
-        // fov 90: the top edge is 45 degrees up, the right edge tan = aspect (2).
-        Assert.True(ViewportRay.TryCompute(LookDown, 200, 100, 200, 100, 100, 0, out _, out var top));
-        Assert.Equal(1, top.Y / -top.Z, 9);
-        Assert.True(ViewportRay.TryCompute(LookDown, 200, 100, 200, 100, 200, 50, out _, out var right));
-        Assert.Equal(2, right.X / -right.Z, 9);
-        // Lens shift of 0.5 frame heights moves the centre to where the top edge was.
-        Assert.True(ViewportRay.TryCompute(LookDown with { LensShiftY = 0.5 }, 200, 100, 200, 100, 100, 50, out _, out var shifted));
-        Assert.Equal(1, shifted.Y / -shifted.Z, 9);
-    }
-
-    [Fact]
-    public void Letterbox_bars_give_no_ray()
-    {
-        // 2:1 frame shown in a 200x200 view: 50 px bars above and below.
-        Assert.False(ViewportRay.TryCompute(LookDown, 200, 100, 200, 200, 100, 20, out _, out _));
-        Assert.True(ViewportRay.TryCompute(LookDown, 200, 100, 200, 200, 100, 100, out _, out var centre));
-        Assert.Equal(-1, centre.Z, 9);
-        Assert.True(ViewportRay.TryCompute(LookDown, 200, 100, 200, 200, 100, 50, out _, out var top));
-        Assert.Equal(1, top.Y / -top.Z, 9);
-        Assert.False(ViewportRay.TryCompute(LookDown, 0, 100, 200, 200, 100, 100, out _, out _));
-    }
-
-    [Fact]
-    public void Parallel_rays_are_offset_and_start_behind_the_eye()
-    {
-        var cam = LookDown with { Projection = Projection.Parallel, OrthoHeight = 4 };
-        Assert.True(ViewportRay.TryCompute(cam, 200, 100, 200, 100, 200, 0, out var o, out var d));
-        Assert.Equal(new Vec3(0, 0, -1), d);
-        Assert.Equal(4, o.X, 9);   // half width = 0.5 * aspect * height
-        Assert.Equal(2, o.Y, 9);
-        Assert.Equal(10 + ViewportRay.ParallelBackOff, o.Z, 6);
-    }
-
-    [Fact]
-    public void Degenerate_cameras_give_no_ray()
-    {
-        var cam = new CameraData(new Vec3(0, 0, 1), new Vec3(0, 0, 0), new Vec3(0, 0, 1)); // up parallel to view
-        Assert.False(ViewportRay.TryCompute(cam, 100, 100, 100, 100, 50, 50, out _, out _));
-    }
-
     // ---- layer directory ----
 
     private sealed class Inner : P.ISceneSink
@@ -174,6 +117,8 @@ public class MaterialLibraryTests
         Assert.True(vm.IsConnected);
         Assert.InRange(vm.AllItems.Count, 28, 40);
         vm.SelectedMaterial = vm.AllItems.First(i => i.Key == "oak");
+        Assert.False(vm.ApplyToSelectionCommand.CanExecute(null));
+        vm.OnSelectionCount(session, 2);
         Assert.True(vm.ApplyToSelectionCommand.CanExecute(null));
         Assert.False(vm.ApplyToLayerCommand.CanExecute(null));   // no layer picked
         vm.ApplyToSelectionCommand.Execute(null);
@@ -240,6 +185,20 @@ public class MaterialLibraryTests
     }
 
     [Fact]
+    public void Disconnection_clears_the_selected_layer_and_object_count()
+    {
+        var (vm, _, session) = Connected();
+        var layer = new LayerTarget(1, "South::Walls");
+        vm.SetLayers([layer]);
+        vm.SelectedLayer = layer;
+        vm.OnSelectionCount(session, 3);
+        vm.OnSession(null);
+        Assert.Empty(vm.Layers);
+        Assert.Null(vm.SelectedLayer);
+        Assert.Equal(0, vm.SelectionCount);
+    }
+
+    [Fact]
     public void Unanswered_requests_time_out()
     {
         var (vm, _, _) = Connected();
@@ -253,20 +212,6 @@ public class MaterialLibraryTests
         vm.Tick();
         Assert.False(vm.IsBusy);
         Assert.Contains("did not answer", vm.Status);
-    }
-
-    [Fact]
-    public void Drops_need_a_camera_and_a_point_on_the_image()
-    {
-        var (vm, sender, _) = Connected();
-        Assert.False(vm.DropOnViewport("oak", 200, 100, 200, 100, 100, 50));   // no camera yet
-        vm.CameraProvider = () => LookDown;
-        Assert.False(vm.DropOnViewport("oak", 200, 100, 200, 200, 100, 10));  // letterbox
-        Assert.True(vm.DropOnViewport("oak", 200, 100, 200, 100, 100, 50));
-        var r = Assert.Single(sender.Sent);
-        Assert.Equal(P.MaterialTargetKind.Ray, r.Target);
-        Assert.Equal(10, r.RayOrigin.Z, 9);
-        Assert.Equal(-1, r.RayDirection.Z, 9);
     }
 
     [Fact]

@@ -17,7 +17,6 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        MaterialDrop.Attach(Viewport, () => _vm); // F8: drop library swatches onto the image
 
         Viewport.SizeChanged += (_, e) => _vm?.ViewportResized(e.NewSize.Width, e.NewSize.Height);
         Viewport.PointerPressed += OnPointerPressed;
@@ -26,7 +25,8 @@ public partial class MainWindow : Window
         Viewport.PointerCaptureLost += (_, _) => _lastPointer = null;
         Viewport.PointerWheelChanged += (_, e) =>
         {
-            _vm?.Navigate(NavigateKind.Zoom, 0, e.Delta.Y, Viewport.Bounds.Height);
+            if (_vm?.CanNavigate != true) return;
+            _vm.Navigate(NavigateKind.Zoom, 0, e.Delta.Y, Viewport.Bounds.Height);
             e.Handled = true;
         };
     }
@@ -40,13 +40,18 @@ public partial class MainWindow : Window
         _vm.PropertyChanged += OnVmPropertyChanged;
         _vm.PickExportPath = PickExportPathAsync;
         UpdateSyncDot();
+        UpdateCursor();
         if (Viewport.Bounds.Width > 0) _vm.ViewportResized(Viewport.Bounds.Width, Viewport.Bounds.Height);
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(MainViewModel.SyncStatus)) UpdateSyncDot();
+        if (e.PropertyName == nameof(MainViewModel.CanNavigate)) UpdateCursor();
     }
+
+    private static readonly Cursor MoveCursor = new(StandardCursorType.SizeAll);
+    private void UpdateCursor() => Viewport.Cursor = _vm?.CanNavigate == true ? MoveCursor : Cursor.Default;
 
     private void UpdateSyncDot()
     {
@@ -61,6 +66,7 @@ public partial class MainWindow : Window
 
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        if (_vm?.CanNavigate != true) return;
         _lastPointer = e.GetPosition(Viewport);
         e.Pointer.Capture(Viewport);
     }
@@ -86,6 +92,7 @@ public partial class MainWindow : Window
             Title = "Export image",
             SuggestedFileName = $"rhinoscape-{DateTime.Now:yyyyMMdd-HHmmss}.{ext}",
             DefaultExtension = ext,
+            ShowOverwritePrompt = true,
             FileTypeChoices = [new FilePickerFileType(ext == "exr" ? "OpenEXR with passes" : "PNG image") { Patterns = [$"*.{ext}"] }],
         });
         return file?.TryGetLocalPath();
