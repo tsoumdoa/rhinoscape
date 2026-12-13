@@ -42,6 +42,15 @@ TEST_CASE("diagram: outlines survive flat depth and duplicated triangle vertices
     CHECK(d.red(50, 50) == 255);
 }
 
+TEST_CASE("diagram: line weight changes ink coverage without adding triangulation seams") {
+    Drawing thin, thick;
+    rs::diagram::line(thin.s, thin.f, thin.pixels, 0.5f);
+    rs::diagram::line(thick.s, thick.f, thick.pixels, 3.f);
+    CHECK(thin.red(26, 50) == 255);
+    CHECK(thick.red(26, 50) < 200);
+    CHECK(thick.red(50, 50) == 255);
+}
+
 TEST_CASE("diagram: instance transforms, lens shift and perspective projection") {
     Drawing d;
     d.s.instances[1].transform[3] = 0.4;
@@ -70,6 +79,38 @@ TEST_CASE("diagram: paper has stable texture, a sky gradient and transparent cut
     CHECK(d.red(10, 0) < d.red(10, 95));
     CHECK(d.pixels[400 + 2] > d.pixels[400]);
     CHECK(d.pixels[39000 + 2] < d.pixels[39000]);
+}
+
+TEST_CASE("diagram: paper without AO or depth still applies the paper texture unshaded") {
+    // No AO: clay shading is skipped, but grain and the sky wash still apply.
+    Drawing d;
+    d.pixels.assign(d.pixels.size(), 200);
+    for (size_t i = 3; i < d.pixels.size(); i += 4) d.pixels[i] = 255;
+    const auto input = d.pixels;
+    rs::diagram::paper(d.f, d.pixels);
+    CHECK(d.pixels != input);
+    CHECK(d.red(10, 0) < d.red(10, 95)); // blue-grey wash near the top of the sky
+    // Warm paper tone from the unshaded value: red sits above blue on geometry-free paper low down.
+    CHECK(d.pixels[4 * (100 * 95 + 10) + 2] < d.pixels[4 * (100 * 95 + 10)]);
+    int distinct = 0;
+    for (int x = 1; x < 100; ++x) distinct += d.red(x, 95) != d.red(x - 1, 95);
+    CHECK(distinct > 10); // fibre grain, not a flat fill
+
+    // Same pixels shaded with AO differ from the unshaded fallback.
+    Drawing shaded;
+    shaded.pixels = input;
+    shaded.f.depth.assign(100 * 100, 5.f);
+    shaded.f.ao.assign(100 * 100, 1.f);
+    rs::diagram::paper(shaded.f, shaded.pixels);
+    CHECK(shaded.pixels != d.pixels);
+
+    // No depth at all: no out-of-bounds reads, texture still applied, alpha kept.
+    Drawing nodepth;
+    nodepth.pixels = input;
+    nodepth.f.depth.clear();
+    rs::diagram::paper(nodepth.f, nodepth.pixels);
+    CHECK(nodepth.pixels != input);
+    CHECK(nodepth.pixels[3] == 255);
 }
 
 TEST_CASE("diagram: muted lifts shadows, reduces chroma and preserves alpha") {

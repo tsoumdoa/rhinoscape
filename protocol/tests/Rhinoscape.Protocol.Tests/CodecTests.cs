@@ -121,6 +121,53 @@ public class CodecTests
         Assert.Null(await reader.ReadFrameAsync());
     }
 
+    /// <summary>Serves one scripted chunk per read; a null chunk throws once.</summary>
+    private sealed class ScriptedStream : Stream
+    {
+        private readonly Queue<byte[]?> _chunks;
+        public ScriptedStream(params byte[]?[] chunks) { _chunks = new Queue<byte[]?>(chunks); }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_chunks.Count == 0) return 0;
+            var chunk = _chunks.Dequeue() ?? throw new IOException("transient read failure");
+            Assert.True(chunk.Length <= count);
+            Buffer.BlockCopy(chunk, 0, buffer, offset, chunk.Length);
+            return chunk.Length;
+        }
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct)
+        {
+            try { return Task.FromResult(Read(buffer, offset, count)); }
+            catch (Exception ex) { return Task.FromException<int>(ex); }
+        }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task Frame_reader_does_not_replay_buffered_bytes_after_a_failed_read()
+    {
+        var first = MessageCodec.EncodeFrame(new Ping { Nonce = 1 });
+        var second = MessageCodec.EncodeFrame(new Pong { Nonce = 2 });
+        var reader = new FrameReader(new ScriptedStream(first, null, second));
+
+        var a = await reader.ReadFrameAsync();
+        Assert.Equal(MessageType.Ping, a!.Value.Type);
+        await Assert.ThrowsAsync<IOException>(() => reader.ReadFrameAsync());
+
+        // The failed read must leave the buffer empty, not re-serve the Ping bytes.
+        var b = await reader.ReadFrameAsync();
+        Assert.NotNull(b);
+        Assert.Equal(MessageType.Pong, b!.Value.Type);
+        Assert.Null(await reader.ReadFrameAsync());
+    }
+
     [Fact]
     public async Task Frame_reader_rejects_oversize_frames()
     {

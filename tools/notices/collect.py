@@ -114,6 +114,14 @@ COMPONENTS: list[dict] = [
          files={n: gh("RenderKit/embree", "v4.4.1", n) for n in (
              "LICENSE.txt", "third-party-programs.txt", "third-party-programs-TBB.txt",
              "third-party-programs-DPCPP.txt", "third-party-programs-oneAPI-DPCPP.txt")}),
+    dict(id="rocm-kernel", name="ROCm HIP headers and device libraries", version="6.4.0",
+         licence="MIT (HIP and CLR), NCSA (device libraries), LLVM notices included",
+         group="native", ships="lib/kernel_gfx*.fatbin.zst (HIP build inputs)",
+         home="https://github.com/ROCm/llvm-project/tree/rocm-6.4.0/amd/device-libs",
+         files={"HIP-LICENSE.txt": gh("ROCm/HIP", "rocm-6.4.0", "LICENSE.txt"),
+                "CLR-LICENSE.txt": gh("ROCm/clr", "rocm-6.4.0", "LICENSE.txt"),
+                "Device-Libs-LICENSE.TXT": gh("ROCm/llvm-project", "rocm-6.4.0", "amd/device-libs/LICENSE.TXT"),
+                "LLVM-LICENSE.TXT": gh("ROCm/llvm-project", "rocm-6.4.0", "llvm/LICENSE.TXT")}),
     dict(id="oidn", name="Intel Open Image Denoise", version="2.5.0", licence="Apache-2.0", group="native",
          ships="OpenImageDenoise.dll, OpenImageDenoise_core.dll, OpenImageDenoise_device_{cpu,hip,cuda,sycl}.dll",
          home="https://github.com/RenderKit/oidn",
@@ -249,7 +257,7 @@ SHIP_MAP: list[tuple[str, list[str]]] = [
     ("sycl8.dll", ["dpcpp"]),
     ("ur_adapter_level_zero*.dll", ["dpcpp", "umf", "level-zero"]),
     ("ur_*.dll", ["dpcpp"]),
-    ("lib/kernel_*.fatbin*", ["cycles"]),
+    ("lib/kernel_*.fatbin*", ["cycles", "rocm-kernel"]),
 ]
 # Matched against the file name, except patterns with a "/" (matched against the relative path).
 IGNORED = ["*.pdb", "*.deps.json", "*.runtimeconfig.json", "*.xml", "ThirdPartyNotices/*"]
@@ -416,9 +424,9 @@ Known gaps and limitations
    review before release.
 
 3. The HIP kernels lib/kernel_gfx*.fatbin.zst are compiled from Cycles with
-   the AMD HIP SDK 6.4. It may contain device-library code from ROCm (for
-   example the LLVM-based device libraries and HIP headers). Those components
-   are not listed here.
+   AMD HIP SDK 6.4. The ROCm 6.4.0 HIP, CLR, device library and LLVM notices
+   are included. Before public release verify the exact Windows SDK patch
+   and device bitcode inputs against these upstream versions.
 
 4. What is statically linked was worked out from the build configuration
    (docs/cycles-build.md, core/src/backends/cycles/CMakeLists.txt), each DLL's
@@ -543,13 +551,18 @@ def check(build_dir: Path) -> int:
     runtime = {Path(name).name for kind in ("runtime", "native") for name in pack.get(kind, {})}
     errors = []
     shipped = build_dir / "ThirdPartyNotices"
+    expected = {f"{c['group']}/{c['id']}/{name}" for c in COMPONENTS for name in c["files"]}
+    indexed = set()
     for line in (OUT / "SOURCES.txt").read_text(encoding="utf-8").splitlines()[3:]:
         if not line.strip():
             continue
         digest, rel = line.split("  <-  ", 1)[0].split("  ", 1)
+        indexed.add(rel)
         file = shipped / rel
         if not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest() != digest:
             errors.append(f"Missing or modified notice {rel}")
+    for name in sorted(expected - indexed):
+        errors.append(f"Missing notice from SOURCES.txt: {name}")
     for rel, source in (("index.txt", OUT), ("SOURCES.txt", OUT), ("paper001.txt", REPO / "assets"),
                         ("environments.txt", REPO / "assets")):
         file = shipped / rel

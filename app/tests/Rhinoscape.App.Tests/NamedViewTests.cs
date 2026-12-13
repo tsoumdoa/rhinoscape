@@ -21,6 +21,8 @@ public class NamedViewTests
         public void SetLook(LookData look) => Pushes++;
         public void SetRenderOptions(RenderParams options) => Pushes++;
         public void SetViewportSize(double width, double height) { }
+        public CameraData? Camera { get; private set; } = new OrbitCamera().ToCameraData();
+        public void SetLocalCamera(CameraData camera) => Camera = camera;
         public void Navigate(NavigateKind kind, double dx, double dy, double viewHeight) { }
         public void SetCameraLocked(bool locked) { }
         public Task<string> ExportAsync(string path, ExportSize size, bool exr, IProgress<string>? progress = null,
@@ -182,8 +184,10 @@ public class NamedViewTests
         vm.RecallOnViewRestore = true;
 
         // After a reconnect the user's current settings win over SessionStart.
+        vm.ExposureEv = -1.25;
         link.OnMessage(Guid.NewGuid(), new ViewSettingsApply { Reason = ViewSettingsReason.SessionStart, ViewName = "A", Settings = other });
         Assert.Equal(ViewMode.Clay, vm.SelectedMode);
+        Assert.Equal(-1.25, vm.ExposureEv);
     }
 
     [Fact]

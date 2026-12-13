@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 namespace rs::look {
@@ -270,6 +271,153 @@ const AgxLut& agx_lut() {
     return lut;
 }
 
+inline float fast_log2f(float x) {
+    // Exact to ~4e-8 for positive finite normal floats: decompose x = 2^e * m
+    // with m in [sqrt(0.5), sqrt(2)], then evaluate the rapid-converging
+    // atanh series log2(m) = (2/ln2) * t * (1 + t^2/3 + t^4/5 + t^6/7).
+    uint32_t bits;
+    std::memcpy(&bits, &x, sizeof bits);
+    int e = int((bits >> 23) & 0xFFu) - 127;
+    bits = (bits & 0x007FFFFFu) | 0x3F800000u; // m in [1, 2)
+    float m;
+    std::memcpy(&m, &bits, sizeof m);
+    if (m >= 1.41421356237f) {
+        m *= 0.5f;
+        ++e;
+    }
+    const float t = (m - 1.0f) / (m + 1.0f);
+    const float t2 = t * t;
+    constexpr float kTwoOverLn2 = 2.88539008178f;
+    const float poly = 1.0f + t2 * (0.333333333f + t2 * (0.2f + t2 * 0.142857143f));
+    return float(e) + (kTwoOverLn2 * t) * poly;
+}
+
+// Precomputed 1D curves for fast per-pixel tone/OETF evaluation (< 1e-6 error).
+struct TransferLuts {
+    static constexpr int kPowSize = 4096;
+    static constexpr int kSrgbSize = 4096;
+    static constexpr int kAgxToeSize = 256;
+    // Encoded value whose 2.4 power is the sRGB toe break 0.0031308: at this v
+    // 12.92 * v^2.4 and 1.055 * v - 0.055 meet, so the two branches are continuous.
+    static constexpr float kAgxToeMax = 0.0904738456f; // 0.0031308^(1/2.4)
+    float pow24[kPowSize + 1]{};
+    float srgb_sqrt[kSrgbSize + 1]{}; // srgb_encode(x^2) for x = sqrt(l) in [0, 1]
+    float agx_toe[kAgxToeSize + 1]{}; // 12.92 * v^2.4 for v in [0, kAgxToeMax]
+
+    TransferLuts() {
+        for (int i = 0; i <= kPowSize; ++i)
+            pow24[i] = float(std::pow(double(i) / kPowSize, 2.4));
+        for (int i = 0; i <= kSrgbSize; ++i) {
+            const double x = double(i) / kSrgbSize;
+            const double l = x * x;
+            srgb_sqrt[i] = float(l <= 0.0031308 ? 12.92 * l : 1.055 * std::pow(l, 1.0 / 2.4) - 0.055);
+        }
+        for (int i = 0; i <= kAgxToeSize; ++i) {
+            const double v = (double(i) / kAgxToeSize) * double(kAgxToeMax);
+            agx_toe[i] = float(12.92 * std::pow(v, 2.4));
+        }
+    }
+};
+
+const TransferLuts& transfer_luts() {
+    static const TransferLuts luts;
+    return luts;
+}
+
+inline float pow24_fast(float v, const TransferLuts& luts) {
+    if (!(v > 0.0f)) return 0.0f;
+    if (v >= 1.0f) return 1.0f;
+    const float pos = v * float(TransferLuts::kPowSize);
+    const int i = int(pos);
+    const float f = pos - float(i);
+    return luts.pow24[i] + (luts.pow24[i + 1] - luts.pow24[i]) * f;
+}
+
+inline float srgb_encode_fast(float l, const TransferLuts& luts) {
+    if (!(l > 0.0f)) return 0.0f;
+    if (l >= 1.0f) return 1.0f;
+    if (l <= 0.0031308f) return 12.92f * l;
+    const float pos = std::sqrt(l) * float(TransferLuts::kSrgbSize);
+    const int i = std::min(int(pos), TransferLuts::kSrgbSize - 1);
+    const float f = pos - float(i);
+    return luts.srgb_sqrt[i] + (luts.srgb_sqrt[i + 1] - luts.srgb_sqrt[i]) * f;
+}
+
+// Fused srgb_encode(pow(clamp(v, 0, 1), 2.4)): above the sRGB linear toe the
+// 2.4 and 1/2.4 powers cancel algebraically to 1.055 * v - 0.055.
+inline float agx_v_to_srgb(float v, const TransferLuts& luts) {
+    if (!(v > 0.0f)) return 0.0f;
+    if (v >= 1.0f) return 1.0f;
+    if (v > TransferLuts::kAgxToeMax) return 1.055f * v - 0.055f;
+    const float pos = v * (float(TransferLuts::kAgxToeSize) / TransferLuts::kAgxToeMax);
+    const int i = std::min(int(pos), TransferLuts::kAgxToeSize - 1);
+    const float f = pos - float(i);
+    return luts.agx_toe[i] + (luts.agx_toe[i + 1] - luts.agx_toe[i]) * f;
+}
+
+// Tetrahedral lookup in the AgX 3D LUT. Writes raw 2.4-encoded values `v` in [0, 1].
+inline void agx_lut_sample(const float m[9], const AgxLut& lut, float r, float g, float b, float out[3]) {
+    constexpr int N = AgxLut::N;
+    constexpr float kMinE = 0.18f / 1024.0f;   // 0.18 * 2^-10
+    constexpr float kMaxE = 0.18f * 32768.0f;  // 0.18 * 2^+15
+    constexpr float kLogScale = float(N - 1) / float(kLutRangeStops);
+    // enc = (log2(e / 0.18) - kLutMinStops) * kLogScale = log2(e) * kLogScale + kLogBias.
+    constexpr double kLog2Of018 = -2.473931188332412; // log2(0.18)
+    constexpr float kLogBias = float((-kLog2Of018 - kLutMinStops) * double(kLogScale));
+    float f[3];
+    int i0[3];
+    const float e0 = m[0] * r + m[1] * g + m[2] * b;
+    const float e1 = m[3] * r + m[4] * g + m[5] * b;
+    const float e2 = m[6] * r + m[7] * g + m[8] * b;
+    const float es[3] = {e0, e1, e2};
+    for (int i = 0; i < 3; ++i) {
+        const float e = es[i];
+        if (!(e > kMinE)) {
+            i0[i] = 0;
+            f[i] = 0.0f;
+        } else if (e >= kMaxE) {
+            i0[i] = N - 2;
+            f[i] = 1.0f;
+        } else {
+            const float enc = std::clamp(fast_log2f(e) * kLogScale + kLogBias, 0.0f, float(N - 1));
+            const int idx = std::min(int(enc), N - 2);
+            i0[i] = idx;
+            f[i] = enc - float(idx);
+        }
+    }
+    const int R = i0[0], G = i0[1], B = i0[2];
+    const float fr = f[0], fg = f[1], fb = f[2];
+    const float* c000 = lut.at(R, G, B);
+    const float* c111 = lut.at(R + 1, G + 1, B + 1);
+    const float *ca, *cb;
+    float w0, wa, wb, w1;
+    if (fr > fg) {
+        if (fg > fb) {
+            ca = lut.at(R + 1, G, B), cb = lut.at(R + 1, G + 1, B);
+            w0 = 1 - fr, wa = fr - fg, wb = fg - fb, w1 = fb;
+        } else if (fr > fb) {
+            ca = lut.at(R + 1, G, B), cb = lut.at(R + 1, G, B + 1);
+            w0 = 1 - fr, wa = fr - fb, wb = fb - fg, w1 = fg;
+        } else {
+            ca = lut.at(R, G, B + 1), cb = lut.at(R + 1, G, B + 1);
+            w0 = 1 - fb, wa = fb - fr, wb = fr - fg, w1 = fg;
+        }
+    } else {
+        if (fb > fg) {
+            ca = lut.at(R, G, B + 1), cb = lut.at(R, G + 1, B + 1);
+            w0 = 1 - fb, wa = fb - fg, wb = fg - fr, w1 = fr;
+        } else if (fb > fr) {
+            ca = lut.at(R, G + 1, B), cb = lut.at(R, G + 1, B + 1);
+            w0 = 1 - fg, wa = fg - fb, wb = fb - fr, w1 = fr;
+        } else {
+            ca = lut.at(R, G + 1, B), cb = lut.at(R + 1, G + 1, B);
+            w0 = 1 - fg, wa = fg - fr, wb = fr - fb, w1 = fb;
+        }
+    }
+    for (int i = 0; i < 3; ++i)
+        out[i] = w0 * c000[i] + wa * ca[i] + wb * cb[i] + w1 * c111[i];
+}
+
 inline float luminance(float r, float g, float b) { return 0.2126f * r + 0.7152f * g + 0.0722f * b; }
 
 inline uint32_t hash32(uint32_t x) {
@@ -420,56 +568,10 @@ std::array<float, 3> agx_formation(const std::array<float, 3>& rgb) {
 std::array<float, 3> agx(const std::array<float, 3>& rgb) {
     const auto& k = agxc();
     const auto& lut = agx_lut();
-    constexpr int N = AgxLut::N;
-    const auto& m = k.rec709_to_egamut_f;
-    const float r = rgb[0], g = rgb[1], b = rgb[2];
-    float f[3];
-    int i0[3];
-    for (int i = 0; i < 3; ++i) {
-        const float e = m[i * 3] * r + m[i * 3 + 1] * g + m[i * 3 + 2] * b;
-        float enc = e > 0 ? (std::log2(e * (1.0f / 0.18f)) - float(kLutMinStops)) * float(1.0 / kLutRangeStops) : 0.0f;
-        if (!(enc >= 0)) enc = 0; // also NaN
-        enc = std::min(enc, 1.0f) * float(N - 1);
-        i0[i] = std::min(int(enc), N - 2);
-        f[i] = enc - float(i0[i]);
-    }
-    const int R = i0[0], G = i0[1], B = i0[2];
-    const float fr = f[0], fg = f[1], fb = f[2];
-    const float* c000 = lut.at(R, G, B);
-    const float* c111 = lut.at(R + 1, G + 1, B + 1);
-    const float *ca, *cb;
-    float w0, wa, wb, w1;
-    // Tetrahedral interpolation: the cube splits into six tetrahedra along
-    // the order of the fractional parts.
-    if (fr > fg) {
-        if (fg > fb) {
-            ca = lut.at(R + 1, G, B), cb = lut.at(R + 1, G + 1, B);
-            w0 = 1 - fr, wa = fr - fg, wb = fg - fb, w1 = fb;
-        } else if (fr > fb) {
-            ca = lut.at(R + 1, G, B), cb = lut.at(R + 1, G, B + 1);
-            w0 = 1 - fr, wa = fr - fb, wb = fb - fg, w1 = fg;
-        } else {
-            ca = lut.at(R, G, B + 1), cb = lut.at(R + 1, G, B + 1);
-            w0 = 1 - fb, wa = fb - fr, wb = fr - fg, w1 = fg;
-        }
-    } else {
-        if (fb > fg) {
-            ca = lut.at(R, G, B + 1), cb = lut.at(R, G + 1, B + 1);
-            w0 = 1 - fb, wa = fb - fg, wb = fg - fr, w1 = fr;
-        } else if (fb > fr) {
-            ca = lut.at(R, G + 1, B), cb = lut.at(R, G + 1, B + 1);
-            w0 = 1 - fg, wa = fg - fb, wb = fb - fr, w1 = fr;
-        } else {
-            ca = lut.at(R, G + 1, B), cb = lut.at(R + 1, G + 1, B);
-            w0 = 1 - fg, wa = fg - fr, wb = fr - fb, w1 = fb;
-        }
-    }
-    std::array<float, 3> out{};
-    for (int i = 0; i < 3; ++i) {
-        const float v = w0 * c000[i] + wa * ca[i] + wb * cb[i] + w1 * c111[i];
-        out[i] = std::pow(std::clamp(v, 0.0f, 1.0f), 2.4f);
-    }
-    return out;
+    const auto& tl = transfer_luts();
+    float v[3];
+    agx_lut_sample(k.rec709_to_egamut_f.data(), lut, rgb[0], rgb[1], rgb[2], v);
+    return {pow24_fast(v[0], tl), pow24_fast(v[1], tl), pow24_fast(v[2], tl)};
 }
 
 float srgb_encode(float l) {
@@ -589,7 +691,52 @@ void apply(const float* rgba, uint32_t w, uint32_t h, const rs_look_desc& look, 
     const float vignette = std::clamp(look.vignette, 0.0f, 1.0f);
     const float glare = std::isfinite(look.glare) ? std::clamp(look.glare, 0.0f, 1.0f) : 0.0f;
     const float aspect = float(w) / float(h);
-    if (use_agx) (void)agx_lut(); // build the LUT once, in parallel, before the pixel loop
+    const AgxConstants& agx_const = agxc();
+    const AgxLut* agx_table = use_agx ? &agx_lut() : nullptr; // build once, in parallel, before the pixel loop
+    const TransferLuts& tl = transfer_luts();
+
+    // Fast path: default AgX with no haze, glare, vignette, grain, saturation or contrast edits.
+    // Combine exposure*WB with Rec.709->E-Gamut into a single 3x3 matrix and cancel pow(2.4)/pow(1/2.4).
+    if (use_agx && !haze.active && glare == 0.0f && vignette == 0.0f && grain == 0.0f && sat == 1.0f &&
+        contrast == 1.0f) {
+        const auto& eg = agx_const.rec709_to_egamut_f;
+        float me[9];
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                me[i * 3 + j] = eg[i * 3 + 0] * m[0 * 3 + j] + eg[i * 3 + 1] * m[1 * 3 + j] +
+                                eg[i * 3 + 2] * m[2 * 3 + j];
+        parallel_for(h, [&](uint32_t y) {
+            const float* src_row = rgba + size_t(y) * w * 4;
+            uint8_t* dst = out + size_t(y) * out_stride;
+            for (uint32_t x = 0; x < w; ++x) {
+                const float* p = src_row + size_t(x) * 4;
+                float a = std::isfinite(p[3]) ? std::clamp(p[3], 0.0f, 1.0f) : 1.0f;
+                float r = std::isfinite(p[0]) ? p[0] : 0.0f;
+                float g = std::isfinite(p[1]) ? p[1] : 0.0f;
+                float b = std::isfinite(p[2]) ? p[2] : 0.0f;
+                if (associated && a > 0.0f && a < 1.0f) {
+                    const float inv_a = 1.0f / a;
+                    r *= inv_a;
+                    g *= inv_a;
+                    b *= inv_a;
+                }
+                float v[3];
+                agx_lut_sample(me, *agx_table, r, g, b, v);
+                if (a >= 1.0f) {
+                    dst[x * 4 + 0] = to_u8(agx_v_to_srgb(v[0], tl));
+                    dst[x * 4 + 1] = to_u8(agx_v_to_srgb(v[1], tl));
+                    dst[x * 4 + 2] = to_u8(agx_v_to_srgb(v[2], tl));
+                    dst[x * 4 + 3] = 255;
+                } else {
+                    dst[x * 4 + 0] = to_u8(agx_v_to_srgb(v[0], tl) * a);
+                    dst[x * 4 + 1] = to_u8(agx_v_to_srgb(v[1], tl) * a);
+                    dst[x * 4 + 2] = to_u8(agx_v_to_srgb(v[2], tl) * a);
+                    dst[x * 4 + 3] = to_u8(a);
+                }
+            }
+        }, threads, 16);
+        return;
+    }
 
     // Exposed, white-balanced, hazed straight colour of pixel i; returns alpha.
     auto shade = [&](size_t i, float c[3]) {
@@ -648,9 +795,16 @@ void apply(const float* rgba, uint32_t w, uint32_t h, const rs_look_desc& look, 
         }
     }
 
+    const bool fused_agx_srgb = use_agx && sat == 1.0f;
+    const float* eg_m = agx_const.rec709_to_egamut_f.data();
+    const float inv_aspect2_plus1 = 1.0f / (aspect * aspect + 1.0f);
+    const float aspect2 = aspect * aspect;
+
     parallel_for(h, [&](uint32_t y) {
         uint8_t* dst = out + size_t(y) * out_stride;
         const float v = (2.0f * (y + 0.5f) / h - 1.0f);
+        const float v2 = v * v;
+        const uint32_t hy = grain > 0 ? hash32(y + 0x632BE5ABu) : 0u;
         for (uint32_t x = 0; x < w; ++x) {
             float cf[3];
             const float a = shade(size_t(y) * w + x, cf);
@@ -659,33 +813,42 @@ void apply(const float* rgba, uint32_t w, uint32_t h, const rs_look_desc& look, 
                 grid.sample(float(x), float(y), g);
                 for (int k = 0; k < 3; ++k) cf[k] += g[k];
             }
-            std::array<float, 3> c = {cf[0], cf[1], cf[2]};
             if (vignette > 0) {
                 const float u = (2.0f * (x + 0.5f) / w - 1.0f);
-                const float r2 = (u * u * aspect * aspect + v * v) / (aspect * aspect + 1.0f);
+                const float r2 = (u * u * aspect2 + v2) * inv_aspect2_plus1;
                 const float f = 1.0f - 0.5f * r2;
                 const float k = 1.0f + vignette * (f * f - 1.0f);
-                for (auto& ch : c) ch *= k;
+                for (int i = 0; i < 3; ++i) cf[i] *= k;
             }
-            if (use_agx) {
-                c = agx(c);
+            float enc[3];
+            if (fused_agx_srgb) {
+                float av[3];
+                agx_lut_sample(eg_m, *agx_table, cf[0], cf[1], cf[2], av);
+                for (int i = 0; i < 3; ++i) enc[i] = agx_v_to_srgb(av[i], tl);
             } else {
-                for (auto& ch : c) ch = std::clamp(ch, 0.0f, 1.0f);
-            }
-            if (sat != 1.0f) {
-                const float l = luminance(c[0], c[1], c[2]);
-                for (auto& ch : c) ch = std::clamp(l + (ch - l) * sat, 0.0f, 1.0f);
+                if (use_agx) {
+                    float av[3];
+                    agx_lut_sample(eg_m, *agx_table, cf[0], cf[1], cf[2], av);
+                    for (int i = 0; i < 3; ++i) cf[i] = pow24_fast(av[i], tl);
+                } else {
+                    for (int i = 0; i < 3; ++i) cf[i] = std::clamp(cf[i], 0.0f, 1.0f);
+                }
+                if (sat != 1.0f) {
+                    const float l = luminance(cf[0], cf[1], cf[2]);
+                    for (int i = 0; i < 3; ++i) cf[i] = std::clamp(l + (cf[i] - l) * sat, 0.0f, 1.0f);
+                }
+                for (int i = 0; i < 3; ++i) enc[i] = srgb_encode_fast(cf[i], tl);
             }
             float n = 0.0f;
-            if (grain > 0) n = (float(hash32(x * 0x9E3779B1u ^ hash32(y + 0x632BE5ABu)) >> 8) * (1.0f / 16777216.0f) - 0.5f) * grain * 0.12f;
+            if (grain > 0) n = (float(hash32(x * 0x9E3779B1u ^ hy) >> 8) * (1.0f / 16777216.0f) - 0.5f) * grain * 0.12f;
             for (int i = 0; i < 3; ++i) {
-                float e = contrast_curve(srgb_encode(c[i]), contrast);
+                float e = contrast == 1.0f ? enc[i] : contrast_curve(enc[i], contrast);
                 if (grain > 0) e += n * (0.25f + e * (1.0f - e) * 3.0f);
                 dst[x * 4 + i] = to_u8(e * a); // premultiplied
             }
             dst[x * 4 + 3] = to_u8(a);
         }
-    }, threads, 8);
+    }, threads, 16);
 }
 
 } // namespace rs::look

@@ -177,7 +177,7 @@ void ReferenceBackend::cancel() {
     running_.store(false);
 }
 
-void ReferenceBackend::start(std::function<void(const FrameBuffers&)> on_frame) {
+void ReferenceBackend::start(std::function<void(FrameBuffers&, bool)> on_frame) {
     cancel();
     running_.store(true);
     thread_ = std::thread([this, cb = std::move(on_frame)]() mutable {
@@ -362,7 +362,7 @@ Vec3 clamp_contrib(Vec3 c, float m) {
 
 } // namespace
 
-void ReferenceBackend::run(std::function<void(const FrameBuffers&)> on_frame) {
+void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
     const auto t_start = clock_t_::now();
     RenderSettings st;
     std::shared_ptr<const SceneSnapshot> scene;
@@ -558,7 +558,7 @@ void ReferenceBackend::run(std::function<void(const FrameBuffers&)> on_frame) {
         if (publish) {
             fb.samples = samples_done;
             try {
-                if (on_frame) on_frame(fb);
+                if (on_frame) on_frame(fb, false);
             } catch (...) {
             }
             last_publish = clock_t_::now();

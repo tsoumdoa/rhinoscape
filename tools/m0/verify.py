@@ -21,17 +21,23 @@ def close(a, b):
     return math.isclose(a, b, abs_tol=1e-7)
 
 
-def verify(root, case):
+def verify(root, case, device="hip"):
     host = json.loads((root / "host.json").read_text())
     require(host["driver"] and host["rhino"].startswith("8."), "Missing driver or wrong Rhino version")
-    fixtures = list(CAMERAS) if case == "all" else ([] if case in ("sync", "diagrams", "sun", "lamps", "photos") else [case])
+    fixtures = list(CAMERAS) if case == "all" else [case] if case in CAMERAS else []
+    if case == "stress":
+        fixtures = ["exterior"]
     labels = []
     for name in fixtures:
         labels.extend([name] + [f"{name}-{n}" for n in range(1, 21)])
         if name == "section":
             labels.append("unclipped")
-    if case in ("all", "sync"):
+    if case in ("all", "sync", "stress"):
         labels.extend(SYNC)
+    if case == "motion":
+        labels.append("flight")
+    if case == "locked":
+        labels.extend(["locked", "moved"])
     if case == "diagrams":
         labels.extend(["Clay", "Line", "Paper", "Muted"])
     if case == "sun":
@@ -45,8 +51,9 @@ def verify(root, case):
     rows = {r["label"]: r for r in data}
     images = {}
     for label, r in rows.items():
-        require((r["backend"], r["device"], r["denoise"]) == ("Cycles", "Hip", "Gpu")
-                and "8060S" in r["gpu"], f"{label}: unexpected device or fallback")
+        expected = ("Cycles", "Cpu", "Cpu") if device == "cpu" else ("Cycles", "Hip", "Gpu")
+        require((r["backend"], r["device"], r["denoise"]) == expected
+                and (device == "cpu" or "8060S" in r["gpu"]), f"{label}: unexpected device or fallback")
         require(r["size"] == "1280x720" and r["samples"] >= 1 and 0 < r["hits"] <= 1280 * 720
                 and r["Scene"]["Instances"] > 0, f"{label}: empty or wrong size")
         require(r["ms"] > 0 and r["PeakWorkingSet64"] > 0 and r["FailedCommits"] == 0
@@ -80,6 +87,16 @@ def verify(root, case):
             with Image.open(root / (name + "-large.png")) as large:
                 require(large.size == (1920, 1080) and large.convert("L").getextrema()[0] < 200,
                         f"{label}: wrong or empty high resolution image")
+            if host.get("printChecks"):
+                with Image.open(root / (name + "-print.png")) as sheet:
+                    require(sheet.size == (3840, 2160) and sheet.convert("L").getextrema()[0] < 200,
+                            f"{label}: wrong or empty print image")
+                if label == "Line":
+                    from PIL import ImageStat
+                    def mean(suffix):
+                        with Image.open(root / (name + "-" + suffix + ".png")) as img:
+                            return ImageStat.Stat(img.convert("L")).mean[0]
+                    require(mean("thin") > mean("large") > mean("bold"), "Line weight did not increase ink coverage")
             require(rows["Clay"]["Scene"] == row["Scene"] and
                     close(rows["Clay"]["AppliedCamera"], row["AppliedCamera"]),
                     f"{label}: diagram comparison changed the scene or camera")
@@ -88,9 +105,33 @@ def verify(root, case):
         with passes.open("rb") as f:
             require(f.read(4) == b"\x76\x2f\x31\x01" and passes.stat().st_size > 1920*1080*17*4,
                     "Missing or truncated Line EXR")
-    summary = dict(host, case=case, device=data[0]["gpu"], denoiser="GPU OIDN",
+    summary = dict(host, case=case, device=data[0]["gpu"], denoiser=data[0]["denoise"].upper() + " OIDN",
                    captures=len(data), samples=sorted(set(r["samples"] for r in data)),
                    peak_app_working_set_bytes=max(r["PeakWorkingSet64"] for r in data), fixtures={})
+    if case == "motion":
+        stats = json.loads((root / "motion.json").read_text())
+        row = rows["flight"]
+        require(stats["frames"] > 0 and stats["settleMs"] > 0 and stats["inputs"] > 1,
+                "Missing motion or settled frame")
+        summary["motion"] = dict(stats, open_ms=row["ms"],
+                                 scene={k: v for k, v in row["Scene"].items() if k != "Hash"})
+    if case in ("locked", "stress"):
+        from PIL import Image
+        with Image.open(root / (data[0]["frame"] + "-large.png")) as large:
+            require(large.size == (1920, 1080) and large.convert("L").getextrema()[0] < 200,
+                    "Wrong or empty export")
+        summary["export_ms"] = int((root / "export-ms").read_text())
+        if case == "locked":
+            require((root / "cancellation.ok").exists() and (root / "navigation.ok").exists()
+                    and rows["moved"]["Scene"] != rows["locked"]["Scene"]
+                    and close(rows["locked"]["AppliedCamera"], rows["moved"]["AppliedCamera"]),
+                    "Locked camera, geometry change or cancellation check failed")
+            prefix = data[0]["frame"]
+            with Image.open(root / (prefix + "-free.png")) as free, Image.open(root / (prefix + "-sync.png")) as synced:
+                require((root / "resync.ok").exists() and free.size == synced.size == (640, 360)
+                        and free.tobytes() != synced.tobytes(), "Free and synced exports did not differ")
+        else:
+            require(rows["exterior"]["Scene"]["Instances"] >= 5000, "Missing tower copies")
     if case == "diagrams":
         summary["line_exr_bytes"] = passes.stat().st_size
         summary["diagrams"] = {
@@ -170,11 +211,13 @@ def verify(root, case):
                 cut["hits"] != full["hits"], "Section removal had no effect at the same camera")
         summary["section_instances_after_removing_plane"] = full["Scene"]["Instances"]
 
-    if case in ("all", "sync"):
+    if case in ("all", "sync", "stress"):
         pairs = [("baseline", "undo"), ("baseline", "restored"), ("move", "fresh-move"),
                  ("hide", "fresh-hide"), ("block", "reconnect"), ("block", "fresh-block")]
         if case == "all":
             pairs.extend([("interior", "switched"), ("exterior", "baseline")])
+        if case == "stress":
+            pairs.append(("exterior", "baseline"))
         for a, b in pairs:
             require(rows[a]["Scene"] == rows[b]["Scene"] and
                     close(rows[a]["AppliedCamera"], rows[b]["AppliedCamera"]) and
@@ -198,9 +241,10 @@ def verify(root, case):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("--case", default="all", choices=[*CAMERAS, "all", "sync", "diagrams", "sun", "lamps", "photos"])
+    parser.add_argument("--case", default="all", choices=[*CAMERAS, "all", "sync", "diagrams", "sun", "lamps", "photos", "locked", "stress", "motion"])
+    parser.add_argument("--device", default="hip", choices=["hip", "cpu"])
     args = parser.parse_args()
-    result = verify(args.root, args.case)
+    result = verify(args.root, args.case, args.device)
     (args.root / "summary.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(f"PASS ({args.case}), {result['captures']} denoised frames")
     for fixture, stats in result["fixtures"].items():

@@ -14,10 +14,10 @@ struct rs_session {
     std::unique_ptr<rs::Backend> backend;
 
     // ---- staged scene (API thread only; calls are serialised by the caller)
-    std::unordered_map<uint64_t, std::shared_ptr<const rs::Mesh>> meshes;
-    std::unordered_map<uint64_t, rs::Instance> instances;
-    std::unordered_map<uint32_t, rs::Material> materials;
-    std::unordered_map<uint32_t, rs::Layer> layers;
+    rs::SharedMap<uint64_t, std::shared_ptr<const rs::Mesh>> meshes;
+    rs::SharedMap<uint64_t, rs::Instance> instances;
+    rs::SharedMap<uint32_t, rs::Material> materials;
+    rs::SharedMap<uint32_t, rs::Layer> layers;
     rs::Camera camera;
     rs::Environment environment;
     bool dirty_geometry = true, dirty_materials = true, dirty_camera = true,
@@ -62,7 +62,7 @@ struct rs_session {
     // (Re)starts the backend on the committed scene with the current settings.
     void restart_render(clock::time_point t0);
     void stop_render(); // blocks until the backend stopped
-    void on_frame(const rs::FrameBuffers& fb, const std::shared_ptr<const rs::SceneSnapshot>& scene);
+    void on_frame(rs::FrameBuffers& fb, bool reusable, const std::shared_ptr<const rs::SceneSnapshot>& scene);
     // Requires frame_mutex held. Recomputes the cached display image if needed.
     void ensure_display_locked();
 };

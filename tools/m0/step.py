@@ -21,6 +21,14 @@ def log(text):
 def camera(doc, scene, n):
     view = doc.Views.ActiveView
     vp = view.ActiveViewport
+    if scene == "motion":
+        vp.Size = System.Drawing.Size(1280, 720)
+        vp.ChangeToPerspectiveProjection(True, 35)
+        vp.SetCameraDirection(V(-1, 1, -.6), True)
+        vp.CameraUp = V.ZAxis
+        vp.ZoomExtents()
+        view.Redraw()
+        return
     if scene in ("interior", "room"):
         eye, target, height = P(-2550 + 26*n, 910, 1700), P(-3600, -2270, 1390), 1.02
     elif scene == "facade":
@@ -70,6 +78,17 @@ def prepare(doc, scene):
         doc.RenderMaterials.Add(render)
         layer.RenderMaterial = render
         layer.CommitChanges()
+        if env("RS_M0_CASE") == "stress":
+            # Retain the original camera and add 15 translated copies, sharing definitions.
+            original = [o.Id for o in doc.Objects if not o.IsInstanceDefinitionGeometry]
+            for x in range(4):
+                for y in range(4):
+                    if x == y == 0:
+                        continue
+                    move = Transform.Translation(V(-36000*x, 30000*y, 0))
+                    for oid in original:
+                        if doc.Objects.Transform(oid, move, False) == System.Guid.Empty:
+                            raise Exception("failed to copy tower object")
     if scene == "interior":
         # The project has layer materials and glass but no bitmap. Add a small
         # high-contrast weave to the existing floor finish on the test copy.
@@ -91,7 +110,8 @@ def prepare(doc, scene):
         layer.RenderMaterial = render
         layer.CommitChanges()
     if scene == "section":
-        plane = Plane(P(0, 0, 2160), V.ZAxis)
+        # Rhino keeps the side along the plane normal. Retain the rooms below the cut.
+        plane = Plane(P(0, 0, 2160), -V.ZAxis)
         cid = doc.Objects.AddClippingPlane(plane, 18000, 16000, doc.Views.ActiveView.ActiveViewportID)
         if cid == System.Guid.Empty:
             raise Exception("clipping plane rejected")
@@ -127,7 +147,7 @@ def start(folder):
 def capture(label):
     folder = env("RS_SMOKE_RENDER_DIR")
     started = int(read("start"))
-    deadline = time.time() + (120 if env("RS_SMOKE_DIAGRAM") else 35)
+    deadline = time.time() + (120 if env("RS_SMOKE_DIAGRAM") or env("RS_M0_CASE") in ("stress", "motion") else 35)
     while time.time() < deadline:
         for name in sorted(os.listdir(folder)):
             if not name.startswith("frame-") or not name.endswith(".txt"):
@@ -146,7 +166,7 @@ def capture(label):
                     raise
                 continue
             executable = Process.GetProcessById(row["Id"]).MainModule.FileName
-            if os.path.normcase(executable) != os.path.normcase(env("RHINOSCAPE_APP_PATH")):
+            if os.path.normcase(executable) != os.path.normcase(env("RS_M0_EXE")):
                 raise Exception("unexpected renderer executable")
             ms = (int(fields[1]) - started) * 1000.0 / Stopwatch.Frequency
             row.update(label=label, ms=round(ms, 2), size=fields[2], samples=int(fields[3]),
@@ -163,9 +183,11 @@ def execute(args):
     doc = Rhino.RhinoDoc.ActiveDoc
     if op == "init":
         plugin = env("RS_SMOKE_RHP")
-        result, plugin_id = Rhino.PlugIns.PlugIn.LoadPlugIn(plugin)
-        log("load %s" % result)
-        loaded = Rhino.PlugIns.PlugIn.Find(plugin_id)
+        loaded = Rhino.PlugIns.PlugIn.Find(System.Guid("d49e31fb-c478-41f3-aa14-71dd05dfb937"))
+        if not loaded:
+            result, plugin_id = Rhino.PlugIns.PlugIn.LoadPlugIn(plugin)
+            log("load %s" % result)
+            loaded = Rhino.PlugIns.PlugIn.Find(plugin_id)
         if not loaded or os.path.normcase(loaded.GetType().Assembly.Location) != os.path.normcase(plugin):
             raise Exception("unexpected plugin assembly")
         return
@@ -207,6 +229,14 @@ def execute(args):
         change_sun(doc, scene)
     elif op == "capture":
         capture(scene)
+        if scene == "moved" and env("RS_M0_CASE") == "locked":
+            write("moved.ok", "ok")
+    elif op == "await":
+        deadline = time.time() + 100
+        while not os.path.exists(path(scene + ".ok")):
+            if os.path.exists(path("failure.txt")) or time.time() > deadline:
+                raise Exception("missing marker: " + scene)
+            time.sleep(.02)
     elif op == "camera":
         start(None)
         camera(doc, scene, int(args[2]))
@@ -238,7 +268,7 @@ def execute(args):
     elif op == "kill":
         row = json.loads(read("results.jsonl").splitlines()[-1])
         process = Process.GetProcessById(row["Id"])
-        if not System.IO.FileInfo(process.MainModule.FileName).FullName.lower() == env("RHINOSCAPE_APP_PATH").lower():
+        if not System.IO.FileInfo(process.MainModule.FileName).FullName.lower() == env("RS_M0_EXE").lower():
             raise Exception("unexpected executable")
         process.Kill()
         if not process.WaitForExit(5000):
@@ -260,5 +290,7 @@ try:
         execute(args)
         write("index", n + 1)
 except Exception:
-    write("failure.txt", traceback.format_exc())
+    # Preserve the renderer's original failure when an awaited marker never arrived.
+    if not os.path.exists(path("failure.txt")):
+        write("failure.txt", traceback.format_exc())
     log(traceback.format_exc())

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -18,11 +19,92 @@
 
 namespace rs {
 
+// Copy-on-write map so SceneSnapshot shares unchanged tables in O(1).
+template <class K, class V>
+class SharedMap {
+public:
+    using Map = std::unordered_map<K, V>;
+    using value_type = typename Map::value_type;
+    using const_iterator = typename Map::const_iterator;
+    using iterator = typename Map::iterator;
+
+    SharedMap() = default;
+    SharedMap(const SharedMap&) = default;
+    SharedMap(SharedMap&&) noexcept = default;
+    SharedMap& operator=(const SharedMap&) = default;
+    SharedMap& operator=(SharedMap&&) noexcept = default;
+
+    bool empty() const { return !data_ || data_->empty(); }
+    size_t size() const { return data_ ? data_->size() : 0; }
+    size_t count(const K& k) const { return data_ ? data_->count(k) : 0; }
+    const_iterator find(const K& k) const { return data_ ? data_->find(k) : empty_map().end(); }
+    const_iterator begin() const { return data_ ? data_->begin() : empty_map().begin(); }
+    const_iterator end() const { return data_ ? data_->end() : empty_map().end(); }
+    const V& at(const K& k) const { return (data_ ? *data_ : empty_map()).at(k); }
+
+    V& operator[](const K& k) { return unique()[k]; }
+    V& at(const K& k) { return unique().at(k); }
+    size_t erase(const K& k) { return data_ && data_->count(k) ? unique().erase(k) : 0; }
+    void clear() { data_.reset(); }
+    void reserve(size_t n) { unique().reserve(n); }
+
+private:
+    static const Map& empty_map() {
+        static const Map m;
+        return m;
+    }
+    Map& unique() {
+        if (!data_) data_ = std::make_shared<Map>();
+        else if (data_.use_count() > 1) data_ = std::make_shared<Map>(*data_);
+        return *data_;
+    }
+    std::shared_ptr<Map> data_;
+};
+
+struct MeshBounds {
+    std::array<float, 3> min{0, 0, 0}, max{0, 0, 0};
+    bool valid = false;
+};
+
+struct DiagramMesh; // defined in look/diagram.cpp
+
 struct Mesh {
     std::vector<float> positions;  // xyz
     std::vector<float> normals;    // xyz or empty
     std::vector<float> uvs;        // uv or empty
     std::vector<uint32_t> indices; // 3 per triangle
+
+    struct Cache {
+        std::once_flag bounds_once;
+        MeshBounds bounds;
+        std::once_flag diagram_once;
+        std::shared_ptr<const DiagramMesh> diagram;
+        Cache() = default;
+        Cache(const Cache&) {}
+        Cache& operator=(const Cache&) { return *this; }
+        Cache(Cache&&) noexcept {}
+        Cache& operator=(Cache&&) noexcept { return *this; }
+    };
+    mutable Cache cache;
+
+    const MeshBounds& local_bounds() const {
+        std::call_once(cache.bounds_once, [&] {
+            if (positions.size() < 3) return;
+            float mnx = positions[0], mny = positions[1], mnz = positions[2];
+            float mxx = mnx, mxy = mny, mxz = mnz;
+            for (size_t i = 3; i + 2 < positions.size(); i += 3) {
+                const float x = positions[i], y = positions[i + 1], z = positions[i + 2];
+                if (x < mnx) mnx = x;
+                else if (x > mxx) mxx = x;
+                if (y < mny) mny = y;
+                else if (y > mxy) mxy = y;
+                if (z < mnz) mnz = z;
+                else if (z > mxz) mxz = z;
+            }
+            cache.bounds = {{mnx, mny, mnz}, {mxx, mxy, mxz}, true};
+        });
+        return cache.bounds;
+    }
 };
 
 struct Instance {
@@ -118,10 +200,10 @@ inline Environment muted_sky() {
 // backends keep unchanged meshes between commits (content-hash ids).
 struct SceneSnapshot {
     uint64_t revision = 0;
-    std::unordered_map<uint64_t, std::shared_ptr<const Mesh>> meshes;
-    std::unordered_map<uint64_t, Instance> instances;
-    std::unordered_map<uint32_t, Material> materials;
-    std::unordered_map<uint32_t, Layer> layers;
+    SharedMap<uint64_t, std::shared_ptr<const Mesh>> meshes;
+    SharedMap<uint64_t, Instance> instances;
+    SharedMap<uint32_t, Material> materials;
+    SharedMap<uint32_t, Layer> layers;
     Camera camera;
     Environment environment;
     // What changed since the previous commit, so backends can update
@@ -139,6 +221,7 @@ struct RenderSettings {
     bool transparent = false;
     bool shadows = true;
     bool lamps = true, portals = true, ground = false;
+    bool preview = false, motion = false;
 };
 
 // Linear output of one progressive step. Buffers are width*height*channels,
@@ -174,9 +257,11 @@ public:
 
     // Renders until max_samples or cancel(); calls on_frame on each new
     // displayable frame (from the backend's own thread or the caller's).
+    // When `reusable` is true, the caller may swap buffers out of `fb` so the
+    // backend reuses the returned storage on the next frame (zero-copy handoff).
     // A backend whose last render failed recovers its device here (possibly
     // switching to the CPU); throws DeviceError if nothing can render.
-    virtual void start(std::function<void(const FrameBuffers&)> on_frame) = 0;
+    virtual void start(std::function<void(FrameBuffers&, bool reusable)> on_frame) = 0;
     virtual void cancel() = 0; // blocks until the render thread stopped
 
     // Why the current render stopped on its own (empty if it did not). Any

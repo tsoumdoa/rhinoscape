@@ -119,6 +119,12 @@ Intel Embree 4.4.1
   Project: https://github.com/RenderKit/embree
   Files: native/embree/ (LICENSE.txt, third-party-programs.txt, third-party-programs-TBB.txt, third-party-programs-DPCPP.txt, third-party-programs-oneAPI-DPCPP.txt)
 
+ROCm HIP headers and device libraries 6.4.0
+  Licence: MIT (HIP and CLR), NCSA (device libraries), LLVM notices included
+  Ships as: lib/kernel_gfx*.fatbin.zst (HIP build inputs)
+  Project: https://github.com/ROCm/llvm-project/tree/rocm-6.4.0/amd/device-libs
+  Files: native/rocm-kernel/ (HIP-LICENSE.txt, CLR-LICENSE.txt, Device-Libs-LICENSE.TXT, LLVM-LICENSE.TXT)
+
 Intel Open Image Denoise 2.5.0
   Licence: Apache-2.0
   Ships as: OpenImageDenoise.dll, OpenImageDenoise_core.dll,
@@ -321,9 +327,9 @@ Known gaps and limitations
    review before release.
 
 3. The HIP kernels lib/kernel_gfx*.fatbin.zst are compiled from Cycles with
-   the AMD HIP SDK 6.4. It may contain device-library code from ROCm (for
-   example the LLVM-based device libraries and HIP headers). Those components
-   are not listed here.
+   AMD HIP SDK 6.4. The ROCm 6.4.0 HIP, CLR, device library and LLVM notices
+   are included. Before public release verify the exact Windows SDK patch
+   and device bitcode inputs against these upstream versions.
 
 4. What is statically linked was worked out from the build configuration
    (docs/cycles-build.md, core/src/backends/cycles/CMakeLists.txt), each DLL's

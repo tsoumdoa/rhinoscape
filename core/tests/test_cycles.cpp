@@ -713,3 +713,67 @@ TEST_CASE("cycles: HIP falls back on denoiser and device failures (skipped witho
     CHECK(status_of(s).failed == 0);
     rs_session_destroy(s);
 }
+
+TEST_CASE("cycles: incremental object updates and preview/motion pass toggling") {
+    rs_session* s = cycles_session(RS_DEVICE_CPU, RS_DENOISE_AUTO);
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+
+    // 1. Motion render: Photo keeps depth/object ID (haze stays stable while moving) but omits
+    //    AO/normal/albedo while still producing a denoised display frame.
+    auto opts = settings(64, 48, RS_MODE_PHOTO, 1);
+    opts.flags = RS_RENDER_PREVIEW | RS_RENDER_MOTION;
+    w.reset();
+    REQUIRE(rs_render_start(s, &opts) == RS_OK);
+    REQUIRE(w.wait_converged(1, 30000));
+    std::vector<uint8_t> disp(64 * 48 * 4);
+    rs_frame_info fi{};
+    fi.struct_size = sizeof fi;
+    REQUIRE(rs_frame_read_display(s, disp.data(), 64 * 4, &fi) == RS_OK);
+    CHECK(fi.denoised == 1);
+    float dummy[64 * 48];
+    uint32_t ch = 0;
+    CHECK(rs_frame_read_pass(s, RS_PASS_AO, dummy, 64 * 4, &ch) == RS_ERR_NOT_FOUND);
+    CHECK(rs_frame_read_pass(s, RS_PASS_DEPTH, dummy, 64 * 4, &ch) == RS_OK);
+    CHECK(rs_frame_read_pass(s, RS_PASS_OBJECT_ID, dummy, 64 * 4, &ch) == RS_OK);
+
+    // 2. Settled preview: same depth and object ID passes, still skips AO/normal/albedo in Photo.
+    opts.flags = RS_RENDER_PREVIEW;
+    opts.max_samples = 2;
+    w.reset();
+    REQUIRE(rs_render_start(s, &opts) == RS_OK);
+    REQUIRE(w.wait_converged(1, 30000));
+    CHECK(rs_frame_read_pass(s, RS_PASS_DEPTH, dummy, 64 * 4, &ch) == RS_OK);
+    CHECK(rs_frame_read_pass(s, RS_PASS_OBJECT_ID, dummy, 64 * 4, &ch) == RS_OK);
+    CHECK(rs_frame_read_pass(s, RS_PASS_AO, dummy, 64 * 4, &ch) == RS_ERR_NOT_FOUND);
+
+    // 3. Full passes (EXR path, flags == 0) restores every auxiliary pass cleanly.
+    const Frame full1 = render(s, w, 1, 64, 48, RS_MODE_PHOTO, 2);
+    rs::cycles::CyclesStats st1{};
+    REQUIRE(rs::cycles::stats(s->backend.get(), &st1));
+    CHECK(st1.objects == 2);
+
+    // 4. Incremental move of one instance updates the rendered object IDs without rebuilding meshes.
+    auto moved = instance(2, 2.5, 0, 0, 1, 1, 2);
+    REQUIRE(rs_instance_set(s, 2, &moved) == RS_OK);
+    REQUIRE(rs_scene_commit(s, 2) == RS_OK);
+    const Frame full2 = render(s, w, 2, 64, 48, RS_MODE_PHOTO, 2);
+    rs::cycles::CyclesStats st2{};
+    REQUIRE(rs::cycles::stats(s->backend.get(), &st2));
+    CHECK(st2.objects == 2);
+    CHECK(st2.mesh_builds == st1.mesh_builds);
+    CHECK(id_agreement(full1, full2) < 0.99);
+
+    // 5. Removing an instance deletes only that Cycles object.
+    REQUIRE(rs_instance_remove(s, 2) == RS_OK);
+    REQUIRE(rs_scene_commit(s, 3) == RS_OK);
+    const Frame full3 = render(s, w, 3, 64, 48, RS_MODE_PHOTO, 2);
+    rs::cycles::CyclesStats st3{};
+    REQUIRE(rs::cycles::stats(s->backend.get(), &st3));
+    CHECK(st3.objects == 1);
+    CHECK(std::count(full3.id.begin(), full3.id.end(), 2.0f) == 0);
+    rs_session_destroy(s);
+}

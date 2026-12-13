@@ -53,24 +53,20 @@ public static class PngWriter
         using (var z = new ZLibStream(idat, CompressionLevel.Fastest, leaveOpen: true))
         {
             var row = new byte[1 + width * 4];
+            var rowPixels = row.AsSpan(1);
+            int rowBytes = width * 4;
             for (int y = 0; y < height; y++)
             {
                 row[0] = 0; // filter: none
-                var src = rgbaPremultiplied.Slice(y * stride, width * 4);
-                for (int x = 0; x < width * 4; x += 4)
+                var src = rgbaPremultiplied.Slice(y * stride, rowBytes);
+                src.CopyTo(rowPixels);
+                for (int x = 0; x < rowBytes; x += 4)
                 {
-                    byte a = src[x + 3];
-                    if (a == 255 || a == 0)
-                    {
-                        row[1 + x] = src[x]; row[2 + x] = src[x + 1]; row[3 + x] = src[x + 2];
-                    }
-                    else
-                    {
-                        row[1 + x] = (byte)Math.Min(255, (src[x] * 255 + a / 2) / a);
-                        row[2 + x] = (byte)Math.Min(255, (src[x + 1] * 255 + a / 2) / a);
-                        row[3 + x] = (byte)Math.Min(255, (src[x + 2] * 255 + a / 2) / a);
-                    }
-                    row[4 + x] = a;
+                    byte a = rowPixels[x + 3];
+                    if (a == 255 || a == 0) continue;
+                    rowPixels[x] = (byte)Math.Min(255, (rowPixels[x] * 255 + a / 2) / a);
+                    rowPixels[x + 1] = (byte)Math.Min(255, (rowPixels[x + 1] * 255 + a / 2) / a);
+                    rowPixels[x + 2] = (byte)Math.Min(255, (rowPixels[x + 2] * 255 + a / 2) / a);
                 }
                 z.Write(row);
             }
@@ -95,23 +91,42 @@ public static class PngWriter
 
     private static class Crc32
     {
-        private static readonly uint[] Table = Build();
+        private static readonly uint[] T0 = new uint[256];
+        private static readonly uint[] T1 = new uint[256];
+        private static readonly uint[] T2 = new uint[256];
+        private static readonly uint[] T3 = new uint[256];
 
-        private static uint[] Build()
+        static Crc32()
         {
-            var t = new uint[256];
             for (uint n = 0; n < 256; n++)
             {
                 uint c = n;
                 for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-                t[n] = c;
+                T0[n] = c;
             }
-            return t;
+            for (uint n = 0; n < 256; n++)
+            {
+                uint c = T0[n];
+                c = T0[c & 0xFF] ^ (c >> 8);
+                T1[n] = c;
+                c = T0[c & 0xFF] ^ (c >> 8);
+                T2[n] = c;
+                c = T0[c & 0xFF] ^ (c >> 8);
+                T3[n] = c;
+            }
         }
 
         public static uint Update(uint crc, ReadOnlySpan<byte> data)
         {
-            foreach (var b in data) crc = Table[(crc ^ b) & 0xFF] ^ (crc >> 8);
+            int i = 0;
+            int len = data.Length;
+            while (i + 4 <= len)
+            {
+                crc ^= BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(i, 4));
+                crc = T3[crc & 0xFF] ^ T2[(crc >> 8) & 0xFF] ^ T1[(crc >> 16) & 0xFF] ^ T0[crc >> 24];
+                i += 4;
+            }
+            while (i < len) crc = T0[(crc ^ data[i++]) & 0xFF] ^ (crc >> 8);
             return crc;
         }
     }

@@ -31,6 +31,18 @@ public partial class App : Application
         {
             var vm = CreateViewModel();
             desktop.MainWindow = new MainWindow { DataContext = vm };
+            if (Options.Pipe != null && Environment.GetEnvironmentVariable("RS_M0_DIR") != null &&
+                Environment.GetEnvironmentVariable("RS_SMOKE_RENDER_DIR") != null)
+            {
+                var window = desktop.MainWindow;
+                window.ShowActivated = false;
+                window.ShowInTaskbar = false;
+                window.Opened += (_, _) =>
+                {
+                    _renderer?.SetViewportSize(1280, 720);
+                    window.Hide();
+                };
+            }
             desktop.Exit += (_, _) => Shutdown();
         }
         base.OnFrameworkInitializationCompleted();
@@ -59,7 +71,11 @@ public partial class App : Application
         CoreSession? session = null;
         try
         {
-            session = CoreSession.Create(new SessionOptions(o.Backend, o.Device));
+            var device = o.Device;
+            if (o.Pipe != null && Environment.GetEnvironmentVariable("RS_M0_DIR") != null &&
+                Environment.GetEnvironmentVariable("RS_M0_DEVICE") is "cpu")
+                device = RsDeviceKind.Cpu;
+            session = CoreSession.Create(new SessionOptions(o.Backend, device));
             var preset = Presets.Default;
             bool connected = o.Pipe is not null;
             if (connected)
@@ -95,6 +111,9 @@ public partial class App : Application
             vm.TransparentBackground = o.Flags.HasFlag(RenderFlags.Transparent);
             var diagram = Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM");
             if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null &&
+                Environment.GetEnvironmentVariable("RS_M0_CASE") is "stress" or "locked")
+                vm.MaxSamples = 8;
+            if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null &&
                 Environment.GetEnvironmentVariable("RS_SMOKE_SUN") == "1")
                 vm.Lighting = LightingSource.Rhino;
             if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null && diagram is "Clay" or "Line" or "Paper" or "Muted" or "Photo")
@@ -127,7 +146,7 @@ public partial class App : Application
     {
         ISceneSink sink = _renderer!.Remote!;
         if (Environment.GetEnvironmentVariable("RS_SMOKE_RENDER_DIR") is { Length: > 0 } dir)
-            sink = Smoke.LiveFrameProbe.Attach(_renderer, dir);
+            sink = Smoke.LiveFrameProbe.Attach(_renderer, vm, dir);
         var layerDirectory = new Library.LayerDirectorySink(sink); // F8: session layer ids for material targets
         sink = layerDirectory;
         var client = new SceneClient(pipe, sink, new SceneClientOptions

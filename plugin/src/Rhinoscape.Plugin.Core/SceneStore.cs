@@ -89,8 +89,11 @@ public sealed partial class SceneStore
     private EnvironmentRecord? _committedEnvironment;
     private long _batches;
 
-    public SceneStore(double metresPerUnit)
+    private readonly SectionMesher? _mesher;
+
+    public SceneStore(double metresPerUnit, SectionMesher? mesher = null)
     {
+        _mesher = mesher;
         if (!(metresPerUnit > 0)) throw new ArgumentOutOfRangeException(nameof(metresPerUnit));
         _metresPerUnit = metresPerUnit;
     }
@@ -373,30 +376,40 @@ public sealed partial class SceneStore
 
         // 3. Materials: dirty ones plus any referenced id that has never been sent.
         var materialOut = new List<MaterialRecord>();
+        var materialOutIds = new HashSet<uint>();
         foreach (var key in _dirtyMaterials)
         {
             if (!_materialIds.TryGet(key, out var id)) continue; // not referenced yet
             var rec = MaterialTranslator.Translate(id, _materialSources[key]);
-            if (!_materials.TryGetValue(id, out var cur) || cur != rec) materialOut.Add(rec);
+            if (!_materials.TryGetValue(id, out var cur) || cur != rec)
+            {
+                materialOut.Add(rec);
+                materialOutIds.Add(rec.MaterialId);
+            }
         }
         _dirtyMaterials.Clear();
         foreach (var u in upserts)
         {
-            if (_materials.ContainsKey(u.MaterialId) || materialOut.Any(m => m.MaterialId == u.MaterialId)) continue;
+            if (_materials.ContainsKey(u.MaterialId) || !materialOutIds.Add(u.MaterialId)) continue;
             materialOut.Add(MaterialTranslator.DefaultMaterial(u.MaterialId));
         }
 
         // 4. Layers: dirty ones plus any referenced id that has never been sent.
         var layerOut = new List<LayerRecord>();
+        var layerOutIds = new HashSet<uint>();
         foreach (var gid in _dirtyLayers)
         {
             var rec = ToLayerRecord(gid);
-            if (!_layers.TryGetValue(rec.LayerId, out var cur) || cur != rec) layerOut.Add(rec);
+            if (!_layers.TryGetValue(rec.LayerId, out var cur) || cur != rec)
+            {
+                layerOut.Add(rec);
+                layerOutIds.Add(rec.LayerId);
+            }
         }
         _dirtyLayers.Clear();
         foreach (var u in upserts)
         {
-            if (_layers.ContainsKey(u.LayerId) || layerOut.Any(l => l.LayerId == u.LayerId)) continue;
+            if (_layers.ContainsKey(u.LayerId) || !layerOutIds.Add(u.LayerId)) continue;
             layerOut.Add(new LayerRecord { LayerId = u.LayerId, FullPath = "", Visible = true });
         }
 
@@ -404,7 +417,13 @@ public sealed partial class SceneStore
         var layerRemovals = new List<uint>();
         if (_purgedLayers.Count > 0)
         {
-            var stillUsed = new HashSet<uint>(_instances.Values.Where(i => !removals.Contains(i.InstanceId)).Select(i => i.LayerId));
+            var removalSet = removals.Count > 0 ? new HashSet<ulong>(removals) : null;
+            var stillUsed = new HashSet<uint>();
+            foreach (var inst in _instances.Values)
+            {
+                if (removalSet is null || !removalSet.Contains(inst.InstanceId))
+                    stillUsed.Add(inst.LayerId);
+            }
             foreach (var u in upserts) stillUsed.Add(u.LayerId);
             foreach (var gid in _purgedLayers.ToList())
             {
@@ -501,7 +520,7 @@ public sealed partial class SceneStore
         if (_section is { } section)
         {
             if (!_meshBounds.TryGetValue(mesh.MeshId, out var bounds)) _meshBounds[mesh.MeshId] = bounds = MeshBounds.Of(mesh);
-            var clip = SectionClipper.Clip(mesh, transform, section, bounds);
+            var clip = SectionClipper.Clip(mesh, transform, section, bounds, _mesher);
             if (clip.Kind == SectionClipKind.Drop) return null;
             if (clip.Kind == SectionClipKind.Clipped)
             {

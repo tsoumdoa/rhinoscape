@@ -154,7 +154,12 @@ public sealed partial class SceneServer : IDisposable
         }
 
         var sessionId = Guid.NewGuid();
-        var newSender = new SceneSender(sessionId, m => Send(conn, m), _fillSnapshot, _options.Sender);
+        var newSender = new SceneSender(
+            sessionId,
+            m => Send(conn, m),
+            (m, frame) => { Trace(m, true); conn.SendEncoded(frame); },
+            _fillSnapshot,
+            _options.Sender);
         newSender.Faulted += (reason, e) =>
         {
             Log($"session {sessionId:N}: sender faulted ({reason}: {e?.Message}); dropping the connection so the app resyncs");

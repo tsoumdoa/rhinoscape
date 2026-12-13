@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.Diagnostics;
+using Avalonia.Threading;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -13,6 +15,10 @@ namespace Rhinoscape.App.Views;
 public partial class MainWindow : Window
 {
     private Point? _lastPointer;
+    private readonly HashSet<Key> _held = [];
+    private readonly DispatcherTimer _movement = new() { Interval = TimeSpan.FromMilliseconds(16) };
+    private long _lastMove;
+    private KeyModifiers _modifiers;
     private MainViewModel? _vm;
 
     private readonly ThemePreference _theme;
@@ -24,7 +30,20 @@ public partial class MainWindow : Window
         _theme = theme;
         InitializeComponent();
         UpdateThemeHint();
+        // UniformGrid has no horizontal selection navigation of its own.
+        ModeStrip.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (ModeStrip.ItemCount == 0 || e.KeyModifiers != KeyModifiers.None || e.Key is not (Key.Left or Key.Right)) return;
+            int next = Math.Clamp(ModeStrip.SelectedIndex + (e.Key == Key.Left ? -1 : 1), 0, ModeStrip.ItemCount - 1);
+            ModeStrip.SelectedIndex = next;
+            ModeStrip.ContainerFromIndex(next)?.Focus(NavigationMethod.Directional);
+            e.Handled = true;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Workspace.SizeChanged += (_, _) => UpdateWorkspaceSize();
+        _movement.Tick += (_, _) => MoveCamera();
+        Viewport.LostFocus += (_, _) => StopMoving();
+        Deactivated += (_, _) => StopMoving();
+        Closed += (_, _) => StopMoving();
         Viewport.DoubleTapped += (_, _) => SetFocusView(false);
         Viewport.PointerPressed += OnPointerPressed;
         Viewport.PointerMoved += OnPointerMoved;
@@ -54,7 +73,13 @@ public partial class MainWindow : Window
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(MainViewModel.SyncStatus)) UpdateSyncDot();
-        if (e.PropertyName == nameof(MainViewModel.CanNavigate)) UpdateCursor();
+        if (e.PropertyName == nameof(MainViewModel.CanNavigate))
+        {
+            UpdateCursor();
+            if (_vm?.CanNavigate != true) StopMoving();
+        }
+        if (e.PropertyName == nameof(MainViewModel.FollowRhino) && _vm?.FollowRhino == false)
+            Viewport.Focus();
         if (e.PropertyName == nameof(MainViewModel.CanUseFrame) && _vm?.CanUseFrame != true)
             SetFocusView(false);
     }
@@ -94,11 +119,55 @@ public partial class MainWindow : Window
         else FocusButton.Focus();
     }
 
+    private void StopMoving()
+    {
+        _movement.Stop();
+        _held.Clear();
+        _lastPointer = null;
+    }
+
+    private void MoveCamera()
+    {
+        if (_vm?.CanNavigate != true || !Viewport.IsFocused) { StopMoving(); return; }
+        long now = Stopwatch.GetTimestamp();
+        double dt = Math.Min(.1, Stopwatch.GetElapsedTime(_lastMove, now).TotalSeconds);
+        _lastMove = now;
+        double speed = _modifiers.HasFlag(KeyModifiers.Control) ? .25 : _modifiers.HasFlag(KeyModifiers.Shift) ? 4 : 1;
+        int Axis(Key positive, Key negative) => (_held.Contains(positive) ? 1 : 0) - (_held.Contains(negative) ? 1 : 0);
+        int forward = Axis(Key.W, Key.S), right = Axis(Key.D, Key.A), up = Axis(Key.E, Key.Q);
+        if (forward != 0 || right != 0 || up != 0) _vm.Move(forward, right, up, dt * speed);
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        _modifiers = e.KeyModifiers;
+        if (!_held.Contains(e.Key)) return;
+        if (_movement.IsEnabled) MoveCamera();
+        _held.Remove(e.Key);
+        if (_held.Count == 0 || (_held.Count == 1 && _held.Contains(Key.Space))) _movement.Stop();
+        e.Handled = true;
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
         if (e.Handled) return;
-        if (e.Key == Key.F11) SetFocusView(Toolbar.IsVisible);
+        _modifiers = e.KeyModifiers;
+        if (Viewport.IsFocused && _vm?.CanNavigate == true && !e.KeyModifiers.HasFlag(KeyModifiers.Alt) &&
+            e.Key is Key.W or Key.A or Key.S or Key.D or Key.Q or Key.E or Key.Space)
+        {
+            if (_held.Add(e.Key))
+            {
+                if (e.Key == Key.Space) _vm.WalkMode = !_vm.WalkMode;
+                else if (!_movement.IsEnabled)
+                {
+                    _lastMove = Stopwatch.GetTimestamp();
+                    _movement.Start();
+                }
+            }
+        }
+        else if (e.Key == Key.F11) SetFocusView(Toolbar.IsVisible);
         else if (e.Key == Key.Escape && !Toolbar.IsVisible) SetFocusView(false);
         else if (e.Key == Key.Escape && Inspector.IsVisible) DismissDrawer();
         else return;
@@ -147,6 +216,7 @@ public partial class MainWindow : Window
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (_vm?.CanNavigate != true) return;
+        Viewport.Focus();
         _lastPointer = e.GetPosition(Viewport);
         e.Pointer.Capture(Viewport);
     }
@@ -159,7 +229,8 @@ public partial class MainWindow : Window
         double dx = p.X - last.X, dy = p.Y - last.Y;
         _lastPointer = p;
         if (props.IsLeftButtonPressed && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
-            _vm.Navigate(NavigateKind.Orbit, dx, dy, Viewport.Bounds.Height);
+            _vm.Navigate(_vm.IsDemo || e.KeyModifiers.HasFlag(KeyModifiers.Alt) ? NavigateKind.Orbit : NavigateKind.Look,
+                dx, dy, Viewport.Bounds.Height);
         else if (props.IsRightButtonPressed || props.IsMiddleButtonPressed || props.IsLeftButtonPressed)
             _vm.Navigate(NavigateKind.Pan, dx, dy, Viewport.Bounds.Height);
     }

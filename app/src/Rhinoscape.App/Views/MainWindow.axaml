@@ -94,7 +94,10 @@
               <TextBlock Classes="strong wide" Text="Advanced" />
             </StackPanel>
           </ToggleButton>
-          <ToggleButton x:Name="CameraLock" Classes="tool square" IsChecked="{Binding CameraLocked}" IsEnabled="{Binding CanUseFrame}"
+          <ToggleButton x:Name="FollowRhinoButton" Classes="tool" IsVisible="{Binding !IsDemo}"
+                        Content="{Binding SyncLabel}" IsChecked="{Binding FollowRhino}" IsEnabled="{Binding CanChangeSync}"
+                        AutomationProperties.Name="Follow Rhino camera" ToolTip.Tip="Sync follows Rhino. Switch to Free to move here." />
+          <ToggleButton x:Name="CameraLock" Classes="tool square" IsChecked="{Binding CameraLocked}" IsEnabled="{Binding CanLockCamera}"
                         ToolTip.Tip="Lock or unlock the camera" AutomationProperties.Name="Camera lock">
             <Panel>
               <PathIcon IsVisible="{Binding !CameraLocked}" Width="14" Height="14" Data="M0,4 H4 L6,1 H12 L14,4 H18 V16 H0 Z M1.5,5.5 V14.5 H16.5 V5.5 H13 L11,2.5 H7 L5,5.5 Z M5,10 A4,4 0 1 0 13,10 A4,4 0 1 0 5,10 Z M6.5,10 A2.5,2.5 0 1 1 11.5,10 A2.5,2.5 0 1 1 6.5,10 Z" />
@@ -136,9 +139,16 @@
     </Border>
 
     <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
-      <Border x:Name="Viewport" Focusable="True" ClipToBounds="True" Background="{DynamicResource RsDesk}">
+      <Border x:Name="Viewport" Focusable="True" AutomationProperties.Name="Render viewport" ClipToBounds="True" Background="{DynamicResource RsDesk}">
         <Panel>
           <Image Source="{Binding Frame}" Stretch="Uniform" />
+          <Border IsVisible="{Binding CanNavigate}" IsHitTestVisible="False" HorizontalAlignment="Center"
+                  VerticalAlignment="Bottom" Margin="8,10" Padding="9,5" Background="{DynamicResource RsPaper}">
+            <StackPanel Orientation="Horizontal" Spacing="9">
+              <TextBlock Classes="strong" Text="{Binding MotionLabel}" />
+              <TextBlock Classes="hint" Text="WASD move · Q/E height · Space walk/fly" />
+            </StackPanel>
+          </Border>
           <TextBlock Classes="hint" Text="{Binding StatusMessage}" IsVisible="{Binding Frame, Converter={x:Static ObjectConverters.IsNull}}"
                      Margin="18" MaxWidth="400" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" />
         </Panel>
@@ -166,6 +176,14 @@
                     <TextBlock Classes="hint" Text="Follows the sun in Rhino. Choose Preset lighting for five looks." IsVisible="{Binding ShowSun}" />
                     <TextBlock Classes="label" Text="LAYER COLOURS" IsVisible="{Binding IsLine}" />
                     <TextBlock Classes="hint" Text="Line uses Rhino layer colours and projected mesh outlines." IsVisible="{Binding IsLine}" />
+                    <StackPanel IsVisible="{Binding IsLine}" Spacing="4">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="Line weight" />
+                        <TextBlock Grid.Column="1" Classes="data" Text="{Binding LineWeightText}" />
+                      </Grid>
+                      <Slider Minimum="0.25" Maximum="4" TickFrequency="0.25" IsSnapToTickEnabled="True"
+                              SmallChange="0.25" LargeChange="0.5" Value="{Binding LineWeight}" AutomationProperties.Name="Line weight" />
+                    </StackPanel>
                     <TextBlock Classes="label" Text="OVERCAST" IsVisible="{Binding IsMuted}" />
                     <TextBlock Classes="hint" Text="Muted keeps the model’s materials under soft light with reduced saturation." IsVisible="{Binding IsMuted}" />
                     <ListBox AutomationProperties.Name="Preset" ItemsSource="{Binding PresetItems}"
@@ -207,6 +225,28 @@
                       </Grid>
                       <Slider x:Name="ExposureSlider" Minimum="-3" AutomationProperties.Name="Exposure in EV" Maximum="3" Value="{Binding ExposureEv}"
                               TickFrequency="0.1" IsSnapToTickEnabled="True" SmallChange="0.1" LargeChange="0.5" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+                <Border Classes="group">
+                  <StackPanel>
+                    <TextBlock Classes="label" Text="CAMERA" Margin="0,0,0,6" />
+                    <TextBlock Classes="hint" Text="Switch to Free and unlock the camera to adjust the view."
+                               IsVisible="{Binding !CanNavigate}" />
+                    <StackPanel IsVisible="{Binding CanNavigate}" Spacing="6">
+                      <StackPanel IsVisible="{Binding IsPerspective}">
+                        <TextBlock Text="{Binding FieldOfView, StringFormat='Vertical FOV  {0:0.#}°'}" />
+                        <Slider Minimum="5" Maximum="150" SmallChange="1" Value="{Binding FieldOfView, Mode=TwoWay}"
+                                AutomationProperties.Name="Vertical field of view in degrees" />
+                      </StackPanel>
+                      <TextBlock Text="{Binding Pitch, StringFormat='Pitch  {0:0.#}°'}" />
+                      <Slider Minimum="-90" Maximum="90" SmallChange="1" Value="{Binding Pitch, Mode=TwoWay}"
+                              AutomationProperties.Name="Camera pitch in degrees" />
+                      <CheckBox Content="Walk at fixed height" IsChecked="{Binding WalkMode}" />
+                      <TextBlock Text="{Binding MoveSpeed, StringFormat='Speed  {0:0.#} m/s'}" />
+                      <Slider Minimum="0.5" Maximum="12" SmallChange="0.5" Value="{Binding MoveSpeed}"
+                              AutomationProperties.Name="Movement speed in metres per second" />
+                      <TextBlock Classes="hint" Text="Drag to look. Shift speeds up, Ctrl slows down. Right-drag to pan." />
                     </StackPanel>
                   </StackPanel>
                 </Border>
@@ -276,6 +316,9 @@
                   <StackPanel Spacing="8">
                     <TextBlock Classes="label" Text="RENDER DEVICE" />
                     <TextBlock Text="{Binding RenderDevice}" TextWrapping="Wrap" />
+                    <TextBlock Classes="hint" Text="{Binding FallbackReason}" TextWrapping="Wrap"
+                               IsVisible="{Binding FallbackReason, Converter={x:Static ObjectConverters.IsNotNull}}"
+                               AutomationProperties.LiveSetting="Polite" />
                     <Grid ColumnDefinitions="*,Auto">
                       <TextBlock Text="Denoising" />
                       <TextBlock Grid.Column="1" Classes="data" Text="{Binding DenoiseDevice}" />

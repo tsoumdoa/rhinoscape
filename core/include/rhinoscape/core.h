@@ -56,7 +56,7 @@ extern "C" {
 
 /* Bumped on any breaking ABI change. Minor = additive. */
 #define RS_API_VERSION_MAJOR 0
-#define RS_API_VERSION_MINOR 5
+#define RS_API_VERSION_MINOR 6
 
 typedef struct rs_session rs_session;
 
@@ -339,10 +339,12 @@ typedef struct rs_look_desc {
                                    * follows the visible sky (else the metered scene).
                                    * 0,0,0 = the colour of the visible sky */
     float glare;                  /* 0..1 soft glow around highlights. 0 = off */
+    float line_weight;            /* API 0.6: stroke multiplier 0.25..4, 0 = default 1 */
 } rs_look_desc;
 
 enum { RS_RENDER_TRANSPARENT = 1u, RS_RENDER_NO_SHADOWS = 2u, RS_RENDER_NO_LAMPS = 4u,
-       RS_RENDER_NO_PORTALS = 8u, RS_RENDER_GROUND = 16u };
+       RS_RENDER_NO_PORTALS = 8u, RS_RENDER_GROUND = 16u, RS_RENDER_PREVIEW = 32u,
+       RS_RENDER_MOTION = 64u };
 
 typedef struct rs_render_settings {
     uint32_t struct_size;
@@ -402,8 +404,9 @@ RS_API rs_status RS_CALL rs_environment_set(rs_session* s, const rs_environment_
  * diffuse; a visible layer with colour 0.8). Setting a value equal to the
  * current one is not a change. If the commit changes nothing, a running render
  * is NOT restarted: it keeps accumulating and its later frames report the new
- * revision. A commit that changes something restarts a running render. While
- * no render runs, a commit only stores the snapshot. */
+ * revision. A commit that changes something restarts a running render.
+ * Committing a scene clear invalidates previous frame readback, even if the
+ * revision is reused. A commit never starts a stopped render. */
 RS_API rs_status RS_CALL rs_scene_commit(rs_session* s, uint64_t revision);
 
 /* ---- rendering ---- */

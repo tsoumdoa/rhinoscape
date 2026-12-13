@@ -15,7 +15,7 @@
 
   All intermediate output (obj/bin via --artifacts-path, publish, staging) goes to
   -WorkDir, so the shared checkout's bin/obj folders are not touched. Nothing is
-  installed, registered, signed or uploaded.
+  installed, registered or uploaded. Signing requires an explicit publisher thumbprint.
 
   Needs: .NET 10 SDK, a native core build under core/build (core\build.cmd
   windows-release-cycles), Rhino 8 (for Yak.exe only; Rhino is not started), and
@@ -35,6 +35,9 @@ param(
     [switch]$AllowNoHipKernel,
     # Verify notice hashes and coverage against the packaged runtime.
     [switch]$RequireNotices,
+    [string]$SigningThumbprint,
+    [uri]$TimestampUrl,
+    [string]$SignTool = 'signtool.exe',
     [switch]$SkipVerify,
     # Passed to verify.ps1: skip the headless CPU render of the extracted app.
     [switch]$SkipSmoke
@@ -43,6 +46,28 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $PSNativeCommandUseErrorActionPreference = $false
+
+if ($SigningThumbprint -or $TimestampUrl) {
+    if ($SigningThumbprint -notmatch '^[0-9A-Fa-f]{40}$' -or !$TimestampUrl -or
+        !$TimestampUrl.IsAbsoluteUri -or $TimestampUrl.Scheme -notin 'https','http') {
+        throw 'Provide the publisher certificate thumbprint and an absolute RFC 3161 timestamp URL together.'
+    }
+    if ($SkipVerify -or $SkipSmoke) { throw 'Signed builds require package and render verification.' }
+    $RequireNotices = $true
+    $cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SigningThumbprint" -ErrorAction SilentlyContinue
+    if (!$cert -or !$cert.HasPrivateKey -or $cert.NotAfter -le (Get-Date) -or $cert.NotBefore -gt (Get-Date)) {
+        throw 'The selected publisher certificate and valid private key must be available in CurrentUser\My.'
+    }
+    $SignTool = (Get-Command $SignTool -CommandType Application -ErrorAction Stop).Source
+}
+
+function Set-PublisherSignature([string]$Path) {
+    if (!$SigningThumbprint) { return }
+    & $SignTool sign /sha1 $SigningThumbprint /fd SHA256 /tr $TimestampUrl.AbsoluteUri /td SHA256 $Path
+    if ($LASTEXITCODE) { throw "Signing failed for $Path" }
+    & $SignTool verify /pa /tw $Path
+    if ($LASTEXITCODE) { throw "Publisher or timestamp verification failed for $Path" }
+}
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if (-not $OutDir) { $OutDir = Join-Path $repo 'artifacts\packages' }
@@ -110,6 +135,9 @@ Get-ChildItem $appOut -Recurse -File | Where-Object Extension -ne '.pdb' | ForEa
     New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
     Copy-Item $_.FullName $dst
 }
+foreach ($file in 'Rhinoscape.App.exe','Rhinoscape.App.dll','Rhinoscape.Protocol.dll','rhinoscape_core.dll') {
+    Set-PublisherSignature (Join-Path $payloadDir $file)
+}
 if ($RequireNotices) {
     Invoke-Step 'Verify notice hashes and runtime coverage' {
         python -I (Join-Path $repo 'tools\notices\collect.py') --check $payloadDir |
@@ -137,6 +165,8 @@ foreach ($tfm in 'net48', 'net7.0') {
         $src = Join-Path $o $f
         if (-not (Test-Path $src)) { throw "Plugin build ($tfm) is missing $f" }
         Copy-Item $src $dst
+        # Sign only first-party assemblies; any third-party DLL added later keeps its own signature.
+        if ($f -match '^Rhinoscape(\.[A-Za-z0-9]+)*\.(rhp|dll)$') { Set-PublisherSignature (Join-Path $dst $f) }
     }
     if (Get-ChildItem $o -Filter 'RhinoCommon.dll' -Recurse) { throw "Plugin output ($tfm) contains RhinoCommon.dll; it must come from Rhino" }
 }
@@ -221,6 +251,8 @@ Invoke-Step "Build MSI ($fileCount files)" {
     & $wix build $wxsPath -arch x64 -o $msi -intermediatefolder (Join-Path $WorkDir 'msi\obj') -nologo
 }
 
+Set-PublisherSignature $msi
+
 # ---------------------------------------------------------------- output
 $outMsi = Join-Path $OutDir $msiName
 $outYak = Join-Path $OutDir $yak[0].Name
@@ -248,6 +280,6 @@ Write-Host "Yak: $outYak"
 
 if (-not $SkipVerify) {
     & (Join-Path $PSScriptRoot 'verify.ps1') -Msi $outMsi -Yak $outYak -PayloadDir $payloadDir `
-        -WorkDir (Join-Path $WorkDir 'verify') -WixExe $wix -SkipSmoke:$SkipSmoke -AllowNoHipKernel:$AllowNoHipKernel
+        -WorkDir (Join-Path $WorkDir 'verify') -WixExe $wix -ExpectedSigner $SigningThumbprint -SkipSmoke:$SkipSmoke -AllowNoHipKernel:$AllowNoHipKernel
     if ($LASTEXITCODE) { throw "verify.ps1 failed (exit $LASTEXITCODE)" }
 }

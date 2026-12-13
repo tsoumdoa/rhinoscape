@@ -1,22 +1,12 @@
 namespace Rhinoscape.Plugin.Core;
 
 /// <summary>
-/// One infinite section (clipping) plane in model space, model units, exactly as Rhino stores a
-/// ClippingPlaneSurface: <see cref="Normal"/> is the plane's Z axis, the direction of the arrow
-/// Rhino draws on the clipping plane.
-/// <para>
-/// Side convention (openNURBS ON_ClippingPlaneInfo: "a point P is visible if
-/// m_plane_equation.ValueAt(P) &lt;= 0", the plane equation being built from the plane's Z axis):
-/// geometry on the side the normal points to is removed, geometry behind the plane (opposite the
-/// normal) and on the plane is kept. <see cref="KeepsNormalSide"/> is the single switch if a live
-/// Rhino comparison ever shows the opposite.
-/// </para>
+/// Infinite section in model units. The Rhino 8 ChangeQueue plane's Z axis
+/// points into the visible half-space. In the house fixture, +Z shows the roof
+/// and -Z shows the rooms below the cut, as in Rhino's Pen and Shaded views.
 /// </summary>
 public readonly record struct SectionPlane(Vec3 Origin, Vec3 Normal)
 {
-    /// <summary>False: Rhino keeps the half-space behind the arrow (see the type summary).</summary>
-    public const bool KeepsNormalSide = false;
-
     /// <summary>A usable plane: finite origin and a non-zero normal.</summary>
     public bool IsValid =>
         IsFinite(Origin) && IsFinite(Normal) && Normal.Length > 1e-12;
@@ -28,7 +18,6 @@ public readonly record struct SectionPlane(Vec3 Origin, Vec3 Normal)
     public double[] KeptEquation()
     {
         var n = Normal.Normalized(new Vec3(0, 0, 1));
-        if (!KeepsNormalSide) n = -n;
         return new[] { n.X, n.Y, n.Z, -n.Dot(Origin) };
     }
 
@@ -76,8 +65,8 @@ public readonly record struct MeshBounds(Vec3 Min, Vec3 Max)
 /// Cuts triangle meshes with one <see cref="SectionPlane"/>, per instance, in the mesh's local
 /// frame so instanced (block) meshes keep their transform and float precision. Cut triangles are
 /// re-triangulated; vertices created on cut edges interpolate position, normal (renormalised) and
-/// UV, and are shared between the two triangles of an edge so the cut stays watertight. No caps
-/// are generated: a cut solid renders as an open shell, like Rhino's shaded clipping.
+/// UV, and are shared between the two triangles of an edge so the cut stays watertight. A supplied
+/// mesher fills closed section contours and preserves nested openings.
 /// </summary>
 public static class SectionClipper
 {
@@ -105,14 +94,14 @@ public static class SectionClipper
     }
 
     /// <summary>Clips one instance's mesh. <paramref name="bounds"/> (optional, cached by the caller) gives a fast keep/drop answer.</summary>
-    public static SectionClipResult Clip(MeshRecord mesh, double[] meshToModel, SectionPlane plane, MeshBounds? bounds = null)
+    public static SectionClipResult Clip(MeshRecord mesh, double[] meshToModel, SectionPlane plane, MeshBounds? bounds = null, SectionMesher? mesher = null)
     {
         var eq = LocalEquation(meshToModel, plane);
-        return eq == null ? SectionClipResult.Keep : ClipLocal(mesh, eq, bounds ?? MeshBounds.Of(mesh));
+        return eq == null ? SectionClipResult.Keep : ClipLocal(mesh, eq, bounds ?? MeshBounds.Of(mesh), mesher);
     }
 
     /// <summary>Clips with a local, unit-normal equation (kept where a*x + b*y + c*z + d &gt;= 0).</summary>
-    public static SectionClipResult ClipLocal(MeshRecord mesh, double[] eq, MeshBounds bounds)
+    public static SectionClipResult ClipLocal(MeshRecord mesh, double[] eq, MeshBounds bounds, SectionMesher? mesher = null)
     {
         double eps = RelativeTolerance * Math.Max(bounds.Diagonal, 1e-9);
 
@@ -171,6 +160,7 @@ public static class SectionClipper
             for (int k = 1; k + 1 < count; k++) b.Triangle(poly[0], poly[k], poly[k + 1]);
         }
         if (!changed) return SectionClipResult.Keep; // vertices outside but unused by any triangle
+        if (mesher != null && b.TriangleCount > 0) b.Cap(eq, eps, mesher);
         return b.TriangleCount == 0 ? SectionClipResult.Drop : new SectionClipResult(SectionClipKind.Clipped, b.Build());
     }
 
@@ -206,12 +196,15 @@ public static class SectionClipper
             return _remap[i] = o;
         }
 
-        /// <summary>The cut vertex on edge u-v, computed from the lower index so both neighbouring triangles get the same bits.</summary>
+        /// <summary>The cut vertex on edge u-v, computed from the kept end so both neighbouring triangles get the same bits.</summary>
         public int OnEdge(int u, int v)
         {
             int lo = Math.Min(u, v), hi = Math.Max(u, v);
             long key = ((long)lo << 32) | (uint)hi;
             if (_edges.TryGetValue(key, out var existing)) return existing;
+            // Opposite sides of a UV seam may number the same edge in
+            // reverse. Interpolate in the same direction for exact welding.
+            if (_s[lo] < 0) (lo, hi) = (hi, lo);
             double t = _s[lo] / (_s[lo] - _s[hi]);
             int o = _outP.Count / 3;
             for (int k = 0; k < 3; k++) _outP.Add(Lerp(_p[lo * 3 + k], _p[hi * 3 + k], t));
@@ -233,6 +226,9 @@ public static class SectionClipper
             if (a == b || b == c || a == c) return;
             _outIdx.Add((uint)a); _outIdx.Add((uint)b); _outIdx.Add((uint)c);
         }
+
+        public void Cap(double[] plane, double eps, SectionMesher mesher) =>
+            SectionCaps.Append(_outP, _n == null ? null : _outN, _uv == null ? null : _outUv, _outIdx, plane, eps, mesher);
 
         public MeshRecord Build() =>
             MeshBuilder.Build(_outP.ToArray(), _n != null ? _outN.ToArray() : null, _uv != null ? _outUv.ToArray() : null, _outIdx.ToArray());
