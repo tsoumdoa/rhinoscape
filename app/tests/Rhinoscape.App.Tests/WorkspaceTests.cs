@@ -9,6 +9,9 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Rhinoscape.App.Look;
+using Rhinoscape.App.Interop;
+using Rhinoscape.App.Rendering;
+using Rhinoscape.App.Scene;
 using Rhinoscape.App.ViewModels;
 using Rhinoscape.App.Views;
 
@@ -47,12 +50,98 @@ public class WorkspaceTests
     public async Task Workspace_controls_fit_and_leave_the_render_target_stable()
     {
         var session = HeadlessUnitTestSession.StartNew(typeof(WorkspaceTests));
-        try { await session.Dispatch(CheckWorkspace, TestContext.Current.CancellationToken); }
+        try
+        {
+            await session.Dispatch(CheckWorkspace, TestContext.Current.CancellationToken);
+            if (CoreLibrary.TryLoad())
+                await session.Dispatch<bool>(CheckNavigation, TestContext.Current.CancellationToken);
+        }
         finally
         {
             // Dispatch can resume inline on the UI thread. Dispose joins that thread.
             await Task.Run(session.Dispose, CancellationToken.None);
         }
+    }
+
+    private static async Task<bool> CheckNavigation()
+    {
+        var preset = Presets.Default;
+        using var host = RenderController.CreateDemo(CoreSession.Create(new(RsBackendKind.Reference, RsDeviceKind.Cpu)),
+            preset.Environment(12), Presets.ComposeLook(preset, ViewMode.Photo, 0));
+        var vm = new MainViewModel(host, SyncStatus.Demo) { MaxSamples = 1, ResolutionScale = .5 };
+        vm.Initialize();
+        var window = new MainWindow { DataContext = vm, Width = 960, Height = 600 };
+        async Task Until(Func<bool> condition)
+        {
+            var until = Environment.TickCount64 + 8000;
+            while (!condition() && Environment.TickCount64 < until) await Task.Delay(15);
+            Assert.True(condition(), vm.SampleText);
+        }
+        void ClickAt(Point p)
+        {
+            window.MouseMove(p);
+            window.MouseDown(p, MouseButton.Left);
+            window.MouseUp(p, MouseButton.Left);
+            window.UpdateLayout();
+        }
+        try
+        {
+            window.Show();
+            await Until(() => vm.CanUseFrame);
+            window.UpdateLayout();
+            var cube = window.FindControl<ViewCube>("Cube")!;
+            Assert.True(cube.IsEffectivelyVisible);
+            Assert.NotNull(cube.Camera);
+            Assert.Equal(104, cube.Bounds.Width);
+            var normal = cube.Hit(new Point(52, 52))!.Value;
+            ClickAt(cube.TranslatePoint(new Point(52, 52), window)!.Value);
+            Assert.Equal(Projection.Parallel, host.Camera!.Projection);
+            Assert.True((ViewCamera.Forward(host.Camera) + normal.Normalized()).Length < 1e-8);
+            await Until(() => vm.SampleCount == "Shaded");
+            Assert.Equal(960, vm.Frame!.Size.Width);
+            // A new pose must supersede the in-flight preview and keep it out of exports.
+            vm.Orient(new(1, -1, 1));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                host.ExportPngAsync("unavailable.png", ExportSize.Standard[0]));
+            await Until(() => vm.SampleCount == "1 spp");
+            Assert.Equal(480, vm.Frame!.Size.Width);
+            vm.Orient(Vec3.UnitZ);
+            await Until(() => vm.SampleCount == "Shaded");
+            var view = window.FindControl<Border>("Viewport")!;
+            var centre = view.TranslatePoint(new Point(480, 283), window)!.Value;
+            var before = host.Camera!;
+            // Aim at the top of the tall blue building in the demo.
+            var objectPoint = new Vec3(.5, 4.5, 4.5);
+            var offset = (objectPoint - before.Target) * (566 / before.OrthoHeight);
+            var hit = new Point(centre.X + offset.X, centre.Y - offset.Y);
+            ClickAt(hit);
+            ClickAt(hit);
+            Assert.True((objectPoint - host.Camera!.Target).Length < 1e-7);
+            Assert.True(host.Camera.OrthoHeight < before.OrthoHeight);
+            window.KeyPressQwerty(PhysicalKey.F, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.F, RawInputModifiers.None);
+            Assert.InRange(host.Camera.OrthoHeight, 14, 20);
+            window.Width = 720;
+            window.Height = 420;
+            vm.IsAdvancedOpen = true;
+            window.UpdateLayout();
+            Assert.True(window.FindControl<Button>("FitButton")!.IsEffectivelyVisible);
+            var old = host.Camera;
+            window.MouseWheel(new Point(40, 60), new Vector(0, 1));
+            Assert.Equal(old, host.Camera);
+            var projection = window.FindControl<Button>("ProjectionButton")!;
+            ClickAt(projection.TranslatePoint(new Point(12, 12), window)!.Value);
+            Assert.True(projection.Flyout!.IsOpen);
+            var choices = Assert.IsType<StackPanel>(Assert.IsType<Flyout>(projection.Flyout).Content);
+            var twoPoint = choices.Children.OfType<Button>().Single(b => Equals(b.Tag, "TwoPoint"));
+            Assert.True(twoPoint.Focus(NavigationMethod.Tab));
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Assert.Equal(Projection.TwoPoint, host.Camera.Projection);
+            Assert.Equal("Two-point", vm.ProjectionLabel);
+        }
+        finally { window.Close(); }
+        return true;
     }
 
     private static void CheckWorkspace()
@@ -149,7 +238,7 @@ public class WorkspaceTests
             var modes = window.FindControl<ListBox>("ModeStrip")!;
             ((Control)modes.ContainerFromIndex(0)!).Focus();
             KeyStroke(PhysicalKey.ArrowRight);
-            Assert.Equal(ViewMode.Clay, vm.SelectedMode);
+            Assert.Equal(ViewMode.Line, vm.SelectedMode);
             KeyStroke(PhysicalKey.Tab);
             Assert.True(status.IsFocused);
             follow.Focus();
@@ -202,7 +291,7 @@ public class WorkspaceTests
             vm.IsLookOpen = true;
             window.SetRenderScaling(1);
             Layout();
-            Click((Control)modes.ContainerFromIndex(2)!);
+            Click((Control)modes.ContainerFromIndex(1)!);
             Assert.Equal(ViewMode.Line, vm.SelectedMode);
             window.FindControl<Slider>("ExposureSlider")!.Focus();
             window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);

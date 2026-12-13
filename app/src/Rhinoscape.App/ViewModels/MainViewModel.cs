@@ -156,15 +156,82 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(LineWeightText));
         if (IsLine) PushLook();
     }
-    public bool IsPerspective => _host?.Camera?.Projection == Projection.Perspective;
+    public CameraData? Camera => _host?.Camera;
+    public bool IsPerspective => Camera is { Projection: not Projection.Parallel };
+    public bool IsTwoPoint => Camera?.Projection == Projection.TwoPoint;
+    public string ProjectionLabel => Camera?.Projection switch
+    {
+        Projection.Parallel => "Parallel",
+        Projection.TwoPoint => "Two-point",
+        _ => "Perspective",
+    };
+    public double VerticalShift
+    {
+        get => Camera?.LensShiftY ?? 0;
+        set
+        {
+            if (CanNavigate && Camera is { Projection: Projection.TwoPoint } c && double.IsFinite(value))
+                SetView(c with { LensShiftY = value });
+        }
+    }
+
+    // Explicit camera actions detach from Rhino, leaving geometry live. A
+    // click on empty space, a lock or an export must never switch off Sync.
+    public bool BeginNavigation()
+    {
+        if (!CanNavigate && !CanChangeSync) return false;
+        if (FollowRhino) FollowRhino = false;
+        return CanNavigate;
+    }
+
+    private void SetView(CameraData camera)
+    {
+        // Rhino's display clipping planes only apply at the original pose.
+        _host?.SetLocalCamera(camera with { NearClip = 0, FarClip = 0 });
+        NotifyCamera();
+    }
+
+    public void MatchRhinoView()
+    {
+        if (!IsLive || !CanNavigate) return;
+        if (_host?.MatchRhinoView() == true) NotifyCamera();
+        else StatusMessage = "Waiting for a Rhino camera.";
+    }
+
+    public void SetProjection(Projection projection)
+    {
+        if (Camera is { } c && c.Projection != projection && BeginNavigation())
+            SetView(ViewCamera.ChangeProjection(c, projection));
+    }
+
+    public void Orient(Vec3 outward)
+    {
+        if (Camera is { } c && outward.Length > 0 && BeginNavigation())
+            SetView(ViewCamera.Orient(c, outward));
+    }
+
+    public bool FrameObject(double x, double y) => FrameBounds(_host?.Pick(x, y));
+    public bool ZoomExtents() => FrameBounds(_host?.Extents);
+    private bool FrameBounds(Bounds3? bounds)
+    {
+        if (bounds == null || _host?.Camera is not { } c || !BeginNavigation()) return false;
+        SetView(ViewCamera.Fit(c, bounds.Value, _host.Aspect));
+        return true;
+    }
+
+    public void ZoomAt(double notches, double x, double y)
+    {
+        if (Camera is { } c && notches != 0 && BeginNavigation())
+            SetView(ViewCamera.Zoom(c, notches, x, y));
+    }
+
     public double FieldOfView
     {
         get => _host?.Camera?.FovYDeg ?? 40;
         set
         {
-            if (!CanNavigate || _host?.Camera is not { Projection: Projection.Perspective } c || !double.IsFinite(value)) return;
-            _host.SetLocalCamera(c with { FovYDeg = Math.Clamp(value, 5, 150) });
-            NotifyCamera();
+            if (!CanNavigate || _host?.Camera is not { Projection: not Projection.Parallel } c || !double.IsFinite(value)) return;
+            SetView(c with { FovYDeg = Math.Clamp(value, 5, 150) });
         }
     }
     public double Pitch
@@ -173,12 +240,17 @@ public partial class MainViewModel : ObservableObject
         set
         {
             if (!CanNavigate || _host?.Camera is not { } c || !double.IsFinite(value)) return;
-            _host.SetLocalCamera(ViewCamera.Turn(c, 0, value));
-            NotifyCamera();
+            if (!IsTwoPoint) SetView(ViewCamera.Turn(c, 0, value));
         }
     }
+    private CameraData? _lastCamera;
     private void NotifyCamera()
     {
+        _lastCamera = Camera;
+        OnPropertyChanged(nameof(Camera));
+        OnPropertyChanged(nameof(ProjectionLabel));
+        OnPropertyChanged(nameof(IsTwoPoint));
+        OnPropertyChanged(nameof(VerticalShift));
         OnPropertyChanged(nameof(FieldOfView));
         OnPropertyChanged(nameof(Pitch));
         OnPropertyChanged(nameof(IsPerspective));
@@ -187,7 +259,7 @@ public partial class MainViewModel : ObservableObject
     {
         if (!CanNavigate || _host?.Camera is not { } c) return;
         double step = MoveSpeed * seconds / Math.Max(1, Math.Sqrt(forward * forward + right * right + up * up));
-        _host.SetLocalCamera(ViewCamera.Move(c, forward * step, right * step, up * step, WalkMode));
+        SetView(ViewCamera.Move(c, forward * step, right * step, up * step, WalkMode));
     }
     public bool ShowRhinoLights => CanUseDocumentLighting && UsesLighting;
     public bool ShowPhotoOptions => CanUseDocumentLighting && SelectedMode == ViewMode.Photo;
@@ -461,8 +533,14 @@ public partial class MainViewModel : ObservableObject
             OnPropertyChanged(nameof(FallbackReason));
         }
         if (StatusMessage == WaitingForPreview) StatusMessage = null;
-        if (Frame == null) NotifyCamera();
+        if (Frame == null || Camera != _lastCamera) NotifyCamera();
         Frame = image;
+        if (info.samples == 0)
+        {
+            SampleCount = "Shaded";
+            SampleText = $"Shaded · {info.width}×{info.height}";
+            return;
+        }
         uint max = CurrentRenderOptions.MaxSamples;
         string samples = max > 0 ? $"{info.samples} / {max}" : $"{info.samples}";
         SampleCount = $"{info.samples} spp";

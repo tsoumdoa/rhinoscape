@@ -8,10 +8,10 @@
         Background="{DynamicResource RsDesk}">
   <Window.Styles>
     <Style Selector="ListBox.modes">
-      <Setter Property="Width" Value="280" />
+      <Setter Property="Width" Value="244" />
     </Style>
     <Style Selector="Window.narrow ListBox.modes">
-      <Setter Property="Width" Value="245" />
+      <Setter Property="Width" Value="208" />
     </Style>
     <Style Selector="Window.compact TextBlock.wide, Window.narrow TextBlock.document">
       <Setter Property="IsVisible" Value="False" />
@@ -96,7 +96,7 @@
           </ToggleButton>
           <ToggleButton x:Name="FollowRhinoButton" Classes="tool" IsVisible="{Binding !IsDemo}"
                         Content="{Binding SyncLabel}" IsChecked="{Binding FollowRhino}" IsEnabled="{Binding CanChangeSync}"
-                        AutomationProperties.Name="Follow Rhino camera" ToolTip.Tip="Sync follows Rhino. Switch to Free to move here." />
+                        AutomationProperties.Name="Follow Rhino camera" ToolTip.Tip="Sync follows Rhino. Moving here switches to Free." />
           <ToggleButton x:Name="CameraLock" Classes="tool square" IsChecked="{Binding CameraLocked}" IsEnabled="{Binding CanLockCamera}"
                         ToolTip.Tip="Lock or unlock the camera" AutomationProperties.Name="Camera lock">
             <Panel>
@@ -109,7 +109,7 @@
           </Button>
           <Button x:Name="FocusButton" Classes="tool square" Click="EnterFocusView" IsEnabled="{Binding CanUseFrame}"
                   IsVisible="{Binding !IsExporting}" AutomationProperties.Name="Focus view"
-                  ToolTip.Tip="Focus view (F11). Esc or double-click to return.">
+                  ToolTip.Tip="Focus view (F11). Esc to return.">
             <PathIcon Data="M0,0 H7 V2 H2 V7 H0 Z M11,0 H18 V7 H16 V2 H11 Z M0,11 H2 V16 H7 V18 H0 Z M16,11 H18 V18 H11 V16 H16 Z" />
           </Button>
           <Button Classes="tool primary" Content="Cancel export" IsVisible="{Binding IsExporting}"
@@ -142,17 +142,102 @@
       <Border x:Name="Viewport" Focusable="True" AutomationProperties.Name="Render viewport" ClipToBounds="True" Background="{DynamicResource RsDesk}">
         <Panel>
           <Image Source="{Binding Frame}" Stretch="Uniform" />
-          <Border IsVisible="{Binding CanNavigate}" IsHitTestVisible="False" HorizontalAlignment="Center"
-                  VerticalAlignment="Bottom" Margin="8,10" Padding="9,5" Background="{DynamicResource RsPaper}">
-            <StackPanel Orientation="Horizontal" Spacing="9">
-              <TextBlock Classes="strong" Text="{Binding MotionLabel}" />
-              <TextBlock Classes="hint" Text="WASD move · Q/E height · Space walk/fly" />
-            </StackPanel>
-          </Border>
           <TextBlock Classes="hint" Text="{Binding StatusMessage}" IsVisible="{Binding Frame, Converter={x:Static ObjectConverters.IsNull}}"
                      Margin="18" MaxWidth="400" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" />
         </Panel>
       </Border>
+
+      <!-- Siblings of the viewport so clicks on tools never start a drag. -->
+      <Panel x:Name="NavigationTools" IsVisible="False">
+        <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="14" Spacing="4">
+          <views:ViewCube x:Name="Cube" Camera="{Binding Camera}" Width="104" Height="104" Cursor="Hand"
+                          IsEnabled="{Binding CanChangeSync}" AutomationProperties.Name="View cube"
+                          ToolTip.Tip="Click a face, edge or corner to align. Drag to orbit." />
+          <Button x:Name="ViewsButton" HorizontalAlignment="Center" IsEnabled="{Binding CanChangeSync}"
+                  ToolTip.Tip="World views in parallel projection" AutomationProperties.Name="Standard views">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock Classes="strong" Text="Views" />
+              <PathIcon Width="9" Height="5" Data="M0,0 H10 L5,5 Z" />
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight">
+                <StackPanel Spacing="6" Width="184">
+                  <TextBlock Classes="label" Text="WORLD VIEWS" />
+                  <UniformGrid Columns="2">
+                    <Button Content="Top" Click="ChooseView" HorizontalAlignment="Stretch" />
+                    <Button Content="Bottom" Click="ChooseView" HorizontalAlignment="Stretch" />
+                    <Button Content="Front" Click="ChooseView" HorizontalAlignment="Stretch" />
+                    <Button Content="Back" Click="ChooseView" HorizontalAlignment="Stretch" />
+                    <Button Content="Left" Click="ChooseView" HorizontalAlignment="Stretch" />
+                    <Button Content="Right" Click="ChooseView" HorizontalAlignment="Stretch" />
+                  </UniformGrid>
+                  <Button Content="Isometric" Click="ChooseView" HorizontalAlignment="Stretch" />
+                  <TextBlock Classes="hint" Text="Opens a parallel view in Free." />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+        </StackPanel>
+
+        <Border Classes="sheet" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                Margin="8,14" BorderThickness="1" BoxShadow="0 2 8 0 #24000000">
+          <StackPanel Orientation="Horizontal">
+            <Button x:Name="ProjectionButton" Classes="quiet" Padding="12,0" IsEnabled="{Binding CanChangeSync}"
+                    AutomationProperties.Name="Projection" ToolTip.Tip="Change projection in Free">
+              <StackPanel Orientation="Horizontal" Spacing="9">
+                <TextBlock Classes="strong" Text="{Binding ProjectionLabel}" />
+                <PathIcon Width="9" Height="5" Data="M0,0 H10 L5,5 Z" />
+              </StackPanel>
+              <Button.Flyout>
+                <Flyout Placement="Top">
+                  <StackPanel Width="196" Spacing="6">
+                    <TextBlock Classes="label" Text="PROJECTION" />
+                    <Button HorizontalAlignment="Stretch" Content="Perspective" Click="ChooseProjection" Tag="Perspective" />
+                    <Button HorizontalAlignment="Stretch" Content="Two-point perspective" Click="ChooseProjection" Tag="TwoPoint" />
+                    <Button HorizontalAlignment="Stretch" Content="Parallel (orthographic)" Click="ChooseProjection" Tag="Parallel" />
+                    <StackPanel IsVisible="{Binding IsLive}">
+                      <Button HorizontalAlignment="Stretch" Content="Match Rhino view" Click="MatchRhinoView"
+                              IsVisible="{Binding !FollowRhino}" ToolTip.Tip="Copy the current view and stay in Free" />
+                    </StackPanel>
+                    <TextBlock Classes="hint" Text="Changing projection switches to Free. Sync restores the current Rhino view." IsVisible="{Binding !IsDemo}" />
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+            <ListBox x:Name="DragTools" Classes="modes" Width="150" IsEnabled="{Binding CanChangeSync}"
+                     AutomationProperties.Name="Left drag" SelectedIndex="0" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+              <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ListBox.ItemsPanel>
+              <ListBoxItem Content="Orbit" ToolTip.Tip="Drag to orbit the target" />
+              <ListBoxItem Content="Pan" ToolTip.Tip="Drag to pan (also middle or Shift + drag)" />
+              <ListBoxItem Content="Look" ToolTip.Tip="Turn in place. WASD to move." />
+            </ListBox>
+            <Button x:Name="FitButton" Classes="quiet" Padding="10,0" Click="FitScene" IsEnabled="{Binding CanChangeSync}"
+                    AutomationProperties.Name="Zoom extents" ToolTip.Tip="Zoom extents (F)">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <PathIcon Data="M0,0 H6 V1.6 H1.6 V6 H0 Z M12,0 H18 V6 H16.4 V1.6 H12 Z M0,12 H1.6 V16.4 H6 V18 H0 Z M16.4,12 H18 V18 H12 V16.4 H16.4 Z M5,5 H13 V13 H5 Z" />
+                <TextBlock Classes="strong" Text="Fit" />
+              </StackPanel>
+            </Button>
+            <Button Classes="tool square" VerticalContentAlignment="Center" Content="?" ToolTip.Tip="Navigation shortcuts" AutomationProperties.Name="Navigation shortcuts">
+              <Button.Flyout>
+                <Flyout Placement="TopEdgeAlignedRight">
+                  <StackPanel Width="252" Spacing="6">
+                    <TextBlock Classes="label" Text="NAVIGATION" />
+                    <TextBlock Text="Double-click an object to frame it." />
+                    <TextBlock Text="Wheel to zoom at the pointer. F fits all." />
+                    <TextBlock Text="Middle, right or Shift + drag to pan." />
+                    <TextBlock Text="Alt + drag to orbit in any tool." />
+                    <TextBlock Classes="label" Text="{Binding MotionLabel}" Margin="0,6,0,0" />
+                    <TextBlock Text="WASD to move. Q / E down and up." />
+                    <TextBlock Text="Space switches between Walk and Fly." />
+                    <TextBlock Classes="hint" Text="Navigation switches to Free. Sync returns to Rhino. Lock holds the camera." IsVisible="{Binding !IsDemo}" />
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+          </StackPanel>
+        </Border>
+      </Panel>
 
       <Panel Grid.Column="1" x:Name="DrawerHost">
         <Border x:Name="Inspector" Classes="sheet" Classes.look="{Binding IsLookOpen}" BorderThickness="1,0,0,0"
@@ -239,14 +324,21 @@
                         <Slider Minimum="5" Maximum="150" SmallChange="1" Value="{Binding FieldOfView, Mode=TwoWay}"
                                 AutomationProperties.Name="Vertical field of view in degrees" />
                       </StackPanel>
-                      <TextBlock Text="{Binding Pitch, StringFormat='Pitch  {0:0.#}°'}" />
-                      <Slider Minimum="-90" Maximum="90" SmallChange="1" Value="{Binding Pitch, Mode=TwoWay}"
+                      <StackPanel IsVisible="{Binding !IsTwoPoint}">
+                        <TextBlock Text="{Binding Pitch, StringFormat='Pitch  {0:0.#}°'}" />
+                        <Slider Minimum="-90" Maximum="90" SmallChange="1" Value="{Binding Pitch, Mode=TwoWay}"
                               AutomationProperties.Name="Camera pitch in degrees" />
+                      </StackPanel>
+                      <StackPanel IsVisible="{Binding IsTwoPoint}">
+                        <TextBlock Text="{Binding VerticalShift, StringFormat='Vertical shift  {0:0.00}'}" />
+                        <Slider Minimum="-2" Maximum="2" SmallChange="0.01" Value="{Binding VerticalShift}"
+                                AutomationProperties.Name="Vertical lens shift" />
+                      </StackPanel>
                       <CheckBox Content="Walk at fixed height" IsChecked="{Binding WalkMode}" />
                       <TextBlock Text="{Binding MoveSpeed, StringFormat='Speed  {0:0.#} m/s'}" />
                       <Slider Minimum="0.5" Maximum="12" SmallChange="0.5" Value="{Binding MoveSpeed}"
                               AutomationProperties.Name="Movement speed in metres per second" />
-                      <TextBlock Classes="hint" Text="Drag to look. Shift speeds up, Ctrl slows down. Right-drag to pan." />
+                      <TextBlock Classes="hint" Text="WASD moves. Q/E changes height. Shift speeds up, Ctrl slows down." />
                     </StackPanel>
                   </StackPanel>
                 </Border>

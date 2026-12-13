@@ -238,9 +238,9 @@ public class MainViewModelTests
         vm.SelectedPresetItem = vm.PresetItems.Single(p => p.Preset == Presets.GoldenHour);
         host.Reset();
 
-        vm.SelectedMode = ViewMode.Clay;
+        vm.SelectedMode = ViewMode.Paper;
 
-        Assert.Equal(ViewMode.Clay, Assert.Single(host.Options).Mode);
+        Assert.Equal(ViewMode.Paper, Assert.Single(host.Options).Mode);
         var look = Assert.Single(host.Looks);
         Assert.Equal(0f, look.Grain);
         Assert.Equal(0f, look.Vignette);

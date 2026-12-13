@@ -3,7 +3,7 @@
 //
 //   rscore-cli [--backend reference|cycles|auto] [--device auto|cpu|hip|hiprt|cuda|optix|oneapi|metal]
 //              [--denoiser auto|off|cpu|gpu] [--samples N] [--width W] [--height H]
-//              [--modes clay,line,photo] [--out DIR] [--grid XxY] [--threads N]
+//              [--modes line,photo] [--out DIR] [--grid XxY] [--threads N]
 //              [--camera ex,ey,ez,tx,ty,tz] [--list-devices]
 // PNGs are written as <out>/rscore_<backend>-<device>_<mode>.png.
 #include "png_write.h"
@@ -104,7 +104,7 @@ int usage() {
     std::fprintf(stderr,
                  "usage: rscore-cli [--backend reference|cycles|auto] [--device auto|cpu|hip|hiprt|cuda|optix|oneapi|metal]\n"
                  "                  [--denoiser auto|off|cpu|gpu] [--samples N] [--width W] [--height H]\n"
-                 "                  [--modes clay,line,photo,paper,muted] [--out DIR] [--grid XxY] [--threads N]\n"
+                 "                  [--modes line,photo,paper,muted] [--out DIR] [--grid XxY] [--threads N]\n"
                  "                  [--camera ex,ey,ez,tx,ty,tz] [--list-devices]\n");
     return 2;
 }
@@ -116,7 +116,7 @@ int main(int argc, char** argv) {
     rs_device_kind device = RS_DEVICE_AUTO;
     rs_denoiser_device denoiser = RS_DENOISE_AUTO;
     uint32_t samples = 32, width = 1280, height = 720, threads = 0, gx = 40, gy = 50;
-    std::string out_dir = ".", modes_arg = "clay,line,photo";
+    std::string out_dir = ".", modes_arg = "line,photo";
     double cam_override[6] = {};
     bool have_cam = false;
     for (int i = 1; i < argc; ++i) {
@@ -164,7 +164,6 @@ int main(int argc, char** argv) {
         std::string m;
         while (std::getline(ss, m, ',')) {
             if (m == "photo") modes.push_back(RS_MODE_PHOTO);
-            else if (m == "clay") modes.push_back(RS_MODE_CLAY);
             else if (m == "line") modes.push_back(RS_MODE_LINE);
             else if (m == "paper") modes.push_back(RS_MODE_PAPER);
             else if (m == "muted") modes.push_back(RS_MODE_MUTED);

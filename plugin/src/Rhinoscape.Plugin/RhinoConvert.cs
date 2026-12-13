@@ -90,6 +90,7 @@ internal static class RhinoConvert
         vi.GetFrustum(out double l, out double r, out double b, out double t, out double n, out double f);
         return new CameraSource
         {
+            IsTwoPoint = vi.IsTwoPointPerspectiveProjection,
             IsParallel = vi.IsParallelProjection,
             Location = ToVec(vi.CameraLocation),
             Direction = ToVec(vi.CameraDirection),

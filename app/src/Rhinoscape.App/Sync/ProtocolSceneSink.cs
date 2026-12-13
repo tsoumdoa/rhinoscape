@@ -307,7 +307,12 @@ public sealed class ProtocolSceneSink : P.ISceneSink
 
     public static CameraData Map(P.CameraMessage c)
         => new(V(c.Eye), V(c.Target), V(c.Up),
-            c.Projection == P.Projection.Parallel ? Projection.Parallel : Projection.Perspective,
+            c.Projection switch
+            {
+                P.Projection.Parallel => Projection.Parallel,
+                P.Projection.TwoPoint => Projection.TwoPoint,
+                _ => Projection.Perspective,
+            },
             c.FovYDeg, c.OrthoHeight, c.LensShiftX, c.LensShiftY, c.NearClip, c.FarClip);
 
     /// <summary>Rhino's viewport aspect, or null when the plugin sends 0 (unknown).</summary>

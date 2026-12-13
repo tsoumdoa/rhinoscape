@@ -238,9 +238,9 @@ Check ($src -eq 'installed' -and $path -eq $exe[0].FullName) "AppLocator from th
 # ------------------------------------------------------------------ smoke
 if (-not $SkipSmoke) {
     Write-Host '==> CPU smoke render from the extracted app' -ForegroundColor Cyan
-    $png = Join-Path $WorkDir 'smoke-clay.png'
+    $png = Join-Path $WorkDir 'smoke-paper.png'
     $psi = [Diagnostics.ProcessStartInfo]::new($exe[0].FullName)
-    foreach ($a in '--smoke', $png, '--backend', 'cycles', '--device', 'cpu', '--mode', 'clay', '--samples', '4', '--size', '320x180', '--timeout', '240') { $psi.ArgumentList.Add($a) }
+    foreach ($a in '--smoke', $png, '--backend', 'cycles', '--device', 'cpu', '--mode', 'paper', '--samples', '4', '--size', '320x180', '--timeout', '240') { $psi.ArgumentList.Add($a) }
     $psi.WorkingDirectory = $WorkDir
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true

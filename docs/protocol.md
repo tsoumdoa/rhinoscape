@@ -124,7 +124,7 @@ The header keeps meshes whose concatenated buffers happen to coincide apart.
 | `MaterialRemove` | `MaterialId` | Deltas only. Removes of unknown ids are ignored. |
 | `LayerUpsert` | `LayerId`, `FullPath`, `Color` (linear), `Visible` | Visible is the effective (parent-inherited) visibility; informational only (see below). |
 | `LayerRemove` | `LayerId` | Deltas only. Removes of unknown ids are ignored. |
-| `Camera` | fields of `rs_camera_desc` + `ViewportName`, `NamedView`, `FrustumAspect` | Sent when the active viewport changes. `FrustumAspect` (f64) = width / height of the Rhino viewport, so the app can match framing; 0 = unknown. |
+| `Camera` | fields of `rs_camera_desc` + `ViewportName`, `NamedView`, `FrustumAspect` | Projection values are 0 for perspective, 1 for parallel and 2 for two-point. Two-point uses the perspective frustum and lens shift in the core. The distinct value keeps the vertical constraint when navigating locally. `FrustumAspect` (f64) = width / height of the Rhino viewport, so the app can match framing; 0 = unknown. |
 | `Environment` | Kind, sky colour and strength, direction towards the sun, solar strength and angle, optional HDRI path, rotation, ground shadow catcher flag, ground mode, ground elevation, lights | The app follows document sun or uniform light only when **Rhino sun** is selected. It never opens the remote HDRI path. Document lamps are independent of the sky choice. |
 
 Version 2 appends a u32 ground mode (off, fixed or automatic), an f64 elevation

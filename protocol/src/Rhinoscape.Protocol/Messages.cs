@@ -53,11 +53,12 @@ public enum ErrorCode : ushort
     Internal = 4,
 }
 
-/// <summary>Mirrors rs_projection.</summary>
+/// <summary>TwoPoint uses a shifted perspective frustum in the render core.</summary>
 public enum Projection : uint
 {
     Perspective = 0,
     Parallel = 1,
+    TwoPoint = 2,
 }
 
 /// <summary>Mirrors rs_env_kind.</summary>

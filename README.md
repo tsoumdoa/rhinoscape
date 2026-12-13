@@ -10,7 +10,7 @@ are pending review.
 [Design](docs/design-doc.md) · [Release plan](docs/plan.md) · [Beta.3 checks](docs/bench/2026-12-13-beta3.md) · [Photo validation](docs/bench/2026-12-12-photo.md)
 
 **Private Windows 0.1.0 candidate.** [Photo](docs/photo.md) and
-[Clay, Line, Paper and Muted](docs/v0.md) render live in Rhino 8.
+[Line, Paper and Muted](docs/v0.md) render live in Rhino 8.
 Save the preview, render a larger PNG or export
 a multi-channel OpenEXR. The [Windows packaging guide](packaging/README.md)
 covers the unsigned app installer and Rhino plugin. Review the

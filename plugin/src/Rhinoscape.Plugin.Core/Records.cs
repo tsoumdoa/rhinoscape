@@ -138,6 +138,7 @@ public enum CameraProjection : uint
 {
     Perspective = 0,
     Parallel = 1,
+    TwoPoint = 2,
 }
 
 /// <summary>Maps to the Camera message / rs_camera_desc. Positions and lengths in metres.</summary>

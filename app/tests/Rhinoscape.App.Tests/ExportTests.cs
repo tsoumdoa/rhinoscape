@@ -127,6 +127,36 @@ public sealed class ExportTests : IDisposable
     }
 
     [Fact]
+    public async Task Matching_once_in_Free_copies_parallel_scale_shift_and_aspect_without_following()
+    {
+        using var host = Connected();
+        host.SetCameraLocked(true);
+        var sink = host.Remote!;
+        sink.SetCamera(new P.CameraMessage
+        {
+            Projection = P.Projection.Parallel, Eye = new(0, 0, 20), Target = new(0, 0, 0), Up = new(0, 1, 0),
+            OrthoHeight = 12, LensShiftY = .2, FrustumAspect = .75,
+        });
+        sink.Commit(9);
+        var expected = sink.LatestRemoteCamera;
+        Assert.True(host.MatchRhinoView());
+        Assert.Equal(expected, host.Camera);
+        Assert.Equal(.75, host.Aspect);
+        sink.SetCamera(new P.CameraMessage
+        {
+            Projection = P.Projection.TwoPoint, Eye = new(0, -5, 0), Target = new(0, 0, 0), Up = new(0, 0, 1),
+            FovYDeg = 47, LensShiftY = .12, FrustumAspect = 2,
+        });
+        sink.Commit(10);
+        await host.ExportPngAsync(Output, new ExportSize("test", 120, 90), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(expected, sink.AppliedCamera);
+        Assert.Equal(160, BinaryPrimitives.ReadInt32BigEndian(File.ReadAllBytes(Output).AsSpan(20)));
+        host.SetCameraLocked(false);
+        Assert.Equal(sink.LatestRemoteCamera, host.Camera);
+        Assert.Equal(2, host.Aspect);
+    }
+
+    [Fact]
     public async Task Exr_requires_fresh_render_and_writes_all_passes()
     {
         using var host = Connected();

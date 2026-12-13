@@ -20,6 +20,7 @@ namespace Rhinoscape.App.Rendering;
 public sealed class RenderController : IRenderHost, IDisposable
 {
     private static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(33);
+    private static readonly TimeSpan MotionInterval = TimeSpan.FromMilliseconds(16);
     private static readonly TimeSpan ResizeQuiet = TimeSpan.FromMilliseconds(200);
 
     private readonly CoreSession _session;
@@ -36,8 +37,14 @@ public sealed class RenderController : IRenderHost, IDisposable
     private EnvironmentData? _environment;
     private double? _aspect;
     private CameraData? _pendingCamera;
-    private long _lastMotion, _motionFrame = -1;
-    private bool _moving;
+    private readonly NavigationCache _navigation;
+    private readonly ShadedPreview _shading = new();
+    private WriteableBitmap? _shadedFront, _shadedBack;
+    private long _lastMotion, _motionVersion, _startedVersion, _displayedVersion, _drawingVersion;
+    private bool _drawing, _renderPaused;
+    private CameraData? _previousRhinoCamera;
+    private sealed record RhinoView(CameraData Camera, double? Aspect);
+    private volatile RhinoView? _rhinoView;
     private (EnvironmentData Light, bool FollowSun)? _pendingEnvironment;
     private string? _pendingGhost;
     public void SetGhost(string? path) => _pendingGhost = path ?? "";
@@ -75,7 +82,8 @@ public sealed class RenderController : IRenderHost, IDisposable
     {
         _session = session;
         _info = session.GetInfo();
-        _sink = new CoreSceneSink(session);
+        _navigation = new NavigationCache(remote ? null : DemoScene.GroundMeshId);
+        _sink = new CoreSceneSink(session) { Navigation = _navigation };
         // Commits happen on the UI thread (demo, presets) or the pipe thread (protocol).
         _sink.Committed += rev =>
         {
@@ -93,6 +101,8 @@ public sealed class RenderController : IRenderHost, IDisposable
             {
                 EnvironmentProvider = () => _environment ?? Look.Presets.Default.Environment(Look.Presets.Default.DefaultHour),
             };
+            _remote.Committed += (_, _) =>
+                _rhinoView = _remote.LatestRemoteCamera is { } view ? new(view, _remote.FrustumAspect) : null;
             _remote.Committing += (_, _, snapshot) =>
             {
                 // Reconnects may reuse a revision. Ignore the pre-snapshot bitmap even in that case.
@@ -101,7 +111,17 @@ public sealed class RenderController : IRenderHost, IDisposable
                     Interlocked.Increment(ref _snapshot);
                     Interlocked.Exchange(ref _lastCounter, _session.FrameCounter);
                 }
-                if (!_remote.CameraLocked) ApplyAspect(_remote.FrustumAspect);
+                if (!_remote.CameraLocked)
+                {
+                    ApplyAspect(_remote.FrustumAspect);
+                    if (!snapshot && _remote.AppliedCamera != _previousRhinoCamera)
+                    {
+                        // Stop automatic path-tracing restarts on every Rhino camera commit.
+                        PauseRender();
+                        MarkMotion();
+                    }
+                    _previousRhinoCamera = _remote.AppliedCamera;
+                }
             };
         }
         _session.FrameAvailable += OnFrameAvailable;
@@ -148,14 +168,31 @@ public sealed class RenderController : IRenderHost, IDisposable
         _pendingEnvironment = (environment, followRhinoSun);
     }
 
+    // Copy one complete committed view, including the frame shape. Keep Free
+    // active so the next camera-only delta cannot move the local camera.
+    public bool MatchRhinoView()
+    {
+        if (_exporting || _remote is not { CameraLocked: true, NeedsSnapshot: false } || _rhinoView is not { } view)
+            return false;
+        ApplyAspect(view.Aspect);
+        _pendingCamera = view.Camera;
+        MarkMotion();
+        return true;
+    }
+
     public void SetCameraLocked(bool locked)
     {
         if (_remote is null) return; // demo: the view model already blocks navigation
         if (_remote.CameraLocked == locked) return;
         _remote.CameraLocked = locked;
-        if (!locked) _lastMotion = 0;
+
         // Rejoining sync discards uncommitted local movement and catches up with Rhino.
-        _pendingCamera = locked ? null : _remote.LatestRemoteCamera;
+        if (!locked)
+        {
+            ApplyAspect(_remote.FrustumAspect);
+            _pendingCamera = _remote.LatestRemoteCamera;
+            if (_pendingCamera != null) MarkMotion();
+        }
     }
 
     private void ApplyAspect(double? aspect)
@@ -188,6 +225,7 @@ public sealed class RenderController : IRenderHost, IDisposable
     public void Navigate(NavigateKind kind, double dx, double dy, double viewHeight)
     {
         if (Camera is not { } camera) return;
+        camera = camera with { NearClip = 0, FarClip = 0 };
         double k = Math.PI / Math.Max(200, viewHeight);
         SetLocalCamera(kind switch
         {
@@ -198,15 +236,31 @@ public sealed class RenderController : IRenderHost, IDisposable
         });
     }
 
+    public Bounds3? Extents => _navigation.Current.Extents;
+    public Bounds3? Pick(double x, double y) => Camera is { } c ? _navigation.Current.Pick(c, x, y) : null;
+    public double Aspect => _aspect ?? (_viewport.Height > 0 ? _viewport.Width / _viewport.Height : 1);
     public CameraData? Camera => _pendingCamera ?? _remote?.AppliedCamera ?? _demoCamera;
 
     public void SetLocalCamera(CameraData camera)
     {
         if (_exporting || _remote is { CameraLocked: false } || camera == Camera) return;
         _pendingCamera = camera;
-        _lastMotion = Environment.TickCount64;
-        if (_moving && _motionFrame != _session.FrameCounter && Interlocked.Exchange(ref _framePosted, 1) == 0)
-            Dispatcher.UIThread.Post(OnFrameReady, DispatcherPriority.Render);
+        MarkMotion();
+    }
+
+    // Called under the scene lock. Keep the core inactive between camera
+    // changes, including when incoming edits cause a native scene commit.
+    private void PauseRender()
+    {
+        if (_renderPaused) return;
+        _session.CancelRender();
+        _renderPaused = true;
+    }
+
+    private void MarkMotion()
+    {
+        Interlocked.Exchange(ref _lastMotion, Environment.TickCount64);
+        Interlocked.Increment(ref _motionVersion);
     }
 
     // ---- tick ----
@@ -225,8 +279,6 @@ public sealed class RenderController : IRenderHost, IDisposable
         try
         {
             PumpFrame();
-            if (!_exporting && _moving && _pendingCamera != null)
-                ApplyPending();
         }
         catch (CoreException ex)
         {
@@ -259,21 +311,26 @@ public sealed class RenderController : IRenderHost, IDisposable
 
     private void ApplyPending(bool restart = true)
     {
-        // Keep a moving preview responsive without cancelling every frame before
-        // the GPU can deliver it. A fresh export always flushes the latest pose.
-        bool moving = restart && _lastMotion != 0 && Environment.TickCount64 - _lastMotion < 150;
-        if (moving != _moving)
+        long version = Interlocked.Read(ref _motionVersion);
+        if (_startedVersion != version)
         {
-            _moving = moving;
-            _tick.Interval = moving ? TimeSpan.FromMilliseconds(16) : TickInterval;
             _restartPending = true;
+            if (restart)
+            {
+                _tick.Interval = MotionInterval;
+                RequestShading(version);
+                if (!_renderPaused && Monitor.TryEnter(_sceneLock))
+                {
+                    try { PauseRender(); }
+                    finally { Monitor.Exit(_sceneLock); }
+                }
+                if (Environment.TickCount64 - Interlocked.Read(ref _lastMotion) < 180) return;
+            }
         }
-        if (_hasScene && (_pendingCamera != null || _pendingEnvironment != null || _pendingGhost != null) &&
-            (!moving || _restartPending || _motionFrame != _session.FrameCounter || _renderError != null))
+        if (_hasScene && (_pendingCamera != null || _pendingEnvironment != null || _pendingGhost != null))
         {
-            var before = _session.FrameCounter;
             CommitPendingScene(_restartPending || !restart);
-            if (moving && _pendingCamera == null) _motionFrame = before;
+            if (_pendingCamera != null) return;
         }
         if (_pendingLook is { } look)
         {
@@ -286,12 +343,15 @@ public sealed class RenderController : IRenderHost, IDisposable
             try
             {
                 if (_remote is { NeedsSnapshot: true }) return;
+                if (version != _motionVersion) return;
                 _restartPending = false;
                 var viewport = BenchmarkViewport ?? _viewport;
-                var (w, h) = PreviewSize(viewport.Width, viewport.Height, _options.ResolutionScale,
-                    _aspect, _moving, _info.Device);
-                var extra = _moving ? RenderFlags.Preview | RenderFlags.Motion : RenderFlags.Preview;
-                _motionFrame = Start(w, h, _moving ? 1u : _options.MaxSamples, extra);
+                var (w, h) = RenderSize(viewport.Width, viewport.Height, _options.ResolutionScale, _aspect);
+                long before = Start(w, h, _options.MaxSamples, RenderFlags.Preview);
+                // Local poses reuse Rhino's revision. Drain the prior pose even in that case.
+                Interlocked.Exchange(ref _lastCounter, before);
+                _startedVersion = version;
+                _tick.Interval = TickInterval;
             }
             finally { Monitor.Exit(_sceneLock); }
         }
@@ -342,7 +402,7 @@ public sealed class RenderController : IRenderHost, IDisposable
             ulong rev = _remote is null ? Volatile.Read(ref _revision) + 1 : Volatile.Read(ref _revision);
             // An active session automatically renders on commit. Avoid starting
             // an obsolete resolution immediately before a resize or export.
-            if (restarting) _session.CancelRender();
+            if (restarting) PauseRender();
             _sink.Commit(rev);
         }
         finally { Monitor.Exit(_sceneLock); }
@@ -363,14 +423,38 @@ public sealed class RenderController : IRenderHost, IDisposable
         return ((uint)Math.Max(16, Math.Round(w * scale)), (uint)Math.Max(16, Math.Round(h * scale)));
     }
 
-    internal static (uint W, uint H) PreviewSize(double width, double height, double scale,
-        double? aspect, bool moving, RsDeviceKind device)
+    // Never queue a backlog of mouse positions. Render the latest pose once
+    // the previous bitmap is on screen, even if there were many input events.
+    private async void RequestShading(long version)
     {
-        if (!moving) return RenderSize(width, height, scale, aspect);
-        var (w, h) = RenderSize(width, height, 1, aspect);
-        // Bound both dimensions on large displays without enlarging a low-res preview.
-        double longest = device == RsDeviceKind.Cpu ? 320 : 480;
-        return RenderSize(width, height, Math.Min(scale, Math.Min(.5, longest / Math.Max(w, h))), aspect);
+        if (_drawing || _drawingVersion == version || Camera is not { } camera ||
+            _viewport.Width < 1 || _viewport.Height < 1 || _remote is { NeedsSnapshot: true }) return;
+        var scene = _navigation.Current;
+        var viewport = BenchmarkViewport ?? _viewport;
+        var (w, h) = RenderSize(viewport.Width, viewport.Height, 1, _aspect);
+        var snapshot = Interlocked.Read(ref _snapshot);
+        _drawingVersion = version;
+        _drawing = true;
+        try
+        {
+            var pixels = await Task.Run(() => _shading.Draw(scene, camera, (int)w, (int)h));
+            if (_disposed || _exporting || snapshot != Interlocked.Read(ref _snapshot) ||
+                scene != _navigation.Current || _displayedVersion == Interlocked.Read(ref _motionVersion) ||
+                _remote is { NeedsSnapshot: true }) return;
+            var size = new PixelSize((int)w, (int)h);
+            if (_shadedBack == null || _shadedBack.PixelSize != size)
+            {
+                _shadedBack?.Dispose();
+                _shadedBack = new WriteableBitmap(size, new Vector(96, 96), PixelFormat.Rgba8888, AlphaFormat.Opaque);
+            }
+            using (var fb = _shadedBack.Lock())
+                for (int y = 0; y < h; y++)
+                    System.Runtime.InteropServices.Marshal.Copy(pixels, y * (int)w, fb.Address + y * fb.RowBytes, (int)w);
+            (_shadedFront, _shadedBack) = (_shadedBack, _shadedFront);
+            FrameUpdated?.Invoke(_shadedFront, new rs_frame_info { width = w, height = h, scene_revision = Revision });
+        }
+        catch (Exception ex) { if (!_disposed) Error?.Invoke("Shaded preview unavailable. " + ex.Message); }
+        finally { _drawing = false; }
     }
 
     private long Start(uint width, uint height, uint maxSamples, RenderFlags extraFlags = RenderFlags.None)
@@ -383,15 +467,17 @@ public sealed class RenderController : IRenderHost, IDisposable
         s.preview_scale = 1f;
         s.ao_distance = 1f;
         s.flags = _options.Flags | extraFlags;
-        _session.CancelRender();
+        PauseRender();
         long before = _session.FrameCounter;
         _session.StartRender(s);
+        _renderPaused = false;
         _info = _session.GetInfo();
         return before;
     }
 
     private void PumpFrame()
     {
+        if (_startedVersion != Interlocked.Read(ref _motionVersion)) return;
         long snapshot = Interlocked.Read(ref _snapshot);
         long counter = _session.FrameCounter;
         if (counter == Interlocked.Read(ref _lastCounter)) return;
@@ -420,12 +506,13 @@ public sealed class RenderController : IRenderHost, IDisposable
             if (!Monitor.TryEnter(_sceneLock)) return;
             try
             {
-                if (snapshot != _snapshot || (_remote != null && info.scene_revision != Revision)) return;
+                if (_startedVersion != _motionVersion || snapshot != _snapshot || (_remote != null && info.scene_revision != Revision)) return;
                 Interlocked.Exchange(ref _lastCounter, counter);
             }
             finally { Monitor.Exit(_sceneLock); }
             (_front, _back) = (_back, _front);
             _displayedSnapshot = snapshot;
+            _displayedVersion = _startedVersion;
             FrameUpdated?.Invoke(_front!, info);
             return;
         }
@@ -450,7 +537,8 @@ public sealed class RenderController : IRenderHost, IDisposable
             if (size.IsCurrentFrame)
             {
                 // The core can already be several samples ahead of the UI.
-                if (_front is null || _displayedSnapshot != Interlocked.Read(ref _snapshot) || _remote is { NeedsSnapshot: true })
+                if (_front is null || _displayedVersion != Interlocked.Read(ref _motionVersion) ||
+                    _displayedSnapshot != Interlocked.Read(ref _snapshot) || _remote is { NeedsSnapshot: true })
                     throw new InvalidOperationException("Waiting for a fresh preview.");
                 var pixels = _front.PixelSize;
                 int row = pixels.Width * 4;
@@ -541,6 +629,8 @@ public sealed class RenderController : IRenderHost, IDisposable
         _tick.Stop();
         _resizeDebounce.Stop();
         _session.Dispose();
+        _shadedFront?.Dispose();
+        _shadedBack?.Dispose();
         _front?.Dispose();
         _back?.Dispose();
     }

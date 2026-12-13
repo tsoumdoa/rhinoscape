@@ -28,7 +28,7 @@ public sealed class AppOptions
     public const string Usage = """
         Rhinoscape.App [options]
           --demo                 open the built-in demo scene (no Rhino needed)
-          --mode <mode>          photo | clay | line | paper | muted (default photo)
+          --mode <mode>          photo | line | paper | muted (default photo)
           --lighting <source>    preset | rhino (pipe only) | cloudy | midday | sunset | dusk | studio | warehouse
           --rotation <degrees>   panorama rotation, 0 to 360
           --pipe <name>          connect to the Rhino plugin
@@ -109,7 +109,7 @@ public sealed class AppOptions
         if (!double.IsFinite(o.Rotation) || o.Rotation is < 0 or > 360 || (o.Rotation != 0 && o.Lighting.Asset == null))
             throw new ArgumentException("Use --rotation 0 to 360 with a panorama");
         if (o.Lighting != LightingSource.Local && o.Mode is ViewMode.Muted or ViewMode.Line)
-            throw new ArgumentException("Lighting selection applies to Photo, Clay and Paper");
+            throw new ArgumentException("Lighting selection applies to Photo and Paper");
         return o;
     }
 
