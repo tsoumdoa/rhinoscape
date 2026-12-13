@@ -36,6 +36,8 @@ available space without cropping or restarting sampling.
 
 ## Navigate the model
 
+[Watch the 30-second navigation demo](demo/navigation.mp4?raw=true) or [view the animated preview](demo/navigation.webp).
+
 **Sync** follows Rhino’s active viewport. Drag, zoom or choose a different
 view to switch to **Free**. Geometry keeps updating and the Rhino viewport
 stays unchanged. Click **Free** to resume Sync. To copy the latest Rhino camera
