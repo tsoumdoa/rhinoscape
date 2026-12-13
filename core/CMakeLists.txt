@@ -20,10 +20,14 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
 if(MSVC)
   add_compile_options(/W4 /permissive- /Zc:__cplusplus /utf-8 /EHsc
-                      /wd4100 /wd4201 /wd4324)
+                      /wd4100 /wd4201 /wd4324
+                      "$<$<CONFIG:Release>:/O2;/Ob2;/DNDEBUG>"
+                      "$<$<CONFIG:RelWithDebInfo>:/O2;/Ob1;/DNDEBUG>")
   add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 else()
-  add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+  add_compile_options(-Wall -Wextra -Wno-unused-parameter
+                      "$<$<CONFIG:Release>:-O3;-DNDEBUG>"
+                      "$<$<CONFIG:RelWithDebInfo>:-O2;-DNDEBUG>")
 endif()
 
 # Headers shared by the core and by backends (backend.h lives in src/).
@@ -40,6 +44,7 @@ target_compile_definitions(rs_core_headers INTERFACE RS_CORE_BUILD)
 # the tests and the CLI so they can inspect internals (change flags, BVH stats).
 add_library(rs_core_obj OBJECT
   src/api.cpp
+  src/parallel.cpp
   src/session.cpp
   src/device_select.cpp
   src/look/look.cpp

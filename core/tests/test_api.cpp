@@ -271,6 +271,31 @@ TEST_CASE("commit semantics and change flags") {
     rs_session_destroy(s);
 }
 
+TEST_CASE("a replacement snapshot with the same revision cannot republish stale pixels") {
+    rs_session* s = make_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    auto cfg = settings(64, 48, RS_MODE_LINE, 1);
+    REQUIRE(rs_render_start(s, &cfg) == RS_OK);
+    REQUIRE(w.wait_converged(1));
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+    const auto count = w.frames;
+    rs_frame_info info{};
+    info.struct_size = sizeof info;
+    REQUIRE(rs_scene_clear(s) == RS_OK);
+    REQUIRE(rs_frame_read_display(s, nullptr, 0, &info) == RS_OK);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    auto look = rs::default_look();
+    REQUIRE(rs_look_set(s, &look) == RS_OK);
+    CHECK(w.frames == count);
+    CHECK(rs_frame_read_display(s, nullptr, 0, &info) == RS_ERR_NOT_FOUND);
+    CHECK(rs_frame_read_linear(s, nullptr, 0, &info) == RS_ERR_NOT_FOUND);
+    rs_session_destroy(s);
+}
+
 TEST_CASE("frames report the committed revision; commits restart, look does not") {
     rs_session* s = make_session();
     REQUIRE(s);

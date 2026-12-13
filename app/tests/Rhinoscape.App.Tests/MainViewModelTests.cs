@@ -16,8 +16,9 @@ public class MainViewModelTests
         public List<RenderParams> Options { get; } = [];
         public List<NavigateKind> Navigations { get; } = [];
 
-        public event Action<IImage, rs_frame_info>? FrameUpdated { add { } remove { } }
-        public SessionInfo? SessionInfo => new(RsBackendKind.Reference, RsDeviceKind.Cpu, "Test CPU", RsDenoiserDevice.Off);
+        public event Action<IImage, rs_frame_info>? FrameUpdated;
+        public void PublishFrame() => FrameUpdated?.Invoke(new DrawingImage(), default);
+        public SessionInfo? SessionInfo { get; set; } = new(RsBackendKind.Reference, RsDeviceKind.Cpu, "Test CPU", RsDenoiserDevice.Off);
         public bool FollowSun { get; private set; }
         public void SetEnvironment(EnvironmentData environment, bool followRhinoSun = false)
         {
@@ -28,6 +29,8 @@ public class MainViewModelTests
         public void SetRenderOptions(RenderParams options) => Options.Add(options);
         public List<(double Width, double Height)> ViewportSizes { get; } = [];
         public void SetViewportSize(double width, double height) => ViewportSizes.Add((width, height));
+        public CameraData? Camera { get; private set; } = new OrbitCamera().ToCameraData();
+        public void SetLocalCamera(CameraData camera) => Camera = camera;
         public void Navigate(NavigateKind kind, double dx, double dy, double viewHeight) => Navigations.Add(kind);
         public List<bool> CameraLocks { get; } = [];
         public void SetCameraLocked(bool locked) => CameraLocks.Add(locked);
@@ -35,6 +38,20 @@ public class MainViewModelTests
                                            CancellationToken cancellationToken = default) => Task.FromResult(path);
 
         public void Reset() { Environments.Clear(); Looks.Clear(); Options.Clear(); Navigations.Clear(); }
+    }
+
+    [Fact]
+    public void Recovery_updates_device_and_denoiser_on_the_first_new_frame()
+    {
+        var host = new FakeHost { SessionInfo = new(RsBackendKind.Cycles, RsDeviceKind.Hip, "Radeon", RsDenoiserDevice.Gpu) };
+        var vm = new MainViewModel(host, SyncStatus.Demo);
+        Assert.Contains("Radeon", vm.RenderDevice);
+        Assert.Null(vm.FallbackReason);
+        host.SessionInfo = new(RsBackendKind.Cycles, RsDeviceKind.Cpu, "Ryzen", RsDenoiserDevice.Cpu, "Recovered on CPU.");
+        host.PublishFrame();
+        Assert.Contains("Ryzen", vm.RenderDevice);
+        Assert.Equal("Cpu", vm.DenoiseDevice);
+        Assert.Equal("Recovered on CPU.", vm.FallbackReason);
     }
 
     private static (MainViewModel Vm, FakeHost Host) Create()

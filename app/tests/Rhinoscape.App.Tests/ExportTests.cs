@@ -55,6 +55,35 @@ public sealed class ExportTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Locked_navigation_completes_but_replacing_the_same_revision_cancels(bool exr)
+    {
+        using var host = Connected();
+        host.SetCameraLocked(true);
+        var token = TestContext.Current.CancellationToken;
+        var size = new ExportSize("test", 96, 64);
+        var path = exr ? Path.ChangeExtension(Output, ".exr") : Output;
+        var export = host.ExportAsync(path, size, exr, cancellationToken: token);
+        var sink = host.Remote!;
+        sink.SetCamera(new P.CameraMessage { Eye = new(1, -5, 2), Target = new(0, 0, 0),
+            Up = new(0, 0, 1), FrustumAspect = 2, FovYDeg = 45 });
+        sink.Commit(9);
+        await export;
+        Assert.NotEqual(sink.AppliedCamera, sink.LatestRemoteCamera);
+        Assert.Equal(8UL, host.Revision);
+        File.WriteAllText(path, "previous");
+        var replacement = host.ExportAsync(path, size, exr, cancellationToken: token);
+        sink.Clear();
+        sink.Commit(8);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => replacement);
+        Assert.Equal("previous", File.ReadAllText(path));
+        Assert.Single(Directory.GetFiles(_dir));
+        await host.ExportAsync(path, size, exr, cancellationToken: token);
+        Assert.True(new FileInfo(path).Length > 8);
+    }
+
+    [Theory]
     [InlineData(9)]
     [InlineData(8)]
     [InlineData(1)]
@@ -67,6 +96,34 @@ public sealed class ExportTests : IDisposable
         host.Remote!.Commit((ulong)nextRevision);
         await Assert.ThrowsAsync<OperationCanceledException>(() => export);
         Assert.Equal("previous", File.ReadAllText(Output));
+    }
+
+    [Fact]
+    public async Task Free_camera_survives_Rhino_edits_and_resync_adopts_latest_pose_and_aspect()
+    {
+        using var host = Connected();
+        host.SetCameraLocked(true);
+        var local = host.Camera! with { FovYDeg = 72 };
+        host.SetLocalCamera(local);
+        var remote = host.Remote!;
+        remote.SetCamera(new P.CameraMessage { Eye = new(4, -5, 2), Target = new(0, 0, 0),
+            Up = new(0, 0, 1), FrustumAspect = 2, FovYDeg = 55 });
+        remote.Commit(9);
+        var size = new ExportSize("test", 120, 90);
+        var token = TestContext.Current.CancellationToken;
+        await host.ExportPngAsync(Output, size, cancellationToken: token);
+        Assert.Equal(local, remote.AppliedCamera);
+        Assert.Equal(80, BinaryPrimitives.ReadInt32BigEndian(File.ReadAllBytes(Output).AsSpan(20)));
+        remote.Clear();
+        remote.SetCamera(new P.CameraMessage { Eye = new(5, -5, 2), Target = new(0, 0, 0),
+            Up = new(0, 0, 1), FrustumAspect = 2, FovYDeg = 50 });
+        remote.Commit(10);
+        Assert.Equal(local, remote.AppliedCamera);
+        host.SetCameraLocked(false);
+        await host.ExportPngAsync(Output, size, cancellationToken: token);
+        Assert.Equal(remote.LatestRemoteCamera, remote.AppliedCamera);
+        Assert.Equal(50, host.Camera!.FovYDeg);
+        Assert.Equal(60, BinaryPrimitives.ReadInt32BigEndian(File.ReadAllBytes(Output).AsSpan(20)));
     }
 
     [Fact]

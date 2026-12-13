@@ -42,6 +42,15 @@ TEST_CASE("diagram: outlines survive flat depth and duplicated triangle vertices
     CHECK(d.red(50, 50) == 255);
 }
 
+TEST_CASE("diagram: line weight changes ink coverage without adding triangulation seams") {
+    Drawing thin, thick;
+    rs::diagram::line(thin.s, thin.f, thin.pixels, 0.5f);
+    rs::diagram::line(thick.s, thick.f, thick.pixels, 3.f);
+    CHECK(thin.red(26, 50) == 255);
+    CHECK(thick.red(26, 50) < 200);
+    CHECK(thick.red(50, 50) == 255);
+}
+
 TEST_CASE("diagram: instance transforms, lens shift and perspective projection") {
     Drawing d;
     d.s.instances[1].transform[3] = 0.4;

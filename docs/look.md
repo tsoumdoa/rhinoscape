@@ -102,6 +102,10 @@ colours.
 fields are then 0. `haze` and `glare` are clamped to 0..1. A negative `haze_distance`, a
 negative `haze_color`, or any non-finite value is rejected with `RS_ERR_INVALID_ARG`.
 
+API 0.6 appends `line_weight` to `rs_look_desc` (64 bytes). A zero value
+or an older descriptor selects 1×. The accepted range is 0.25× to 4×.
+The display pass updates stroke coverage without restarting sampling.
+
 ## Tuning still to do
 
 The preset values above are first settings, chosen on test scenes. Tuning them against real

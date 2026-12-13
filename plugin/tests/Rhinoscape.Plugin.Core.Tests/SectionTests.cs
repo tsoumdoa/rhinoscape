@@ -11,7 +11,7 @@ public class SectionClipperTests
         new float[] { 0, 0, 1, 0, 1, 1, 0, 1 },
         new[] { 0, 1, 2, 3 })!;
 
-    private static readonly SectionPlane CutAtZ0 = new(new Vec3(0, 0, 0), new Vec3(0, 0, 1));
+    private static readonly SectionPlane CutAtZ0 = new(new Vec3(0, 0, 0), new Vec3(0, 0, -1));
 
     private static double Area(MeshRecord m)
     {
@@ -28,14 +28,15 @@ public class SectionClipperTests
 
     private static IEnumerable<int> Vertices(MeshRecord m) => Enumerable.Range(0, (int)m.VertexCount);
 
-    [Fact]
-    public void Rhino_convention_keeps_the_side_behind_the_arrow()
+    [Theory]
+    [InlineData(1, SectionClipKind.Drop, SectionClipKind.Keep)]
+    [InlineData(-1, SectionClipKind.Keep, SectionClipKind.Drop)]
+    public void Rhino_keeps_the_half_space_along_the_plane_Z_axis(
+        double z, SectionClipKind below, SectionClipKind above)
     {
-        // ClippingPlaneSurface Z axis = +Z (the arrow points up): z < 0 kept, z > 0 removed.
-        var e = CutAtZ0.KeptEquation();
-        Assert.True(e[2] * -1 + e[3] > 0);
-        Assert.True(e[2] * 1 + e[3] < 0);
-        Assert.False(SectionPlane.KeepsNormalSide);
+        var plane = new SectionPlane(new Vec3(0, 0, 2), new Vec3(0, 0, z));
+        Assert.Equal(below, SectionClipper.Clip(Wall(0, 1), Matrix.Identity(), plane).Kind);
+        Assert.Equal(above, SectionClipper.Clip(Wall(3, 4), Matrix.Identity(), plane).Kind);
     }
 
     [Fact]
@@ -95,7 +96,7 @@ public class SectionClipperTests
     {
         // world = (x, y, -2 z + 10): local z in [-1, 1] -> world z in [8, 12].
         var t = new double[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -2, 10, 0, 0, 0, 1 };
-        var plane = new SectionPlane(new Vec3(0, 0, 11), new Vec3(0, 0, 1)); // keep world z <= 11 -> local z >= -0.5
+        var plane = new SectionPlane(new Vec3(0, 0, 11), new Vec3(0, 0, -1)); // keep world z <= 11 -> local z >= -0.5
         var m = SectionClipper.Clip(Wall(), t, plane).Mesh!;
         Assert.All(Vertices(m), i => Assert.True(m.Positions[i * 3 + 2] >= -0.5f - 1e-6f));
         Assert.Equal(1.5, Area(m), 5);
@@ -136,7 +137,7 @@ public class SceneStoreSectionTests
 
     /// <summary>
     /// Millimetre model: one block mesh (z -1000..1000 mm) instanced three times, plane at
-    /// z = 500 mm with the arrow up. A at z 0 is cut, B at z -5000 is wholly kept, C at z +5000
+    /// z = 500 mm with the normal pointing down. A at z 0 is cut, B at z -5000 is wholly kept, C at z +5000
     /// is wholly removed.
     /// </summary>
     private static (SceneStore, ModelSink, MeshRecord) BuildCut()
@@ -147,7 +148,7 @@ public class SceneStoreSectionTests
         store.UpsertInstance(1, Inst(BlockA, 0, 0));
         store.UpsertInstance(2, Inst(BlockB, 3000, -5000));
         store.UpsertInstance(3, Inst(BlockC, 6000, 5000));
-        store.SetSection(new SectionPlane(new Vec3(0, 0, 500), new Vec3(0, 0, 1)));
+        store.SetSection(new SectionPlane(new Vec3(0, 0, 500), new Vec3(0, 0, -1)));
         var sink = new ModelSink();
         Assert.True(store.Commit(sink));
         return (store, sink, wall);
@@ -195,10 +196,10 @@ public class SceneStoreSectionTests
     public void Unchanged_section_commits_nothing_and_moving_it_recuts()
     {
         var (store, sink, _) = BuildCut();
-        store.SetSection(new SectionPlane(new Vec3(0, 0, 500), new Vec3(0, 0, 1)));
+        store.SetSection(new SectionPlane(new Vec3(0, 0, 500), new Vec3(0, 0, -1)));
         Assert.False(store.Commit(sink));
 
-        store.SetSection(new SectionPlane(new Vec3(0, 0, 7000), new Vec3(0, 0, 1)));
+        store.SetSection(new SectionPlane(new Vec3(0, 0, 7000), new Vec3(0, 0, -1)));
         Assert.True(store.Commit(sink));
         Assert.Equal(3, sink.Instances.Count); // all below now
         Assert.Single(sink.Meshes);
@@ -211,7 +212,7 @@ public class SceneStoreSectionTests
         store.SetMesh(Wall, 0, SectionClipperTests.Wall());
         store.UpsertInstance(1, Inst(BlockA, 0, 0));
         store.UpsertInstance(2, Inst(BlockB, 10, 0)); // moved along the plane
-        store.SetSection(new SectionPlane(new Vec3(0, 0, 0), new Vec3(0, 0, 1)));
+        store.SetSection(new SectionPlane(new Vec3(0, 0, 0), new Vec3(0, 0, -1)));
         var sink = new ModelSink();
         store.Commit(sink);
         Assert.Single(sink.Meshes);
@@ -227,7 +228,7 @@ public class SceneStoreSectionTests
             new double[] { 0, 0, 999, 1, 0, 999, 1, 0, 1001, 0, 0, 1001 }, null, null, new[] { 0, 1, 2, 3 })!;
         store.SetMesh(Wall, 0, rebased.Mesh, rebased.Origin);
         store.UpsertInstance(1, new InstanceSource { ObjectId = Wall, MaterialKey = 7, LayerId = Layer0 });
-        store.SetSection(new SectionPlane(new Vec3(0, 0, 1000.5), new Vec3(0, 0, 1)));
+        store.SetSection(new SectionPlane(new Vec3(0, 0, 1000.5), new Vec3(0, 0, -1)));
         var sink = new ModelSink();
         store.Commit(sink);
         var inst = sink.Instances.Values.Single();

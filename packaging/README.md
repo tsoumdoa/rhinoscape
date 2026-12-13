@@ -1,6 +1,6 @@
 # Windows v0 packages
 
-`packaging/build.ps1` builds two local, unsigned packages into `artifacts/packages/`, which git ignores:
+`packaging/build.ps1` defaults to two local, unsigned packages into `artifacts/packages/`, which git ignores:
 
 | File | What it is |
 | --- | --- |
@@ -42,10 +42,28 @@ The script installs nothing. It reads the MSI tables in read-only mode to check 
 - ICE validation passes, except for ICE64 on the shared `%LOCALAPPDATA%\Programs` folder, which the package deliberately leaves in place. The ICE61 and ICE91 warnings are expected.
 - The extracted app renders the demo scene on Cycles CPU outside the repository and loads `rhinoscape_core.dll` from its own folder.
 
+## Optional publisher signing
+
+For the split Windows build, select a publisher certificate with its private
+key in the current user's Personal store. Supply the publisher's timestamp
+service and Windows SDK SignTool path explicitly if SignTool is outside PATH.
+
+```powershell
+pwsh -File packaging/build.ps1 -SigningThumbprint $thumbprint -TimestampUrl $timestampUrl -SignTool $signTool
+pwsh -File packaging/verify.ps1 -Msi $msi -Yak $yak -ExpectedSigner $thumbprint
+```
+
+The build signs the staged app host, first-party DLLs, both Rhino plugin
+builds and the MSI using SHA-256 and an RFC 3161 timestamp. The Yak archive
+contains signed binaries and has its own recorded SHA-256. Verification
+checks the timestamp, trust status and publisher thumbprint after extraction.
+Signing enables notice checks and requires the render smoke test. The
+self-contained private beta uses separate packaging scripts.
+
 ## Not covered yet
 
-- No code signing. Windows SmartScreen will warn about the MSI.
+- A publisher certificate is still required to validate the signed path. The private builds are unsigned.
 - A clean-machine install, upgrade and uninstall still need testing. To exercise the extracted packages in Rhino 8, pass the verification directory printed by this script to `tools/m0/run.ps1 -PackageVerificationDir` with your test models.
 - The hash check confirms the listed files shipped intact. It cannot determine whether the inventory covers every dependency inside a binary.
-- The installer ships HIP kernels only for the architectures in the local core build, currently gfx1151. Other AMD GPUs, NVIDIA GPUs and CPU-only machines fall back as the core decides.
+- The installer ships the HIP kernels in the local core build. The [0.1.0 candidate](../docs/bench/2026-12-12-photo.md) includes 15 AMD targets. Only gfx1151 (Radeon 8060S) has been tested on hardware. See the [device matrix](../docs/devices.md) for backend availability and CPU fallback.
 - x64 Windows 10 or later only. There is no macOS package.

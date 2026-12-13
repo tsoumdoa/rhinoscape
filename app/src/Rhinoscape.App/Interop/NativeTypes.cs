@@ -250,12 +250,13 @@ public unsafe struct rs_look_desc
     public float haze_distance;
     public fixed float haze_color[3];
     public float glare;
+    public float line_weight;
 
     public static unsafe rs_look_desc Create() => new() { struct_size = (uint)sizeof(rs_look_desc) };
 }
 
 [Flags]
-public enum RenderFlags : uint { None = 0, Transparent = 1, NoShadows = 2, NoLamps = 4, NoPortals = 8, Ground = 16 }
+public enum RenderFlags : uint { None = 0, Transparent = 1, NoShadows = 2, NoLamps = 4, NoPortals = 8, Ground = 16, Preview = 32, Motion = 64 }
 
 [StructLayout(LayoutKind.Sequential)]
 public struct rs_render_settings

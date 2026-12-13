@@ -25,7 +25,7 @@ public class StructLayoutTests
         { typeof(rs_camera_desc), 128 },     // 4+4 + 3 x 3d@8 + 2d@80 + 2d@96 + 2d@112
         { typeof(rs_environment_desc), 96 },
         { typeof(rs_light_desc), 128 },
-        { typeof(rs_look_desc), 60 },       // 0.4 fields (36) + haze, haze_distance, haze_color[3], glare
+        { typeof(rs_look_desc), 64 },       // API 0.6 adds line_weight
         { typeof(rs_render_settings), 32 },
         { typeof(rs_render_status), 520 },
         { typeof(rs_frame_info), 40 },       // 6 x 4 + u64@24 + double@32
@@ -105,6 +105,7 @@ public class StructLayoutTests
         { typeof(rs_look_desc), "haze", 36 },
         { typeof(rs_look_desc), "haze_color", 44 },
         { typeof(rs_look_desc), "glare", 56 },
+        { typeof(rs_look_desc), "line_weight", 60 },
         { typeof(rs_render_settings), "mode", 12 },
         { typeof(rs_render_settings), "ao_distance", 24 },
         { typeof(rs_render_settings), "flags", 28 },
@@ -132,7 +133,7 @@ public class StructLayoutTests
         Assert.Equal(24u, rs_layer_desc.Create().struct_size);
         Assert.Equal(128u, rs_camera_desc.Create().struct_size);
         Assert.Equal(96u, rs_environment_desc.Create().struct_size);
-        Assert.Equal(60u, rs_look_desc.Create().struct_size);
+        Assert.Equal(64u, rs_look_desc.Create().struct_size);
         Assert.Equal(32u, rs_render_settings.Create().struct_size);
         Assert.Equal(520u, rs_render_status.Create().struct_size);
         Assert.Equal(40u, rs_frame_info.Create().struct_size);

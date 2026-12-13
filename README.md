@@ -3,10 +3,11 @@
 # rhinoscape
 
 Rhinoscape renders architectural stills and diagrams in a separate window
-that follows the active Rhino view. The project name and public licence
+that follows the active Rhino view or lets you [walk and fly independently](docs/photo.md#navigate-the-model).
+The project name and public licence
 are pending review.
 
-[Design](docs/design-doc.md) · [Release plan](docs/plan.md) · [Validation report](docs/bench/2026-12-12-photo.md)
+[Design](docs/design-doc.md) · [Release plan](docs/plan.md) · [Beta.3 checks](docs/bench/2026-12-13-beta3.md) · [Photo validation](docs/bench/2026-12-12-photo.md)
 
 **Private Windows 0.1.0 candidate.** [Photo](docs/photo.md) and
 [Clay, Line, Paper and Muted](docs/v0.md) render live in Rhino 8.

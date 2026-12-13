@@ -9,7 +9,7 @@ namespace Rhinoscape.App.Rendering;
 public sealed record RenderParams(ViewMode Mode, uint MaxSamples, double ResolutionScale,
                                   RenderFlags Flags = RenderFlags.None);
 
-public enum NavigateKind { Orbit, Pan, Zoom }
+public enum NavigateKind { Orbit, Pan, Zoom, Look }
 
 /// <summary>Export resolution choice; Width/Height 0 means "the frame as shown".</summary>
 public sealed record ExportSize(string Label, uint Width, uint Height)
@@ -53,6 +53,8 @@ public interface IRenderHost
 
     void SetViewportSize(double width, double height);
 
+    CameraData? Camera { get; }
+    void SetLocalCamera(CameraData camera);
     void Navigate(NavigateKind kind, double dx, double dy, double viewHeight);
 
     /// <summary>Connected: freeze the camera (geometry keeps updating). Demo: no-op.</summary>

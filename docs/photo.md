@@ -1,7 +1,7 @@
 # Photo and live editing in 0.1.0
 
 This is a private Windows candidate for Rhino 8. The plugin and app require
-protocol 2. The app requires native API 0.5. Update them together.
+protocol 2. The beta.3 app requires native API 0.6. Update them together.
 
 See the [Windows validation report](bench/2026-12-12-photo.md) for results,
 package hashes and the outstanding Raytraced comparison.
@@ -33,6 +33,40 @@ available space without cropping or restarting sampling.
 - Press **F11** or click the four corners to hide the toolbar and panel.
   Press **Esc**, press **F11** again or double-click the preview to return.
   Focus view stays inside the window. It is unavailable during export.
+
+## Navigate the model
+
+Start with **Sync** to follow the active Rhino view. To explore from the
+renderer, unlock the camera, click **Sync** so it reads **Free**, then click
+the preview. Model changes still arrive from Rhino. Your movements leave
+Rhino’s viewport alone. Click **Free** to return to Rhino’s latest view.
+
+| Control in Free | Action |
+|---|---|
+| W / S and A / D | Move forward / back and strafe left / right |
+| E / Q | Rise / descend |
+| Space | Switch between Fly and Walk |
+| Shift or Ctrl while moving | Move at 4× or ¼× speed |
+| Left drag, Alt + left drag | Look around, orbit the target |
+| Right or middle drag, wheel | Pan, zoom |
+
+While moving, Free uses a one-sample preview capped at 480 pixels on the
+longest side on GPU and 320 on CPU. Stop moving to restore the configured
+preview quality. **As shown** saves the displayed pixels, so wait for the
+sharp image or choose a fresh export size.
+
+Walk keeps forward movement level, even when looking down. Use E or Q to
+set your height. There is no floor detection or collision handling. The
+standalone demo uses left drag to orbit.
+
+In **Free**, open **Look → Camera** to set pitch, movement speed and vertical
+field of view (5–150° in perspective). The camera lock holds the current
+composition in either mode. Unlock before moving or switching modes.
+
+In **Line**, open **Look → Line weight** to set the stroke width from
+0.25× to 4×. The preview, PNG and Display channels in EXR reflect the change.
+Local camera controls and line weight apply to this session. Saving a named
+view look does not store them.
 
 ## Edit the model
 

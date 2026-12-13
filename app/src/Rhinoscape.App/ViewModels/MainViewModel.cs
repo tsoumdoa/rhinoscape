@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using Rhinoscape.App.Interop;
 using Rhinoscape.App.Look;
 using Rhinoscape.App.Rendering;
+using Rhinoscape.App.Scene;
 
 namespace Rhinoscape.App.ViewModels;
 
@@ -43,6 +44,7 @@ public partial class MainViewModel : ObservableObject
     {
         _host = host;
         _syncStatus = syncStatus;
+        _followRhino = syncStatus != SyncStatus.Demo;
         _statusMessage = startupMessage;
         PresetItems = Presets.All.Select(p => new PresetItem(p)).ToList();
         _selectedPresetItem = PresetItems[0];
@@ -51,8 +53,7 @@ public partial class MainViewModel : ObservableObject
         var info = host?.SessionInfo;
         LightingSources = LightingSource.Available(syncStatus is SyncStatus.Connecting or SyncStatus.Connected,
             info?.Backend == RsBackendKind.Cycles).ToArray();
-        RenderDevice = info is null ? "No core loaded" : $"{info.DeviceName} ({info.Device}, {info.Backend})";
-        DenoiseDevice = info is null ? "–" : info.Denoiser.ToString();
+        _deviceInfo = info;
 
         if (host is not null) host.FrameUpdated += OnFrameUpdated;
     }
@@ -132,14 +133,62 @@ public partial class MainViewModel : ObservableObject
     public bool HasNotice => Frame != null && !string.IsNullOrWhiteSpace(StatusMessage);
     [ObservableProperty] private string _sampleText = "";
     [ObservableProperty] private string _sampleCount = "";
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanUseFrame), nameof(HasNotice))] private IImage? _frame;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanUseFrame), nameof(HasNotice), nameof(CanNavigate), nameof(CanChangeSync), nameof(CanLockCamera))] private IImage? _frame;
     private const string WaitingForPreview = "Rendering the first preview…";
     private bool _hasSnapshot;
     private long _syncGeneration;
     public bool IsDemo => SyncStatus == SyncStatus.Demo;
     public bool IsLive => SyncStatus == SyncStatus.Connected && _hasSnapshot;
     public bool CanUseFrame => HasCore && Frame != null && (IsDemo || IsLive);
-    public bool CanNavigate => IsDemo && !CameraLocked && !IsExporting;
+    public bool CanNavigate => !CameraLocked && !IsExporting && (IsDemo || (CanUseFrame && !FollowRhino));
+    public bool CanLockCamera => CanUseFrame && !IsExporting;
+    public bool CanChangeSync => CanLockCamera && !CameraLocked;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate), nameof(SyncLabel))]
+    private bool _followRhino;
+    public string SyncLabel => FollowRhino ? "Sync" : "Free";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(MotionLabel))] private bool _walkMode;
+    public string MotionLabel => WalkMode ? "Walk" : "Fly";
+    [ObservableProperty] private double _moveSpeed = 2;
+    [ObservableProperty] private double _lineWeight = 1;
+    public string LineWeightText => $"{LineWeight:0.##}×";
+    partial void OnLineWeightChanged(double value)
+    {
+        OnPropertyChanged(nameof(LineWeightText));
+        if (IsLine) PushLook();
+    }
+    public bool IsPerspective => _host?.Camera?.Projection == Projection.Perspective;
+    public double FieldOfView
+    {
+        get => _host?.Camera?.FovYDeg ?? 40;
+        set
+        {
+            if (!CanNavigate || _host?.Camera is not { Projection: Projection.Perspective } c || !double.IsFinite(value)) return;
+            _host.SetLocalCamera(c with { FovYDeg = Math.Clamp(value, 5, 150) });
+            NotifyCamera();
+        }
+    }
+    public double Pitch
+    {
+        get => _host?.Camera is { } c ? ViewCamera.Pitch(c) : 0;
+        set
+        {
+            if (!CanNavigate || _host?.Camera is not { } c || !double.IsFinite(value)) return;
+            _host.SetLocalCamera(ViewCamera.Turn(c, 0, value));
+            NotifyCamera();
+        }
+    }
+    private void NotifyCamera()
+    {
+        OnPropertyChanged(nameof(FieldOfView));
+        OnPropertyChanged(nameof(Pitch));
+        OnPropertyChanged(nameof(IsPerspective));
+    }
+    public void Move(double forward, double right, double up, double seconds)
+    {
+        if (!CanNavigate || _host?.Camera is not { } c) return;
+        double step = MoveSpeed * seconds / Math.Max(1, Math.Sqrt(forward * forward + right * right + up * up));
+        _host.SetLocalCamera(ViewCamera.Move(c, forward * step, right * step, up * step, WalkMode));
+    }
     public bool ShowRhinoLights => CanUseDocumentLighting && UsesLighting;
     public bool ShowPhotoOptions => CanUseDocumentLighting && SelectedMode == ViewMode.Photo;
     public bool ShowGhost => CanUseDocumentLighting && !IsLine;
@@ -165,6 +214,9 @@ public partial class MainViewModel : ObservableObject
 
     private void NotifySession()
     {
+        OnPropertyChanged(nameof(CanNavigate));
+        OnPropertyChanged(nameof(CanChangeSync));
+        OnPropertyChanged(nameof(CanLockCamera));
         OnPropertyChanged(nameof(IsLive));
         OnPropertyChanged(nameof(CanUseFrame));
         OnPropertyChanged(nameof(SyncText));
@@ -201,7 +253,7 @@ public partial class MainViewModel : ObservableObject
         SelectedExportSize = value && size.IsCurrentFrame ? FreshSizes[0] : size;
     }
     [ObservableProperty] private ExportSize _selectedExportSize = ExportSize.Standard[0];
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate))] private bool _isExporting;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate), nameof(CanChangeSync), nameof(CanLockCamera))] private bool _isExporting;
 
     /// <summary>Set by the view. A null path means the picker was cancelled.</summary>
     public Func<Task<string?>>? PickExportPath { get; set; }
@@ -235,8 +287,10 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty] private decimal? _maxSamples = 256; // decimal? to match NumericUpDown.Value
     [ObservableProperty] private double _resolutionScale = 1.0;
-    public string RenderDevice { get; }
-    public string DenoiseDevice { get; }
+    private SessionInfo? _deviceInfo;
+    public string RenderDevice => _deviceInfo is { } info ? $"{info.DeviceName} ({info.Device}, {info.Backend})" : "No core loaded";
+    public string DenoiseDevice => _deviceInfo?.Denoiser.ToString() ?? "–";
+    public string? FallbackReason => _deviceInfo?.FallbackReason;
     public string ResolutionScaleText => $"{ResolutionScale:0.00}×";
 
     public bool HasCore => _host is not null;
@@ -326,7 +380,17 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(CanNavigate));
     }
 
-    partial void OnCameraLockedChanged(bool value) => _host?.SetCameraLocked(value);
+    partial void OnCameraLockedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanChangeSync));
+        _host?.SetCameraLocked(value || !FollowRhino);
+    }
+
+    partial void OnFollowRhinoChanged(bool value)
+    {
+        _host?.SetCameraLocked(CameraLocked || !value);
+        NotifyCamera();
+    }
 
     partial void OnTransparentBackgroundChanged(bool value) => PushRenderOptions();
     partial void OnShadowsChanged(bool value) => PushRenderOptions();
@@ -341,7 +405,7 @@ public partial class MainViewModel : ObservableObject
     private void PushEnvironment() => _host?.SetEnvironment(Lighting.Resolve(SelectedPreset, TimeOfDay, Rotation),
         Lighting == LightingSource.Rhino);
     private void PushLook() => _host?.SetLook(Presets.ComposeLook(
-        Lighting == LightingSource.Local ? SelectedPreset : Presets.Default, SelectedMode, ExposureEv));
+        Lighting == LightingSource.Local ? SelectedPreset : Presets.Default, SelectedMode, ExposureEv) with { LineWeight = (float)LineWeight });
     private void PushRenderOptions() => _host?.SetRenderOptions(CurrentRenderOptions);
 
     // ---- commands ----
@@ -381,6 +445,7 @@ public partial class MainViewModel : ObservableObject
     {
         if (!CanNavigate || _host is null) return;
         _host.Navigate(kind, dx, dy, viewHeight);
+        if (kind is NavigateKind.Look or NavigateKind.Orbit) NotifyCamera();
     }
 
     public void ViewportResized(double width, double height) => _host?.SetViewportSize(width, height);
@@ -388,7 +453,15 @@ public partial class MainViewModel : ObservableObject
     private void OnFrameUpdated(IImage image, rs_frame_info info)
     {
         if (!IsDemo && !_hasSnapshot) return;
+        if (_deviceInfo != _host?.SessionInfo)
+        {
+            _deviceInfo = _host?.SessionInfo;
+            OnPropertyChanged(nameof(RenderDevice));
+            OnPropertyChanged(nameof(DenoiseDevice));
+            OnPropertyChanged(nameof(FallbackReason));
+        }
         if (StatusMessage == WaitingForPreview) StatusMessage = null;
+        if (Frame == null) NotifyCamera();
         Frame = image;
         uint max = CurrentRenderOptions.MaxSamples;
         string samples = max > 0 ? $"{info.samples} / {max}" : $"{info.samples}";

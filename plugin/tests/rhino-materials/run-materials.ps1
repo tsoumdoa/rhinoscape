@@ -19,11 +19,13 @@ param(
     [string]$Framework = 'net7.0',
     [string]$Configuration = 'Debug',
     [string]$Rhino = 'C:\Program Files\Rhino 8\System\Rhino.exe',
-    [int]$TimeoutSeconds = 300
+    [int]$TimeoutSeconds = 300,
+    [string]$InstalledPackage
 )
 $ErrorActionPreference = 'Stop'
 $repo = Resolve-Path "$PSScriptRoot\..\..\.."
 $rhp = Join-Path $repo "plugin\src\Rhinoscape.Plugin\bin\$Configuration\$Framework\Rhinoscape.rhp"
+if ($InstalledPackage) { $rhp = (Resolve-Path "$InstalledPackage/$Framework/Rhinoscape.rhp").Path }
 if (-not (Test-Path $rhp)) { throw "Build the plug-in first: $rhp not found" }
 if (-not (Test-Path -LiteralPath $Model)) { throw "Model not found: $Model" }
 

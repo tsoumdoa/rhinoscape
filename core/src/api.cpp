@@ -578,15 +578,26 @@ RS_API rs_status RS_CALL rs_scene_commit(rs_session* s, uint64_t revision) {
     const char* const fn_name = __func__; // __func__ inside the lambda would be "operator()"
     return guarded(fn_name, [&] {
         RS_CHECK_SESSION(s);
-        for (const auto& [id, inst] : s->instances)
-            if (!s->meshes.count(inst.mesh_id))
-                return fail(RS_ERR_NOT_FOUND, "rs_scene_commit: instance " + std::to_string(id) +
-                                                  " references unknown mesh " + std::to_string(inst.mesh_id) +
-                                                  "; nothing committed");
+        if (s->dirty_geometry || s->dirty_full_reset || !s->committed) {
+            for (const auto& [id, inst] : s->instances)
+                if (!s->meshes.count(inst.mesh_id))
+                    return fail(RS_ERR_NOT_FOUND, "rs_scene_commit: instance " + std::to_string(id) +
+                                                      " references unknown mesh " + std::to_string(inst.mesh_id) +
+                                                      "; nothing committed");
+        }
         const auto now = rs_session::clock::now();
         const bool changed = s->any_dirty() || !s->committed;
         s->committed = s->make_snapshot(revision);
         s->commit_time = now;
+        if (s->committed->full_reset) {
+            // A replacement snapshot can reuse a revision. Drain old callbacks
+            // before a look change can republish pixels from the previous scene.
+            if (s->render_active) s->stop_render();
+            std::lock_guard<std::mutex> lock(s->frame_mutex);
+            s->have_frame = false;
+            s->display_valid = false;
+            s->line_scene.reset();
+        }
         if (!s->render_active) {
             s->backend->set_scene(s->committed);
             return RS_OK;
@@ -613,7 +624,8 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: missing or truncated settings");
         const uint32_t flags = d->struct_size >= sizeof(rs_render_settings) ? d->flags : 0;
         if (flags & ~uint32_t(RS_RENDER_TRANSPARENT | RS_RENDER_NO_SHADOWS | RS_RENDER_NO_LAMPS |
-                              RS_RENDER_NO_PORTALS | RS_RENDER_GROUND))
+                              RS_RENDER_NO_PORTALS | RS_RENDER_GROUND | RS_RENDER_PREVIEW |
+                              RS_RENDER_MOTION))
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: unsupported flags");
         if (d->width == 0 || d->height == 0 || d->width > 16384 || d->height > 16384)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: width/height must be 1..16384");
@@ -635,6 +647,8 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
         s->settings.lamps = !(flags & RS_RENDER_NO_LAMPS);
         s->settings.portals = !(flags & RS_RENDER_NO_PORTALS);
         s->settings.ground = (flags & RS_RENDER_GROUND) != 0;
+        s->settings.preview = (flags & RS_RENDER_PREVIEW) != 0;
+        s->settings.motion = (flags & RS_RENDER_MOTION) != 0;
         s->render_active = true;
         try {
             s->restart_render(rs_session::clock::now());
@@ -680,8 +694,11 @@ RS_API rs_status RS_CALL rs_look_set(rs_session* s, const rs_look_desc* d) {
         if (l.view != RS_VIEW_AGX && l.view != RS_VIEW_STANDARD)
             return fail(RS_ERR_INVALID_ARG, "rs_look_set: unknown view transform");
         const float vals[] = {l.exposure_ev, l.white_balance_k, l.contrast, l.saturation, l.grain, l.vignette,
-                              l.haze, l.haze_distance, l.haze_color[0], l.haze_color[1], l.haze_color[2], l.glare};
+                              l.haze, l.haze_distance, l.haze_color[0], l.haze_color[1], l.haze_color[2], l.glare, l.line_weight};
         if (!all_finite(std::begin(vals), std::end(vals))) return fail(RS_ERR_INVALID_ARG, "rs_look_set: non-finite value");
+        if (l.line_weight == 0) l.line_weight = 1;
+        if (l.line_weight < 0.25f || l.line_weight > 4)
+            return fail(RS_ERR_INVALID_ARG, "rs_look_set: line weight must be in [0.25, 4]");
         if (l.white_balance_k < 1000 || l.white_balance_k > 40000)
             return fail(RS_ERR_INVALID_ARG, "rs_look_set: white_balance_k must be in [1000, 40000]");
         if (!(l.contrast > 0) || l.saturation < 0)

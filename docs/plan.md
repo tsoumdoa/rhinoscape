@@ -1,14 +1,14 @@
 # Release plan
 
-**Current focus** — make the private Windows candidate dependable in a real
-Rhino project. The version number 0.1.0 identifies a build. It does not
-mean either public milestone has passed.
+**Current focus** — try the [new camera and line controls](photo.md#navigate-the-model)
+in private beta.3. The [navigation and section results](bench/2026-12-13-beta3.md)
+complement the [beta.2 recovery checks](bench/2026-12-13-beta2.md).
 
 | Milestone | Decision | Evidence |
 |---|---|---|
 | M0 feasibility | Passed on Rhino 8 and AMD | [Scope and exit criteria](m0.md) · [Two measured runs](bench/2026-12-12-m0.md) |
 | Private Windows candidate | Built and tested | [Diagram checks](v0.md) · [Photo, editing and package checks](bench/2026-12-12-photo.md) |
-| Public v0 | Open | Complete the distribution and diagram checks below |
+| Public v0 | Open | Resolve the remaining performance, print and distribution checks below |
 | Public v1 | Open | Meet the remaining platform targets and validate Photo preference |
 
 ## 1. Check the working session
@@ -24,32 +24,71 @@ of the repository.
 - [x] Repeat the 75-frame regression after the UI changes. All eight recovery
   comparisons passed. The slowest first preview took 5.42 s and the highest
   camera p95 was 580 ms. Locked-layer refusal left the material count unchanged.
-- [ ] Navigate during a locked export. Camera movement alone should leave
-  the export running. A geometry change must cancel safely. Disconnect and
-  reconnect with the same revision number and check for stale images.
-- [ ] At minimum window size and at high display scaling, use the keyboard
-  to change mode, lock the camera and export. Verify names, focus order,
-  status messages and the full selected layer path.
-- [ ] In Rhino, assign a material to a selection and to a layer, undo each
-  and reopen the file. Check texture scale in metres and millimetres.
-  Verify duplicate view poses, unsaved look edits and unreadable settings.
-- [ ] Repeat the M0 timing and recovery checks on a larger project. Record
-  cold and warm results separately, including any failed runs.
+- [x] Keep locked exports running during camera motion. Cancel on a geometry
+  change and preserve the previous destination. Check stale frame rejection
+  with a reused revision in native tests and recovery in live sessions.
+- [x] Walk in Free, change pitch and perspective field of view, then switch
+  back to the latest Rhino camera. Check exports from both views.
+- [x] Check keyboard mode changes, locking, export, focus, accessible names,
+  status and layer paths at minimum size and 200% scaling in Avalonia tests.
+- [x] Verify selection and layer assignment with undo in Rhino, save and
+  reopen a material fixture in metres and millimetres, and test duplicate
+  poses, unsaved look edits and unreadable settings.
 
-## 2. Clear public v0 distribution
+## 2. Verify GPU rendering and CPU fallback on Windows
 
-- [ ] Compare all four diagrams with a reference drawing at print size.
-  Check fine lines, coplanar boundaries, section cuts, alpha and shadows.
+- [x] The [0.1.0 candidate](bench/2026-12-12-photo.md) includes 15 AMD HIP
+  kernels. Live Rhino 8 previews used Cycles HIP and GPU denoising on the
+  Radeon 8060S (gfx1151). The other 14 targets still need hardware tests.
+- [x] Verify automatic device selection in the installed beta.2 app. All 456
+  files passed package verification. The 640 × 360, 8-sample Photo demo used HIP
+  and GPU denoising. A separate copy without `kernel_gfx1151.fatbin.zst`
+  reported the missing kernel and finished on CPU with CPU denoising.
+- [x] Check locked export, resync and recovery on HIP and forced CPU.
+  Compare the **Advanced** device and denoising values with the session
+  and surface the CPU fallback reason.
+- [x] Measure first launch and repeat opens on a 5,568-instance stress fixture
+  with matched camera edits, exports and recovery checks on HIP and CPU.
+- [x] Measure continuous Free navigation on projects with 630 unique meshes
+  and 355,540 triangles respectively. Reduce the motion preview workload
+  and check restoration of full resolution.
+- [ ] Recheck CPU p95 for individual synced edits with controlled cache states.
+  Investigate the intermittent exit on the earlier CPU build.
+
+## 3. Clear public v0 distribution
+
+- [x] Compare all four 3840 × 2160 diagrams with Rhino Pen and Shaded at
+  native resolution. Fix the reversed cut and check thin lines and seams.
+  Verify transparent sky and shadow switches in each demo mode.
+- [x] Fill closed mesh sections and preserve holes. Verify the wall and post
+  cuts on the house and test open edges and nested loops.
+- [ ] Review a physical proof, especially fine slats and section fills.
 - [ ] On a clean Windows account, install both packages, open the plugin
   through Yak, render without the source tree, upgrade and uninstall.
   Include a mismatched app/plugin pair and a missing GPU kernel.
+- [x] Include upstream AMD HIP, CLR, device library and LLVM notices. Check
+  the source index against the full configured inventory during packaging.
 - [ ] Resolve the [notices inventory](../notices/index.txt) questions on
   libheif in OpenImageIO, Cycles atomic headers and AMD device code.
   Confirm the project name, intended MIT licence and distribution terms.
+- [x] Add optional timestamped publisher signing and certificate checks for
+  the split MSI and Yak build. Reject missing credentials.
 - [ ] Sign the packages, validate signatures and repeat extraction, hashes,
   CPU and HIP smoke tests on the exact distribution files.
 
-## 3. Validate v1 Photo and platform support
+## 4. Expand GPU coverage and validate v1 Photo and platform support
+
+Track builds and hardware results in the [device matrix](devices.md). For
+each target, check live preview, PNG and EXR export, denoising and recovery.
+Confirm the active device so a CPU fallback cannot count as a GPU pass.
+
+- [ ] Test the remaining AMD HIP targets on matching hardware.
+- [ ] Build and package NVIDIA CUDA and OptiX kernels. Test both backends
+  and automatic fallback from OptiX to CUDA and then CPU.
+- [ ] Complete Intel oneAPI linking, package the runtime libraries and
+  notices, and verify rendering on an Intel GPU.
+- [ ] Build and test the macOS plugin, transport, Metal backend and signed
+  app on Apple Silicon. Verify Rhino 9 separately on each supported platform.
 
 - [ ] Obtain genuine Rhino Raytraced references with matching models,
   cameras and image sizes. Run the [masked comparison](bench/2026-12-12-photo.md#human-comparison-remains-open)
@@ -57,14 +96,11 @@ of the repository.
   requires reviewers to prefer Rhinoscape. Practice results do not count.
 - [ ] Check representative Rhino PBR and legacy materials, thin glass,
   mapped blocks, lighting presets and portals against project references.
-- [ ] Verify Rhino 9, other AMD architectures, NVIDIA and Intel on hardware.
-  Build and test the macOS plugin, transport, Metal backend and signed app
-  on Apple Silicon before advertising those targets.
 
 ## Deferred work
 
 Restore material drops on a rendered object only when the displayed camera,
 session and scene revision can be validated again in Rhino. Keep explicit
 selection and layer assignment available. Revisit vector edges, section
-caps, IES profiles and wireframe overrides after the release checks.
+fill styling, IES profiles and wireframe overrides after the release checks.
 See the [design](design-doc.md) for the longer-term scope.

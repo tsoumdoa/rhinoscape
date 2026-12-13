@@ -13,7 +13,8 @@ public sealed class CoreException(RsStatus status, string function, string messa
 
 public sealed record DeviceInfo(RsDeviceKind Kind, string Name, string Id, ulong MemoryBytes);
 
-public sealed record SessionInfo(RsBackendKind Backend, RsDeviceKind Device, string DeviceName, RsDenoiserDevice Denoiser);
+public sealed record SessionInfo(RsBackendKind Backend, RsDeviceKind Device, string DeviceName, RsDenoiserDevice Denoiser,
+                                 string? FallbackReason = null);
 
 public sealed record SessionOptions(
     RsBackendKind Backend = RsBackendKind.Auto,
@@ -28,7 +29,7 @@ public sealed record SessionOptions(
 /// reads are concurrency-safe in the core and, per core.h, must NOT be made under
 /// that lock (blocking calls wait for an in-flight frame callback). Every non-OK
 /// status becomes a <see cref="CoreException"/> carrying rs_last_error().
-/// Requires core API 0.5+ for document lights, materials and the look pipeline.
+/// Requires core API 0.6+ for adjustable line weight.
 /// The frame callback is a static UnmanagedCallersOnly function; the session is
 /// rooted with a GCHandle passed as the callback's user pointer until Dispose.
 /// <see cref="FrameAvailable"/> is raised on the core's render thread and must
@@ -52,8 +53,13 @@ public sealed unsafe class CoreSession : IDisposable
     /// <summary>Raised on the render thread whenever the core reports a new frame.</summary>
     public event Action<rs_frame_info>? FrameAvailable;
 
-    private CoreSession(nint handle)
+    private readonly RsDeviceKind _requestedDevice;
+    private string? _fallbackReason;
+    private bool _usedGpu;
+
+    private CoreSession(nint handle, RsDeviceKind requestedDevice)
     {
+        _requestedDevice = requestedDevice;
         _handle = handle;
         _self = GCHandle.Alloc(this, GCHandleType.Normal);
         Check(NativeMethods.rs_set_frame_callback(_handle, &OnFrame, (void*)GCHandle.ToIntPtr(_self)), "rs_set_frame_callback");
@@ -83,7 +89,7 @@ public sealed unsafe class CoreSession : IDisposable
     }
 
     /// <summary>Older cores silently ignore the new material, lighting and look fields.</summary>
-    public static readonly (int Major, int Minor) MinimumApi = (0, 5);
+    public static readonly (int Major, int Minor) MinimumApi = (0, 6);
 
     public static CoreSession Create(SessionOptions? options = null)
     {
@@ -102,7 +108,7 @@ public sealed unsafe class CoreSession : IDisposable
         nint handle;
         Check(NativeMethods.rs_session_create(&desc, &handle), "rs_session_create");
         if (handle == 0) throw new CoreException(RsStatus.Internal, "rs_session_create", "returned a null session");
-        try { return new CoreSession(handle); }
+        try { return new CoreSession(handle, options.Device); }
         catch { NativeMethods.rs_session_destroy(handle); throw; }
     }
 
@@ -114,8 +120,27 @@ public sealed unsafe class CoreSession : IDisposable
         {
             var info = rs_session_info.Create();
             Check(NativeMethods.rs_session_get_info(Handle, &info), "rs_session_get_info");
-            return new SessionInfo(info.backend, info.device, info.DeviceName, info.denoiser);
+            if (info.device != RsDeviceKind.Cpu) _usedGpu = true;
+            else if (info.backend == RsBackendKind.Cycles && _requestedDevice != RsDeviceKind.Cpu)
+                _fallbackReason ??= _usedGpu ? "GPU rendering stopped. Recovered on CPU."
+                    : DescribeCpuFallback(_requestedDevice);
+            return new SessionInfo(info.backend, info.device, info.DeviceName, info.denoiser,
+                info.device == RsDeviceKind.Cpu ? _fallbackReason : null);
         }
+    }
+
+    private static string DescribeCpuFallback(RsDeviceKind requested)
+    {
+        try
+        {
+            var gpus = GetDevices(RsBackendKind.Cycles).Where(d => d.Kind != RsDeviceKind.Cpu &&
+                (requested == RsDeviceKind.Auto || d.Kind == requested)).ToList();
+            if (gpus.Count == 0) return "No compatible GPU detected. Rendering on CPU.";
+            if (gpus.All(d => d.Name.Contains("no HIP kernel", StringComparison.OrdinalIgnoreCase)))
+                return $"Rendering on CPU. {string.Join(", ", gpus.Select(d => d.Name))}";
+        }
+        catch (CoreException) { /* Diagnostics must not block a working CPU session. */ }
+        return "GPU initialization unavailable. Rendering on CPU.";
     }
 
     /// <summary>The latest frame info reported by the callback (struct_size 0 before the first frame).</summary>
@@ -368,6 +393,39 @@ public sealed unsafe class CoreSession : IDisposable
                 return true;
             }
             throw new CoreException(RsStatus.FrameSize, "rs_frame_read_pass_into", "frame size kept changing during readback");
+        }
+        finally { _readers.ExitReadLock(); }
+    }
+
+    /// <summary>Queries the current display frame dimensions without copying pixels. False before the first frame.</summary>
+    public bool TryQueryDisplaySize(out uint width, out uint height)
+    {
+        _readers.EnterReadLock();
+        try { return QuerySize(out width, out height); }
+        finally { _readers.ExitReadLock(); }
+    }
+
+    /// <summary>
+    /// Reads the display frame directly into caller-owned memory (e.g. a locked WriteableBitmap)
+    /// without an intermediate managed buffer copy. Sets <paramref name="sizeChanged"/> when the
+    /// frame grew beyond <paramref name="capacityWidth"/> x <paramref name="capacityHeight"/>.
+    /// </summary>
+    public bool TryReadDisplayDirect(nint destination, int stride, uint capacityWidth, uint capacityHeight,
+                                     out rs_frame_info info, out bool sizeChanged)
+    {
+        _readers.EnterReadLock();
+        try
+        {
+            info = default;
+            sizeChanged = false;
+            var fi = rs_frame_info.Create();
+            var st = NativeMethods.rs_frame_read_display_into(Handle, (byte*)destination, (nuint)stride,
+                                                              capacityWidth, capacityHeight, &fi);
+            if (st == RsStatus.NotFound) return false;
+            if (st == RsStatus.FrameSize) { sizeChanged = true; return false; }
+            Check(st, "rs_frame_read_display_into");
+            info = fi;
+            return true;
         }
         finally { _readers.ExitReadLock(); }
     }

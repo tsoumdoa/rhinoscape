@@ -24,7 +24,8 @@ public sealed record LookData(
     float Haze = 0f,
     float HazeDistance = 0f,
     Rgb HazeColor = default,
-    float Glare = 0f)
+    float Glare = 0f,
+    float LineWeight = 1f)
 {
     public unsafe rs_look_desc ToNative()
     {
@@ -43,6 +44,7 @@ public sealed record LookData(
         d.haze_color[1] = HazeColor.G;
         d.haze_color[2] = HazeColor.B;
         d.glare = Glare;
+        d.line_weight = LineWeight;
         return d;
     }
 

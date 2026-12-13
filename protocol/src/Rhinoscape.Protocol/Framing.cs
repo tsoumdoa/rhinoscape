@@ -16,8 +16,12 @@ public readonly struct RawFrame
 /// </summary>
 public sealed class FrameReader
 {
+    private const int ReadBufferSize = 64 * 1024;
     private readonly Stream _stream;
     private readonly byte[] _header = new byte[MessageCodec.HeaderSize];
+    private readonly byte[] _buf = new byte[ReadBufferSize];
+    private int _pos;
+    private int _len;
 
     public FrameReader(Stream stream) { _stream = stream ?? throw new ArgumentNullException(nameof(stream)); }
 
@@ -38,14 +42,33 @@ public sealed class FrameReader
     }
 
     /// <summary>Reads until <paramref name="count"/> bytes or end of stream; returns bytes read.</summary>
-    private async Task<int> ReadAtLeastAsync(byte[] buf, int offset, int count, CancellationToken ct)
+    private async Task<int> ReadAtLeastAsync(byte[] dst, int offset, int count, CancellationToken ct)
     {
         int total = 0;
         while (total < count)
         {
-            int n = await _stream.ReadAsync(buf, offset + total, count - total, ct).ConfigureAwait(false);
-            if (n == 0) break;
-            total += n;
+            int avail = _len - _pos;
+            if (avail > 0)
+            {
+                int take = Math.Min(avail, count - total);
+                Buffer.BlockCopy(_buf, _pos, dst, offset + total, take);
+                _pos += take;
+                total += take;
+                continue;
+            }
+            int remaining = count - total;
+            if (remaining >= _buf.Length)
+            {
+                int n = await _stream.ReadAsync(dst, offset + total, remaining, ct).ConfigureAwait(false);
+                if (n == 0) break;
+                total += n;
+            }
+            else
+            {
+                _pos = 0;
+                _len = await _stream.ReadAsync(_buf, 0, _buf.Length, ct).ConfigureAwait(false);
+                if (_len == 0) break;
+            }
         }
         return total;
     }

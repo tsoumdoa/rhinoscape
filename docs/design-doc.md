@@ -20,8 +20,9 @@ verified work from targets for other hosts, GPUs and distribution.
 3. Change modes without rebuilding the model by hand. **Clay** studies mass
    and shadow. **Line** uses layer colours and projected edges. **Paper** adds
    texture. **Muted** softens the model's colours under overcast light.
-4. Navigate in Rhino. **Camera lock** holds the composition during model edits.
-   The standalone demo has its own orbit, pan and zoom controls.
+4. Use **Sync** to follow Rhino or **Free** to [walk or fly](photo.md#navigate-the-model)
+   in the renderer. **Camera lock** holds the composition during model edits.
+   Adjust pitch, perspective field of view and Line weight in **Look**.
 5. Use **Materials** to edit a Rhino selection or layer. Use **Advanced** for
    named-view settings, lighting options, layer ghosting, sample limits,
    preview scale and device information. The [workspace](photo.md#workspace)
@@ -37,7 +38,7 @@ verified work from targets for other hosts, GPUs and distribution.
 | Owner | Responsibilities |
 |---|---|
 | Rhino document | Geometry, instances, layer visibility, camera, sun, lights, material assignments and explicitly saved named-view settings |
-| Renderer session | Preview quality, camera lock, display mode, look, temporary glass override and export choices |
+| Renderer session | Preview quality, local camera, camera lock, movement speed, line weight, display mode, look, temporary glass override and export choices |
 | User | Choose when to apply a material, save or forget named-view settings and save the edited model in Rhino |
 
 Library assignments create or reuse a Rhino PBR material and use a Rhino
@@ -51,7 +52,8 @@ camera poses require manual recall.
 - The **RhinoCommon plugin** uses ChangeQueue outside a display mode. It
   translates geometry, instance transforms, camera and lights. Repeated
   blocks share meshes. The current section implementation handles one infinite
-  plane without caps, per-object filters or depth limits.
+  plane. Closed section loops within each mesh receive caps. Per-object
+  filters and depth limits remain unsupported.
 - The **protocol** carries control messages over a Windows named pipe and bulk
   mesh data through mapped files. The plugin serves one document session.
   A new session starts with a snapshot. Revision gaps request a replacement.
@@ -59,7 +61,7 @@ camera poses require manual recall.
 - The **Avalonia app** stages edits, applies the local look, shows progressive
   bitmaps and handles export. The plugin alone edits the document. The
   app and plugin are separate so the renderer can restart independently.
-- The **native core** exposes C API 0.5. It wraps a pinned Cycles build,
+- The **native core** exposes C API 0.6. It wraps a pinned Cycles build,
   Open Image Denoise and the look and diagram stages. HIP with BVH2 is
   the interactive default on the 8060S. The [project benchmark](bench/2026-12-12-rhino-project-blender.md)
   measured high HIP RT rebuild costs on many small objects. CPU fallback

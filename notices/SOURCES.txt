@@ -28,6 +28,10 @@ cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  native/embree/
 12dde7e20fd8439d0b17ad2eb33a5aeb2442f7f4f1ea52692a2401e75bb513ca  native/embree/third-party-programs-TBB.txt  <-  https://raw.githubusercontent.com/RenderKit/embree/v4.4.1/third-party-programs-TBB.txt
 9063626e7d3dfff306d6033d84b51adadbe459c7482f0296e92f597190ad33ea  native/embree/third-party-programs-DPCPP.txt  <-  https://raw.githubusercontent.com/RenderKit/embree/v4.4.1/third-party-programs-DPCPP.txt
 f6581550fc752baded435452f508bc75fa6e36c3cd9d6ee69e3752487533e7e0  native/embree/third-party-programs-oneAPI-DPCPP.txt  <-  https://raw.githubusercontent.com/RenderKit/embree/v4.4.1/third-party-programs-oneAPI-DPCPP.txt
+0c421a032ba7b3ce6cc1fa0282b5d33d4a2d646404c07b90b3b2c1bd073286d6  native/rocm-kernel/HIP-LICENSE.txt  <-  https://raw.githubusercontent.com/ROCm/HIP/rocm-6.4.0/LICENSE.txt
+0c421a032ba7b3ce6cc1fa0282b5d33d4a2d646404c07b90b3b2c1bd073286d6  native/rocm-kernel/CLR-LICENSE.txt  <-  https://raw.githubusercontent.com/ROCm/clr/rocm-6.4.0/LICENSE.txt
+a4e8e3ba6e9255928a29d3085f929de402e61413cb0c49276e16b558effa8a2a  native/rocm-kernel/Device-Libs-LICENSE.TXT  <-  https://raw.githubusercontent.com/ROCm/llvm-project/rocm-6.4.0/amd/device-libs/LICENSE.TXT
+8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee  native/rocm-kernel/LLVM-LICENSE.TXT  <-  https://raw.githubusercontent.com/ROCm/llvm-project/rocm-6.4.0/llvm/LICENSE.TXT
 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  native/oidn/LICENSE.txt  <-  https://raw.githubusercontent.com/RenderKit/oidn/v2.5.0/LICENSE.txt
 43905db59c86bc1de8cee0f24878d9a127c319d87c57f53f68d904043eefe98f  native/oidn/third-party-programs.txt  <-  https://raw.githubusercontent.com/RenderKit/oidn/v2.5.0/third-party-programs.txt
 1634857eb058dce5278c57a832b8974190785145f4be9acdbdb511f3a0c4091c  native/oidn/third-party-programs-oneTBB.txt  <-  https://raw.githubusercontent.com/RenderKit/oidn/v2.5.0/third-party-programs-oneTBB.txt

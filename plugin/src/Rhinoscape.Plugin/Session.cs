@@ -94,7 +94,7 @@ internal sealed class Session : IDisposable
             ?? throw new InvalidOperationException("No display attributes available.");
 
         var sw = Stopwatch.StartNew();
-        var store = new SceneStore(RhinoConvert.MetresPerUnit(doc));
+        var store = new SceneStore(RhinoConvert.MetresPerUnit(doc), SectionMeshing.Triangulate);
         var throttle = new FlushThrottle(minIntervalMs: 50, pollIntervalMs: 500);
         var queue = new RhinoscapeChangeQueue(_pluginId, DocSerial, new ViewInfo(view.ActiveViewport), attributes, store, throttle.MarkDirty);
         queue.CreateWorld(); // must run on the main thread (RhinoCycles does the same)

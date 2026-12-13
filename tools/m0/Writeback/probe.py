@@ -3,6 +3,7 @@
 import System, Rhino, os, traceback
 from Rhino.Geometry import Point3d as P, BoundingBox
 root = System.Environment.GetEnvironmentVariable("RS_PROBE_DIR")
+units = getattr(Rhino.UnitSystem, System.Environment.GetEnvironmentVariable("RS_PROBE_UNITS"))
 assert os.path.basename(root).startswith("rs-check-")
 def path(n):
     return os.path.join(root, n)
@@ -42,18 +43,21 @@ try:
     doc = Rhino.RhinoDoc.ActiveDoc
     if not os.path.exists(path("created")):
         assert not doc.Path and not list(doc.Objects)
+        doc.AdjustModelUnitSystem(units, False)
         plugin = System.Environment.GetEnvironmentVariable("RS_SMOKE_RHP")
         result, pid = Rhino.PlugIns.PlugIn.LoadPlugIn(plugin)
         loaded = Rhino.PlugIns.PlugIn.Find(pid)
         assert loaded and os.path.normcase(loaded.GetType().Assembly.Location) == os.path.normcase(plugin)
         a = Rhino.DocObjects.ObjectAttributes()
         a.Name = "ProbeBox"
-        doc.Objects.AddBrep(BoundingBox(P(0,0,0), P(1000,2000,3000)).ToBrep(), a)
+        scale = Rhino.RhinoMath.UnitScale(Rhino.UnitSystem.Meters, units)
+        doc.Objects.AddBrep(BoundingBox(P(0,0,0), P(scale,2*scale,3*scale)).ToBrep(), a)
         doc.NamedViews.Add("Probe", doc.Views.ActiveView.ActiveViewportID)
         save(doc, "setup")
         put("created", "ok")
     else:
         phase = "reopen" if os.path.exists(path("setup.ok")) else "setup"
+        assert doc.ModelUnitSystem == units
         assert os.path.normcase(doc.Path) == os.path.normcase(model(phase))
         if phase == "setup":
             obj = next(o for o in doc.Objects if o.Attributes.Name == "ProbeBox")

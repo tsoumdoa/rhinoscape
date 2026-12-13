@@ -143,6 +143,12 @@ public sealed class PipeConnection : IDisposable
     public bool Send(Message message)
     {
         var frame = MessageCodec.EncodeFrame(message);
+        return SendEncoded(frame);
+    }
+
+    /// <summary>Queues a pre-encoded frame without re-serialising it.</summary>
+    internal bool SendEncoded(byte[] frame)
+    {
         if (!IsConnected) return false;
         _queue.Enqueue(new QueueItem(frame, null));
         _signal.Release();

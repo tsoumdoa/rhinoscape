@@ -33,16 +33,17 @@ public sealed class SceneSender : IDisposable
 {
     private readonly object _lock = new();
     private readonly Action<Message> _send;
+    private readonly Action<Message, byte[]>? _sendEncoded;
     private readonly Action<SceneBatch> _fillSnapshot;
     private readonly SceneSenderOptions _options;
     private readonly MeshMapWriter _maps;
 
     // What the app holds (assuming it applies everything we sent).
-    private readonly HashSet<ulong> _definedMeshes = new();
-    private readonly Dictionary<ulong, ulong> _instanceMesh = new();
-    private readonly Dictionary<ulong, int> _meshRefs = new();
-    private readonly HashSet<uint> _sentMaterials = new();
-    private readonly HashSet<uint> _sentLayers = new();
+    private HashSet<ulong> _definedMeshes = new();
+    private Dictionary<ulong, ulong> _instanceMesh = new();
+    private Dictionary<ulong, int> _meshRefs = new();
+    private HashSet<uint> _sentMaterials = new();
+    private HashSet<uint> _sentLayers = new();
 
     // Coalesced, not yet sent. Each entry remembers the commit sequence that last wrote it.
     private readonly Dictionary<ulong, Pending<InstanceUpsert>> _pendingInstances = new();   // Value null = remove
@@ -71,9 +72,14 @@ public sealed class SceneSender : IDisposable
     /// <param name="send">Queues a message on the connection, in order.</param>
     /// <param name="fillSnapshot">Called (on a thread-pool thread) to write the full current scene into a snapshot batch. Do not call Commit in it.</param>
     public SceneSender(Guid sessionId, Action<Message> send, Action<SceneBatch> fillSnapshot, SceneSenderOptions? options = null)
+        : this(sessionId, send, sendEncoded: null, fillSnapshot, options) { }
+
+    internal SceneSender(Guid sessionId, Action<Message> send, Action<Message, byte[]>? sendEncoded,
+        Action<SceneBatch> fillSnapshot, SceneSenderOptions? options = null)
     {
         SessionId = sessionId;
         _send = send ?? throw new ArgumentNullException(nameof(send));
+        _sendEncoded = sendEncoded;
         _fillSnapshot = fillSnapshot ?? throw new ArgumentNullException(nameof(fillSnapshot));
         _options = options ?? new SceneSenderOptions();
         _maps = new MeshMapWriter(sessionId);
@@ -226,12 +232,17 @@ public sealed class SceneSender : IDisposable
         try { Faulted?.Invoke(reason, e); } catch (Exception he) { Log($"Faulted handler threw: {he}"); }
     }
 
-    /// <summary>Validates (encodes) every message, then sends them in order. Returns false (and faults) on failure.</summary>
+    /// <summary>Validates (encodes) every message once, then sends them in order. Returns false (and faults) on failure.</summary>
     private bool SendBatchLocked(List<Message> batch, string what)
     {
+        var encoded = _sendEncoded is not null ? new byte[batch.Count][] : null;
         try
         {
-            foreach (var m in batch) MessageCodec.EncodeFrame(m); // throws before anything is queued
+            for (int i = 0; i < batch.Count; i++)
+            {
+                var frame = MessageCodec.EncodeFrame(batch[i]); // throws before anything is queued
+                if (encoded is not null) encoded[i] = frame;
+            }
         }
         catch (Exception e)
         {
@@ -240,7 +251,14 @@ public sealed class SceneSender : IDisposable
         }
         try
         {
-            foreach (var m in batch) _send(m);
+            if (encoded is not null)
+            {
+                for (int i = 0; i < batch.Count; i++) _sendEncoded!(batch[i], encoded[i]);
+            }
+            else
+            {
+                foreach (var m in batch) _send(m);
+            }
         }
         catch (Exception e)
         {
@@ -400,15 +418,35 @@ public sealed class SceneSender : IDisposable
         try { defines = _maps.WriteMeshes(toDefine); }
         catch (Exception e) { ScheduleFault("delta mesh maps could not be written", e); return; }
 
-        // Build the whole batch against copies of the bookkeeping; commit them only once it is sent.
         ulong rev = _revision + 1;
+
+        // Fast path: camera / environment-only deltas do not touch meshes, instances,
+        // materials or layers — avoid cloning thousands of bookkeeping entries per tick.
+        if (defines.Count == 0 && _pendingInstances.Count == 0 && _pendingMaterials.Count == 0 && _pendingLayers.Count == 0)
+        {
+            var smallBatch = new List<Message>(4) { new DeltaBegin { Revision = rev } };
+            if (_pendingCamera?.Value is not null) smallBatch.Add(_pendingCamera.Value);
+            if (_pendingEnvironment?.Value is not null) smallBatch.Add(_pendingEnvironment.Value);
+            smallBatch.Add(new DeltaEnd { Revision = rev });
+            if (!SendBatchLocked(smallBatch, $"delta r{rev}")) return;
+            _revision = rev;
+            DeltasSent++;
+            ClearPendingLocked();
+            if (missingData) _ = SendSnapshotAsync("sender missing mesh buffers");
+            return;
+        }
+
+        // Build the whole batch against copies of the bookkeeping; commit them only once it is sent.
         var definedMeshes = new HashSet<ulong>(_definedMeshes);
         var instanceMesh = new Dictionary<ulong, ulong>(_instanceMesh);
         var meshRefs = new Dictionary<ulong, int>(_meshRefs);
         var sentMaterials = new HashSet<uint>(_sentMaterials);
         var sentLayers = new HashSet<uint>(_sentLayers);
 
-        var batch = new List<Message> { new DeltaBegin { Revision = rev } };
+        var batch = new List<Message>(defines.Count + _pendingInstances.Count + _pendingMaterials.Count + _pendingLayers.Count + 4)
+        {
+            new DeltaBegin { Revision = rev }
+        };
         foreach (var d in defines) { batch.Add(d); definedMeshes.Add(d.MeshId); }
         // Upserts before instances (instances may reference them); removes after.
         foreach (var kv in _pendingMaterials)
@@ -450,19 +488,15 @@ public sealed class SceneSender : IDisposable
         if (!SendBatchLocked(batch, $"delta r{rev}")) return;
 
         _revision = rev;
-        Swap(_definedMeshes, definedMeshes); Swap(_instanceMesh, instanceMesh); Swap(_meshRefs, meshRefs);
-        Swap(_sentMaterials, sentMaterials); Swap(_sentLayers, sentLayers);
+        _definedMeshes = definedMeshes;
+        _instanceMesh = instanceMesh;
+        _meshRefs = meshRefs;
+        _sentMaterials = sentMaterials;
+        _sentLayers = sentLayers;
         DeltasSent++;
         ClearPendingLocked();
 
         if (missingData) _ = SendSnapshotAsync("sender missing mesh buffers");
-    }
-
-    private static void Swap<T>(HashSet<T> target, HashSet<T> source) { target.Clear(); target.UnionWith(source); }
-    private static void Swap<TK, TV>(Dictionary<TK, TV> target, Dictionary<TK, TV> source) where TK : notnull
-    {
-        target.Clear();
-        foreach (var kv in source) target[kv.Key] = kv.Value;
     }
 
     private void AddRef(ulong meshId, int delta) => AddRef(_meshRefs, meshId, delta);

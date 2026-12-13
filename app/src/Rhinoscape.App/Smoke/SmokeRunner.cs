@@ -58,6 +58,7 @@ public static class SmokeRunner
             double createMs = tCreate.Elapsed.TotalMilliseconds;
             var info = session.GetInfo();
             Console.WriteLine($"smoke: session {info.Backend} on {info.Device} '{info.DeviceName}', denoise {info.Denoiser} (create {Ms(createMs)})");
+            if (info.FallbackReason != null) Console.WriteLine($"smoke: {info.FallbackReason}");
 
             const ulong revision = 1;
             var firstFrame = new TaskCompletionSource<(rs_frame_info Info, double Ms)>(TaskCreationOptions.RunContinuationsAsynchronously);

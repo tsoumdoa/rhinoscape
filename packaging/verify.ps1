@@ -28,6 +28,7 @@ param(
     [string]$WorkDir = (Join-Path ([IO.Path]::GetTempPath()) ("rhinoscape-verify\" + (Get-Date -Format 'yyyyMMdd-HHmmss'))),
     # WiX 5 wix.exe for ICE validation; build.ps1's cached copy by default.
     [string]$WixExe = (Join-Path ([IO.Path]::GetTempPath()) 'rhinoscape-tools\wix-5.0.2\wix.exe'),
+    [string]$ExpectedSigner,
     [switch]$SkipSmoke,
     [switch]$AllowNoHipKernel
 )
@@ -46,6 +47,16 @@ function Check([bool]$ok, [string]$what) {
     if ($ok) { Write-Host "  ok    $what" -ForegroundColor Green }
     else { Write-Host "  FAIL  $what" -ForegroundColor Red; $failures.Add($what) }
 }
+
+function Assert-PublisherSignature([string]$Path) {
+    if (!$ExpectedSigner) { return }
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
+        $signature.SignerCertificate.Thumbprint -ne $ExpectedSigner) {
+        throw "Expected a valid timestamped signature from the selected publisher on $Path"
+    }
+}
+Assert-PublisherSignature $Msi
 
 # ------------------------------------------------------------------ MSI tables
 Write-Host "==> MSI tables: $Msi" -ForegroundColor Cyan
@@ -148,6 +159,9 @@ $exe = @(Get-ChildItem $extract -Recurse -Filter 'Rhinoscape.App.exe' -ErrorActi
 Check ($exe.Count -eq 1) 'extracted Rhinoscape.App.exe'
 if ($exe.Count -ne 1) { throw "Verification aborted: $($failures -join '; ')" }
 $appDir = $exe[0].DirectoryName
+foreach ($file in 'Rhinoscape.App.exe','Rhinoscape.App.dll','Rhinoscape.Protocol.dll','rhinoscape_core.dll') {
+    Assert-PublisherSignature (Join-Path $appDir $file)
+}
 $adminRel = [IO.Path]::GetRelativePath($extract, $appDir)
 Check ($adminRel -like '*\Programs\rhinoscape') "admin layout ends in Programs\rhinoscape ($adminRel)"
 $extracted = @(Get-ChildItem $appDir -Recurse -File)
@@ -193,6 +207,7 @@ Check ($ver -eq $props['ProductVersion']) "manifest version $ver matches the MSI
 Check ((Split-Path $Yak -Leaf) -match "^rhinoscape-$([regex]::Escape($ver))-rh8_\d+-win\.yak$") "file name $(Split-Path $Yak -Leaf) targets Rhino 8 on Windows"
 foreach ($tfm in 'net48', 'net7.0') {
     foreach ($n in 'Rhinoscape.rhp', 'Rhinoscape.Plugin.Core.dll', 'Rhinoscape.Protocol.dll') {
+        Assert-PublisherSignature (Join-Path $yakDir "$tfm\$n")
         Check (Test-Path (Join-Path $yakDir "$tfm\$n")) "$tfm\$n"
     }
 }

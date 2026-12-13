@@ -21,6 +21,7 @@
 #include "cycles_backend.h"
 #include "cycles_materials.h"
 #include "cycles_devices.h"
+#include "parallel.h"
 
 #include "device/device.h"
 // Include order matters: scene/background.h declares NODE_SOCKET_API(Shader *, shader)
@@ -155,6 +156,38 @@ bool same(const Material& a, const Material& b) { return a == b; }
 bool same(const Environment& a, const Environment& b) {
     return a == b;
 }
+bool same_f3(const ccl::float3& a, const ccl::float3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+bool same_f4(const ccl::float4& a, const ccl::float4& b) {
+    return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
+}
+bool same_tfm(const ccl::Transform& a, const ccl::Transform& b) {
+    return same_f4(a.x, b.x) && same_f4(a.y, b.y) && same_f4(a.z, b.z);
+}
+
+enum PassBits : uint32_t {
+    kPassBitPosition = 1u << 0,
+    kPassBitNormal = 1u << 1,
+    kPassBitObjectId = 1u << 2,
+    kPassBitAo = 1u << 3,
+    kPassBitAlbedo = 1u << 4,
+    kPassMaskAll = kPassBitPosition | kPassBitNormal | kPassBitObjectId | kPassBitAo | kPassBitAlbedo,
+};
+
+uint32_t desired_pass_mask(const RenderSettings& st) {
+    if (!st.preview && !st.motion) return kPassMaskAll;
+    switch (st.mode) {
+    case RS_MODE_CLAY:
+    case RS_MODE_PAPER:
+        return kPassBitPosition | kPassBitNormal | kPassBitObjectId | kPassBitAo;
+    case RS_MODE_LINE:
+        return kPassBitPosition | kPassBitObjectId | kPassBitAo | kPassBitAlbedo;
+    default: // PHOTO, MUTED
+        // Motion only needs the display colour pass; settled preview keeps depth
+        // (position + object_id) for aerial haze and geometry hit probes while
+        // skipping unused AO ray tracing, normal and albedo passes.
+        return st.motion ? 0u : (kPassBitPosition | kPassBitObjectId);
+    }
+}
 
 // Row-major 4x4 (column vectors) -> Cycles 3x4 affine. Returns false if not finite.
 bool to_transform(const std::array<double, 16>& m, ccl::Transform& t) {
@@ -271,7 +304,7 @@ public:
         std::lock_guard<std::mutex> lock(pending_mutex_);
         pending_settings_ = settings;
     }
-    void start(std::function<void(const FrameBuffers&)> on_frame) override;
+    void start(std::function<void(FrameBuffers&, bool)> on_frame) override;
     void cancel() override;
     std::string render_error() const override {
         std::lock_guard<std::mutex> lock(state_mutex_);
@@ -295,13 +328,14 @@ private:
     bool create_session(std::string* error);
     bool warm_up(std::string* error, bool* denoised);
     void recover_device();
-    void start_render(std::function<void(const FrameBuffers&)> on_frame);
+    void start_render(std::function<void(FrameBuffers&, bool)> on_frame);
     void publish_frame(const ccl::OutputDriver::Tile& tile);
     void fail_render(const std::string& message); // session thread
     void on_progress_update(ccl::Progress* progress);
 
     void create_static_nodes();
     void sync(const SceneSnapshot& scene, const RenderSettings& st, bool geo, bool mat, bool env);
+    void sync_passes(uint32_t mask);
     void sync_camera(const Camera& c, uint32_t w, uint32_t h);
     void sync_environment(const Environment& e, ModeClass mode);
     void sync_room(const SceneSnapshot& scene, const RenderSettings& st);
@@ -341,11 +375,12 @@ private:
     // ---- publishing (Cycles session thread, gated)
     std::mutex publish_mutex_;
     bool accepting_ = false;
-    std::function<void(const FrameBuffers&)> on_frame_;
+    std::function<void(FrameBuffers&, bool)> on_frame_;
     int last_published_samples_ = -1;
     bool last_published_denoised_ = false;
     uint32_t frame_w_ = 0, frame_h_ = 0;
     bool frame_denoise_ = false; // denoising requested for this render
+    uint32_t frame_pass_mask_ = kPassMaskAll;
     ccl::Transform cam_tfm_{};
     bool cam_ortho_ = false;
     std::vector<uint32_t> publish_pass_index_; // object pass id - 1 -> object_index
@@ -358,14 +393,34 @@ private:
     ModeClass synced_mode_ = ModeClass::Photo;
     bool synced_shadows_ = true, synced_transparent_ = false;
     float synced_ao_ = -1;
+    uint32_t synced_pass_mask_ = kPassMaskAll;
     Environment synced_env_;
     RenderSettings room_settings_;
+    struct PortalSpec {
+        std::array<float, 3> p, x, z;
+        float w, h;
+        bool operator==(const PortalSpec&) const = default;
+    };
+    struct RoomState {
+        bool active = false;
+        bool shadows = true;
+        std::vector<Lamp> lamps;
+        std::vector<PortalSpec> portals;
+        bool has_ground = false;
+        std::array<float, 4> ground_xyzw{}; // cx, cy, z, r
+        bool ground_catcher = false;
+        bool operator==(const RoomState&) const = default;
+    };
+    RoomState synced_room_;
+    ccl::Object* ground_object_ = nullptr;
     uint32_t portal_count_ = 0;
     bool visible_ground_ = false;
     std::set<ccl::Object*> room_objects_;
     std::set<ccl::Geometry*> room_geometry_;
     ccl::Shader* ghost_shader_ = nullptr;
     std::vector<uint32_t> pass_index_; // built by sync_objects
+    std::unordered_map<uint32_t, int> pass_id_of_;
+    bool pass_index_dirty_ = true;
     ccl::Shader* default_material_ = nullptr; // unknown material ids
     ccl::Shader* clay_shader_ = nullptr;
     ccl::Shader* line_shader_ = nullptr;
@@ -389,7 +444,17 @@ private:
         ccl::Mesh* mesh;
     };
     std::unordered_map<MeshKey, MeshEntry, MeshKeyHash> meshes_;
-    std::vector<ccl::Object*> objects_;
+    struct ObjectEntry {
+        ccl::Object* object = nullptr;
+        ccl::Mesh* mesh = nullptr;
+        ccl::Transform tfm{};
+        ccl::float3 color{};
+        int pass_id = 0;
+        uint32_t visibility = 0;
+        uint64_t seen_gen = 0;
+    };
+    std::unordered_map<uint64_t, ObjectEntry> objects_;
+    uint64_t object_gen_ = 0;
 
     friend class RsOutputDriver;
 };
@@ -468,14 +533,20 @@ bool CyclesBackend::create_session(std::string* error) {
     // A fresh session has none of our nodes; forget the previous translation.
     synced_once_ = false;
     synced_ao_ = -1;
+    synced_pass_mask_ = kPassMaskAll;
     pass_index_.clear();
+    pass_id_of_.clear();
+    pass_index_dirty_ = true;
     material_shaders_.clear();
     closed_cache_.clear();
     meshes_.clear();
     objects_.clear();
+    object_gen_ = 0;
     default_material_ = clay_shader_ = line_shader_ = background_shader_ = sun_shader_ = nullptr;
     sun_ = nullptr;
     sun_object_ = nullptr;
+    synced_room_ = {};
+    ground_object_ = nullptr;
     room_objects_.clear();
     room_geometry_.clear();
     ghost_shader_ = nullptr;
@@ -542,7 +613,7 @@ bool CyclesBackend::warm_up(std::string* error, bool* denoised) {
         pending_settings_.mode = RS_MODE_CLAY;
         pending_geometry_dirty_ = pending_materials_dirty_ = pending_environment_dirty_ = true;
     }
-    start_render([](const FrameBuffers&) {});
+    start_render([](FrameBuffers&, bool) {});
     const auto deadline = clock_t_::now() + std::chrono::seconds(180);
     {
         std::unique_lock<std::mutex> lock(state_mutex_);
@@ -612,7 +683,7 @@ void CyclesBackend::cancel() {
     running_ = false;
 }
 
-void CyclesBackend::start(std::function<void(const FrameBuffers&)> on_frame) {
+void CyclesBackend::start(std::function<void(FrameBuffers&, bool)> on_frame) {
     cancel();
     bool failed;
     {
@@ -624,7 +695,7 @@ void CyclesBackend::start(std::function<void(const FrameBuffers&)> on_frame) {
     start_render(std::move(on_frame));
 }
 
-void CyclesBackend::start_render(std::function<void(const FrameBuffers&)> on_frame) {
+void CyclesBackend::start_render(std::function<void(FrameBuffers&, bool)> on_frame) {
     cancel();
     const auto t0 = clock_t_::now();
     std::shared_ptr<const SceneSnapshot> scene;
@@ -677,8 +748,12 @@ void CyclesBackend::start_render(std::function<void(const FrameBuffers&)> on_fra
         frame_w_ = W;
         frame_h_ = H;
         frame_denoise_ = denoise_request_ != RS_DENOISE_OFF;
-        publish_pass_index_ = pass_index_;
-        if (visible_ground_) publish_pass_index_.push_back(0);
+        frame_pass_mask_ = synced_pass_mask_;
+        if (pass_index_dirty_) {
+            publish_pass_index_ = pass_index_;
+            if (visible_ground_) publish_pass_index_.push_back(0);
+            pass_index_dirty_ = false;
+        }
     }
     session_->progress.reset();
     session_->reset(sp, bp);
@@ -745,92 +820,170 @@ void CyclesBackend::publish_frame(const ccl::OutputDriver::Tile& tile) {
     if (tile.offset.x != 0 || tile.offset.y != 0 || uint32_t(tile.size.x) != W || uint32_t(tile.size.y) != H)
         return; // a stale tile from before a reset, or a partial tile (auto-tiling is off)
     const size_t n = size_t(W) * H;
+    const uint32_t mask = frame_pass_mask_;
     FrameBuffers& fb = fb_;
     fb.width = W;
     fb.height = H;
     fb.samples = uint32_t(samples);
     fb.denoised = denoised;
     fb.color.resize(n * 4);
-    fb.albedo.resize(n * 4);
-    fb.normal.resize(n * 4);
-    fb.depth.resize(n);
-    fb.ao.resize(n);
-    fb.object_id.resize(n);
     tmp_.resize(n * 4);
 
     // Cycles buffers are bottom row first; FrameBuffers are top row first.
     auto src_row = [&](uint32_t y) { return size_t(H - 1 - y) * W; };
     auto read = [&](const char* name, int ch) { return tile.get_pass_pixels(name, ch, tmp_.data()); };
+    const float* tmp = tmp_.data();
 
     if (!read(denoised ? kPassDenoised : kPassCombined, 4)) return;
-    for (uint32_t y = 0; y < H; ++y)
-        std::memcpy(&fb.color[size_t(y) * W * 4], &tmp_[src_row(y) * 4], size_t(W) * 4 * sizeof(float));
+    parallel_for(H, [&](uint32_t y) {
+        std::memcpy(&fb.color[size_t(y) * W * 4], &tmp[src_row(y) * 4], size_t(W) * 4 * sizeof(float));
+    }, 0, 32);
 
     // Object id first: it marks background pixels for the other passes.
     // Pass ids are compact (1..N, exact in float); map them back to object_index.
-    const std::vector<uint32_t>& index_of = publish_pass_index_;
-    if (read(kPassObjectId, 1)) {
-        for (uint32_t y = 0; y < H; ++y)
-            for (uint32_t x = 0; x < W; ++x) {
-                const float v = tmp_[src_row(y) + x];
-                const long k = v >= 0.5f ? std::lround(v) : 0;
-                fb.object_id[size_t(y) * W + x] =
-                    (k >= 1 && size_t(k) <= index_of.size()) ? float(index_of[size_t(k) - 1]) : -1.0f;
-            }
+    float* oid_out = nullptr;
+    if (mask & kPassBitObjectId) {
+        fb.object_id.resize(n);
+        oid_out = fb.object_id.data();
+        const std::vector<uint32_t>& index_of = publish_pass_index_;
+        const size_t id_count = index_of.size();
+        const uint32_t* id_lut = index_of.data();
+        if (read(kPassObjectId, 1)) {
+            parallel_for(H, [&](uint32_t y) {
+                const float* src = tmp + src_row(y);
+                float* dst = oid_out + size_t(y) * W;
+                for (uint32_t x = 0; x < W; ++x) {
+                    const float v = src[x];
+                    const size_t k = v >= 0.5f ? size_t(v + 0.5f) : 0u;
+                    dst[x] = (k >= 1u && k <= id_count) ? float(id_lut[k - 1u]) : -1.0f;
+                }
+            }, 0, 32);
+        } else {
+            std::fill(fb.object_id.begin(), fb.object_id.end(), -1.0f);
+        }
     } else {
-        std::fill(fb.object_id.begin(), fb.object_id.end(), -1.0f);
+        fb.object_id.clear();
     }
-    auto bg = [&](size_t i) { return fb.object_id[i] < 0; };
 
-    if (read(kPassPosition, 3)) {
-        const ccl::float3 eye = ccl::make_float3(cam_tfm_.x.w, cam_tfm_.y.w, cam_tfm_.z.w);
-        const ccl::float3 fwd = ccl::make_float3(cam_tfm_.x.z, cam_tfm_.y.z, cam_tfm_.z.z);
-        for (uint32_t y = 0; y < H; ++y)
-            for (uint32_t x = 0; x < W; ++x) {
-                const size_t i = size_t(y) * W + x;
-                const float* p = &tmp_[(src_row(y) + x) * 3];
-                const ccl::float3 d = ccl::make_float3(p[0], p[1], p[2]) - eye;
-                fb.depth[i] = bg(i) ? INFINITY : (cam_ortho_ ? std::fabs(ccl::dot(d, fwd)) : ccl::len(d));
-            }
+    if (mask & kPassBitPosition) {
+        fb.depth.resize(n);
+        if (read(kPassPosition, 3)) {
+            const ccl::float3 eye = ccl::make_float3(cam_tfm_.x.w, cam_tfm_.y.w, cam_tfm_.z.w);
+            const ccl::float3 fwd = ccl::make_float3(cam_tfm_.x.z, cam_tfm_.y.z, cam_tfm_.z.z);
+            const bool ortho = cam_ortho_;
+            float* depth_out = fb.depth.data();
+            parallel_for(H, [&](uint32_t y) {
+                const size_t row = size_t(y) * W;
+                const float* src = tmp + src_row(y) * 3;
+                const float* oid = oid_out ? oid_out + row : nullptr;
+                float* dst = depth_out + row;
+                for (uint32_t x = 0; x < W; ++x) {
+                    if (oid && oid[x] < 0.0f) {
+                        dst[x] = INFINITY;
+                        continue;
+                    }
+                    const float* p = src + size_t(x) * 3;
+                    const ccl::float3 d = ccl::make_float3(p[0], p[1], p[2]) - eye;
+                    dst[x] = ortho ? std::fabs(ccl::dot(d, fwd)) : ccl::len(d);
+                }
+            }, 0, 32);
+        } else {
+            std::fill(fb.depth.begin(), fb.depth.end(), INFINITY);
+        }
     } else {
-        std::fill(fb.depth.begin(), fb.depth.end(), INFINITY);
+        fb.depth.clear();
     }
-    if (read(kPassNormal, 3)) {
-        for (uint32_t y = 0; y < H; ++y)
-            for (uint32_t x = 0; x < W; ++x) {
-                const size_t i = size_t(y) * W + x;
-                const float* p = &tmp_[(src_row(y) + x) * 3];
-                const float l = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
-                float* o = &fb.normal[i * 4];
-                if (bg(i) || !(l > 1e-12f)) o[0] = o[1] = o[2] = 0;
-                else o[0] = p[0] / l, o[1] = p[1] / l, o[2] = p[2] / l;
-                o[3] = 1;
-            }
+
+    if (mask & kPassBitNormal) {
+        fb.normal.resize(n * 4);
+        float* norm_out = fb.normal.data();
+        if (read(kPassNormal, 3)) {
+            parallel_for(H, [&](uint32_t y) {
+                const size_t row = size_t(y) * W;
+                const float* src = tmp + src_row(y) * 3;
+                const float* oid = oid_out ? oid_out + row : nullptr;
+                float* dst = norm_out + row * 4;
+                for (uint32_t x = 0; x < W; ++x) {
+                    float* o = dst + size_t(x) * 4;
+                    if (oid && oid[x] < 0.0f) {
+                        o[0] = o[1] = o[2] = 0.0f;
+                        o[3] = 1.0f;
+                        continue;
+                    }
+                    const float* p = src + size_t(x) * 3;
+                    const float l2 = p[0] * p[0] + p[1] * p[1] + p[2] * p[2];
+                    if (!(l2 > 1e-24f)) {
+                        o[0] = o[1] = o[2] = 0.0f;
+                    } else {
+                        const float inv_l = 1.0f / std::sqrt(l2);
+                        o[0] = p[0] * inv_l;
+                        o[1] = p[1] * inv_l;
+                        o[2] = p[2] * inv_l;
+                    }
+                    o[3] = 1.0f;
+                }
+            }, 0, 32);
+        } else {
+            for (size_t i = 0; i < n; ++i)
+                norm_out[i * 4] = norm_out[i * 4 + 1] = norm_out[i * 4 + 2] = 0, norm_out[i * 4 + 3] = 1;
+        }
     } else {
-        for (size_t i = 0; i < n; ++i) fb.normal[i * 4] = fb.normal[i * 4 + 1] = fb.normal[i * 4 + 2] = 0, fb.normal[i * 4 + 3] = 1;
+        fb.normal.clear();
     }
-    if (read(kAovAlbedo, 4)) {
-        for (uint32_t y = 0; y < H; ++y)
-            for (uint32_t x = 0; x < W; ++x) {
-                const size_t i = size_t(y) * W + x;
-                const float* p = &tmp_[(src_row(y) + x) * 4];
-                float* o = &fb.albedo[i * 4];
-                if (bg(i)) o[0] = o[1] = o[2] = 0;
-                else o[0] = p[0], o[1] = p[1], o[2] = p[2];
-                o[3] = 1;
-            }
+
+    if (mask & kPassBitAlbedo) {
+        fb.albedo.resize(n * 4);
+        float* alb_out = fb.albedo.data();
+        if (read(kAovAlbedo, 4)) {
+            parallel_for(H, [&](uint32_t y) {
+                const size_t row = size_t(y) * W;
+                const float* src = tmp + src_row(y) * 4;
+                const float* oid = oid_out ? oid_out + row : nullptr;
+                float* dst = alb_out + row * 4;
+                for (uint32_t x = 0; x < W; ++x) {
+                    float* o = dst + size_t(x) * 4;
+                    if (oid && oid[x] < 0.0f) {
+                        o[0] = o[1] = o[2] = 0.0f;
+                    } else {
+                        const float* p = src + size_t(x) * 4;
+                        o[0] = p[0];
+                        o[1] = p[1];
+                        o[2] = p[2];
+                    }
+                    o[3] = 1.0f;
+                }
+            }, 0, 32);
+        } else {
+            for (size_t i = 0; i < n; ++i)
+                alb_out[i * 4] = alb_out[i * 4 + 1] = alb_out[i * 4 + 2] = 0, alb_out[i * 4 + 3] = 1;
+        }
     } else {
-        for (size_t i = 0; i < n; ++i) fb.albedo[i * 4] = fb.albedo[i * 4 + 1] = fb.albedo[i * 4 + 2] = 0, fb.albedo[i * 4 + 3] = 1;
+        fb.albedo.clear();
     }
-    if (read(kPassAo, 3)) {
-        for (uint32_t y = 0; y < H; ++y)
-            for (uint32_t x = 0; x < W; ++x) {
-                const size_t i = size_t(y) * W + x;
-                const float* p = &tmp_[(src_row(y) + x) * 3];
-                fb.ao[i] = bg(i) ? 1.0f : std::clamp((p[0] + p[1] + p[2]) * (1.0f / 3.0f), 0.0f, 1.0f);
-            }
+
+    if (mask & kPassBitAo) {
+        fb.ao.resize(n);
+        if (read(kPassAo, 3)) {
+            float* ao_out = fb.ao.data();
+            parallel_for(H, [&](uint32_t y) {
+                const size_t row = size_t(y) * W;
+                const float* src = tmp + src_row(y) * 3;
+                const float* oid = oid_out ? oid_out + row : nullptr;
+                float* dst = ao_out + row;
+                for (uint32_t x = 0; x < W; ++x) {
+                    if (oid && oid[x] < 0.0f) {
+                        dst[x] = 1.0f;
+                        continue;
+                    }
+                    const float* p = src + size_t(x) * 3;
+                    dst[x] = std::clamp((p[0] + p[1] + p[2]) * (1.0f / 3.0f), 0.0f, 1.0f);
+                }
+            }, 0, 32);
+        } else {
+            std::fill(fb.ao.begin(), fb.ao.end(), 1.0f);
+        }
     } else {
-        std::fill(fb.ao.begin(), fb.ao.end(), 1.0f);
+        fb.ao.clear();
     }
 
     last_published_samples_ = samples;
@@ -839,7 +992,7 @@ void CyclesBackend::publish_frame(const ccl::OutputDriver::Tile& tile) {
         std::lock_guard<std::mutex> state_lock(state_mutex_);
         saw_denoised_ = true;
     }
-    on_frame_(fb); // exceptions (e.g. out of memory) fail the render, see publish()
+    on_frame_(fb, true); // zero-copy swap with session; exceptions fail the render, see publish()
 }
 
 // ---- scene translation -----------------------------------------------------
@@ -978,22 +1131,63 @@ void CyclesBackend::create_static_nodes() {
     }
 }
 
+void CyclesBackend::sync_passes(uint32_t mask) {
+    if (mask == synced_pass_mask_) return;
+    ccl::Scene* scene = session_->scene.get();
+    std::set<ccl::Pass*> dead;
+    for (ccl::Pass* p : scene->passes) {
+        const ccl::ustring name = p->get_name();
+        if (name == kPassPosition || name == kPassNormal || name == kPassObjectId || name == kPassAo ||
+            name == kAovAlbedo)
+            dead.insert(p);
+    }
+    if (!dead.empty()) scene->delete_nodes(dead);
+    auto add_pass = [&](ccl::PassType type, const char* name) {
+        ccl::Pass* p = scene->create_node<ccl::Pass>();
+        p->set_type(type);
+        p->set_name(ccl::ustring(name));
+        p->set_mode(ccl::PassMode::NOISY);
+    };
+    if (mask & kPassBitPosition) add_pass(ccl::PASS_POSITION, kPassPosition);
+    if (mask & kPassBitNormal) add_pass(ccl::PASS_NORMAL, kPassNormal);
+    if (mask & kPassBitObjectId) add_pass(ccl::PASS_OBJECT_ID, kPassObjectId);
+    if (mask & kPassBitAo) add_pass(ccl::PASS_AO, kPassAo);
+    if (mask & kPassBitAlbedo) add_pass(ccl::PASS_AOV_COLOR, kAovAlbedo);
+    synced_pass_mask_ = mask;
+}
+
 void CyclesBackend::sync_integrator(ModeClass mode, const RenderSettings& st) {
     ccl::Integrator* it = session_->scene->integrator;
     switch (mode) {
     case ModeClass::Photo:
-        it->set_max_bounce(8);
-        it->set_max_diffuse_bounce(4);
-        it->set_max_glossy_bounce(4);
-        it->set_max_transmission_bounce(8);
-        it->set_transparent_max_bounce(8);
+        if (st.motion) {
+            it->set_max_bounce(4);
+            it->set_max_diffuse_bounce(2);
+            it->set_max_glossy_bounce(2);
+            it->set_max_transmission_bounce(4);
+            it->set_transparent_max_bounce(6);
+        } else {
+            it->set_max_bounce(8);
+            it->set_max_diffuse_bounce(4);
+            it->set_max_glossy_bounce(4);
+            it->set_max_transmission_bounce(8);
+            it->set_transparent_max_bounce(8);
+        }
         break;
     case ModeClass::Clay:
-        it->set_max_bounce(4);
-        it->set_max_diffuse_bounce(3);
-        it->set_max_glossy_bounce(2);
-        it->set_max_transmission_bounce(2);
-        it->set_transparent_max_bounce(4);
+        if (st.motion) {
+            it->set_max_bounce(2);
+            it->set_max_diffuse_bounce(2);
+            it->set_max_glossy_bounce(1);
+            it->set_max_transmission_bounce(2);
+            it->set_transparent_max_bounce(4);
+        } else {
+            it->set_max_bounce(4);
+            it->set_max_diffuse_bounce(3);
+            it->set_max_glossy_bounce(2);
+            it->set_max_transmission_bounce(2);
+            it->set_transparent_max_bounce(4);
+        }
         break;
     case ModeClass::Line: // unlit emission; only the AO node traces extra rays
         it->set_max_bounce(0);
@@ -1020,9 +1214,10 @@ void CyclesBackend::sync_integrator(ModeClass mode, const RenderSettings& st) {
         it->set_denoise_use_gpu(denoise_request_ != RS_DENOISE_CPU);
         it->set_denoise_start_sample(1);
         it->set_denoiser_passes(ccl::DENOISER_PASS_ALBEDO | ccl::DENOISER_PASS_NORMAL);
-        // docs/m0.md: preview denoise uses prefilter FAST, quality BALANCED.
-        it->set_denoiser_prefilter(ccl::DENOISER_PREFILTER_FAST);
-        it->set_denoiser_quality(ccl::DENOISER_QUALITY_BALANCED);
+        // docs/m0.md: settled previews use prefilter FAST, quality BALANCED.
+        // Continuous camera motion uses fast OIDN for lower frame latency.
+        it->set_denoiser_prefilter(st.motion ? ccl::DENOISER_PREFILTER_NONE : ccl::DENOISER_PREFILTER_FAST);
+        it->set_denoiser_quality(st.motion ? ccl::DENOISER_QUALITY_FAST : ccl::DENOISER_QUALITY_BALANCED);
     }
 }
 
@@ -1227,13 +1422,10 @@ ccl::Mesh* CyclesBackend::build_mesh(const Mesh& src, ccl::Shader* shader) {
 
 void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, bool shadows) {
     ccl::Scene* cs = session_->scene.get();
-    if (!objects_.empty()) {
-        cs->delete_nodes(std::set<ccl::Object*>(objects_.begin(), objects_.end()));
-        objects_.clear();
-    }
     struct Item {
         uint64_t id;
         const Instance* inst;
+        const Layer* layer;
         std::shared_ptr<const Mesh> mesh;
     };
     std::vector<Item> visible;
@@ -1241,21 +1433,28 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, boo
     for (const auto& [id, inst] : scene.instances) {
         if (!inst.visible) continue;
         auto lit = scene.layers.find(inst.layer_id);
-        if (lit != scene.layers.end() && !lit->second.visible) continue;
+        const Layer* layer = lit != scene.layers.end() ? &lit->second : nullptr;
+        if (layer && !layer->visible) continue;
         auto mit = scene.meshes.find(inst.mesh_id);
         if (mit == scene.meshes.end() || !mit->second || mit->second->indices.empty()) continue;
-        visible.push_back({id, &inst, mit->second});
+        visible.push_back({id, &inst, layer, mit->second});
     }
     std::sort(visible.begin(), visible.end(), [](const Item& a, const Item& b) { return a.id < b.id; });
 
     std::unordered_map<MeshKey, MeshEntry, MeshKeyHash> next;
+    next.reserve(meshes_.size());
     uint32_t built = 0;
-    // Object-id pass: Cycles stores pass_id (an int) in a float pass. Use
-    // compact ids 1..N (0 = background; exact in float up to 2^24 distinct
-    // objects) and map them back to the uint32 object_index at readback.
-    pass_index_.clear();
-    std::unordered_map<uint32_t, int> pass_id_of;
+    // Object-id pass: Cycles stores pass_id (an int) in a float pass. Keep
+    // pass_id assignments stable across edits so untouched objects stay clean;
+    // compact only after large removals.
+    if (pass_index_.size() > visible.size() * 2 + 256) {
+        pass_index_.clear();
+        pass_id_of_.clear();
+        pass_index_dirty_ = true;
+    }
+    const uint64_t gen = ++object_gen_;
     objects_.reserve(visible.size());
+    bool any_geometry_swapped = false;
     for (const Item& it : visible) {
         ccl::Shader* shader = default_material_;
         if (mode == ModeClass::Clay) shader = clay_shader_;
@@ -1269,8 +1468,7 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, boo
                 shader = ms->second.thin;
             }
         }
-        const auto layer = scene.layers.find(it.inst->layer_id);
-        if (layer != scene.layers.end() && layer->second.ghost && mode != ModeClass::Line)
+        if (it.layer && it.layer->ghost && mode != ModeClass::Line)
             shader = ghost_shader_;
         const MeshKey key{it.mesh.get(), shader};
         ccl::Mesh* mesh = nullptr;
@@ -1288,20 +1486,72 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, boo
         }
         ccl::Transform tfm;
         if (!to_transform(it.inst->transform, tfm)) continue;
-        ccl::Object* ob = cs->create_node<ccl::Object>();
-        ob->set_geometry(mesh);
-        ob->set_tfm(tfm);
-        auto [pid, added] = pass_id_of.try_emplace(it.inst->object_index, int(pass_index_.size()) + 1);
-        if (added) pass_index_.push_back(it.inst->object_index);
-        ob->set_pass_id(pid->second);
-        auto lit = scene.layers.find(it.inst->layer_id);
-        ob->set_color(lit == scene.layers.end() ? ccl::make_float3(0.8f, 0.8f, 0.8f) : f3(lit->second.color));
-        ob->set_random_id(ccl::hash_uint2(uint32_t(it.id), uint32_t(it.id >> 32)));
+        auto [pid_it, added] = pass_id_of_.try_emplace(it.inst->object_index, int(pass_index_.size()) + 1);
+        if (added) {
+            pass_index_.push_back(it.inst->object_index);
+            pass_index_dirty_ = true;
+        }
+        const int pid = pid_it->second;
+        const ccl::float3 col = !it.layer ? ccl::make_float3(0.8f, 0.8f, 0.8f) : f3(it.layer->color);
         uint32_t vis = ccl::PATH_RAY_VISIBILITY_ALL;
         if (!shadows || !it.inst->cast_shadows) vis &= ~uint32_t(ccl::PATH_RAY_VISIBILITY_SHADOW);
-        ob->set_visibility(vis);
-        objects_.push_back(ob);
+
+        if (auto oit = objects_.find(it.id); oit != objects_.end()) {
+            ObjectEntry& oe = oit->second;
+            oe.seen_gen = gen;
+            bool modified = false;
+            if (oe.mesh != mesh) {
+                oe.object->set_geometry(mesh);
+                oe.mesh = mesh;
+                modified = true;
+                any_geometry_swapped = true;
+            }
+            if (!same_tfm(oe.tfm, tfm)) {
+                oe.object->set_tfm(tfm);
+                oe.tfm = tfm;
+                modified = true;
+            }
+            if (oe.pass_id != pid) {
+                oe.object->set_pass_id(pid);
+                oe.pass_id = pid;
+                modified = true;
+            }
+            if (!same_f3(oe.color, col)) {
+                oe.object->set_color(col);
+                oe.color = col;
+                modified = true;
+            }
+            if (oe.visibility != vis) {
+                oe.object->set_visibility(vis);
+                oe.visibility = vis;
+                modified = true;
+            }
+            if (modified) oe.object->tag_update(cs);
+        } else {
+            ccl::Object* ob = cs->create_node<ccl::Object>();
+            ob->set_geometry(mesh);
+            ob->set_tfm(tfm);
+            ob->set_pass_id(pid);
+            ob->set_color(col);
+            ob->set_random_id(ccl::hash_uint2(uint32_t(it.id), uint32_t(it.id >> 32)));
+            ob->set_visibility(vis);
+            objects_.emplace(it.id, ObjectEntry{ob, mesh, tfm, col, pid, vis, gen});
+        }
     }
+    if (any_geometry_swapped) {
+        cs->object_manager->tag_update(cs, ccl::ObjectManager::OBJECT_MODIFIED | ccl::ObjectManager::TRANSFORM_MODIFIED);
+    }
+    // Remove Cycles objects for instances that disappeared or became hidden.
+    std::set<ccl::Object*> dead_objects;
+    for (auto it = objects_.begin(); it != objects_.end();) {
+        if (it->second.seen_gen != gen) {
+            dead_objects.insert(it->second.object);
+            it = objects_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (!dead_objects.empty()) cs->delete_nodes(dead_objects);
     // Meshes not used any more (removed, or the mode/material changed their shader).
     if (!meshes_.empty()) {
         std::set<ccl::Geometry*> dead;
@@ -1320,20 +1570,127 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, boo
 }
 
 // Room lights and guide geometry are private to the render, outside the
-// document's ID and mesh caches. Camera-only updates leave these nodes intact.
+// document's ID and mesh caches. Camera-only updates and geometry edits that
+// leave lamps, portals and ground unchanged leave these nodes intact.
 void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& st) {
     auto* cs = session_->scene.get();
+    using ccl::float3;
+    const auto up = ccl::make_float3(0, 0, 1);
+
+    RoomState desired;
+    desired.shadows = st.shadows;
+    if (st.mode != RS_MODE_LINE && st.mode != RS_MODE_MUTED) {
+        desired.active = true;
+        const auto& env = scene.environment;
+        if (st.lamps) {
+            for (const auto& lamp : env.lights)
+                if (lamp.power > 0) desired.lamps.push_back(lamp);
+        }
+        const bool ground = st.ground && env.ground_mode != 0;
+        if (st.mode == RS_MODE_PHOTO && (ground || st.portals)) {
+            struct Window {
+                uint64_t id;
+                float3 p, x, z;
+                float w, h;
+            };
+            std::vector<Window> windows;
+            ccl::BoundBox bounds = ccl::BoundBox::empty;
+            for (const auto& [id, inst] : scene.instances) {
+                const auto layer = scene.layers.find(inst.layer_id);
+                if (!inst.visible || (layer != scene.layers.end() && !layer->second.visible)) continue;
+                const auto material = scene.materials.find(inst.material_id);
+                const bool glass = st.portals && ((layer != scene.layers.end() && layer->second.glazing) ||
+                    (material != scene.materials.end() && material->second.transmission >= .4f));
+                if (!glass && !ground) continue;
+                const auto it = scene.meshes.find(inst.mesh_id);
+                ccl::Transform t;
+                if (it == scene.meshes.end() || !it->second || !to_transform(inst.transform, t)) continue;
+                const Mesh& mesh = *it->second;
+                auto point = [&](size_t i) {
+                    const auto* p = &mesh.positions[i * 3];
+                    return ccl::transform_point(&t, ccl::make_float3(p[0], p[1], p[2]));
+                };
+                if (ground) {
+                    const MeshBounds& lb = mesh.local_bounds();
+                    if (lb.valid) {
+                        for (int corner = 0; corner < 8; ++corner) {
+                            const float lx = (corner & 1) ? lb.max[0] : lb.min[0];
+                            const float ly = (corner & 2) ? lb.max[1] : lb.min[1];
+                            const float lz = (corner & 4) ? lb.max[2] : lb.min[2];
+                            bounds.grow(ccl::transform_point(&t, ccl::make_float3(lx, ly, lz)));
+                        }
+                    }
+                }
+                if (!glass) continue;
+                auto normal = ccl::zero_float3();
+                float area2 = 0;
+                for (size_t k = 0; k + 2 < mesh.indices.size(); k += 3) {
+                    const auto p = point(mesh.indices[k]);
+                    const auto n = ccl::cross(point(mesh.indices[k + 1]) - p, point(mesh.indices[k + 2]) - p);
+                    const float l2 = ccl::len_squared(n);
+                    if (l2 > area2) { area2 = l2; normal = n; }
+                }
+                const float area = std::sqrt(area2);
+                if (area < 1e-6f || std::abs(normal.z) > .35f * area) continue;
+                const auto z = normal / area;
+                const auto x = ccl::normalize(ccl::cross(up, z)), y = ccl::cross(z, x);
+                ccl::BoundBox b = ccl::BoundBox::empty;
+                for (size_t i = 0; i < mesh.positions.size() / 3; ++i) {
+                    const auto p = point(i);
+                    b.grow(ccl::make_float3(ccl::dot(p, x), ccl::dot(p, y), ccl::dot(p, z)));
+                }
+                const auto size = b.size(), c = b.center();
+                if (size.z > .16f || size.x < .25f || size.y < .25f || size.x > 12 || size.y > 8) continue;
+                windows.push_back({id, x * c.x + y * c.y + z * c.z, x, z, size.x, size.y});
+            }
+            std::sort(windows.begin(), windows.end(), [](const Window& a, const Window& b) {
+                return a.w * a.h != b.w * b.h ? a.w * a.h > b.w * b.h : a.id < b.id;
+            });
+            std::vector<float3> centers;
+            for (const auto& w : windows) {
+                if (centers.size() == 24) break;
+                if (std::any_of(centers.begin(), centers.end(), [&](float3 p) { return ccl::len(p - w.p) < .12f; }))
+                    continue;
+                centers.push_back(w.p);
+                desired.portals.push_back({{w.p.x, w.p.y, w.p.z}, {w.x.x, w.x.y, w.x.z}, {w.z.x, w.z.y, w.z.z}, w.w, w.h});
+            }
+            if (ground && bounds.valid()) {
+                const auto c = bounds.center(), size = bounds.size();
+                const float z = env.ground_mode == 2 ? bounds.min.z - .0001f : float(env.ground_elevation);
+                const float r = 8 * std::max({size.x, size.y, size.z, 1.0f});
+                desired.has_ground = true;
+                desired.ground_xyzw = {c.x, c.y, z, r};
+                desired.ground_catcher = env.ground_shadow_catcher || st.transparent;
+            }
+        }
+    }
+
+    if (synced_once_ && desired == synced_room_) {
+        // Keep floor pass_id synced if new scene objects grew pass_index_.
+        if (visible_ground_ && ground_object_) {
+            const int target_pid = int(pass_index_.size()) + 1;
+            if (ground_object_->get_pass_id() != target_pid) {
+                ground_object_->set_pass_id(target_pid);
+                ground_object_->tag_update(cs);
+                pass_index_dirty_ = true;
+            }
+        }
+        return;
+    }
+
     if (!room_objects_.empty()) cs->delete_nodes(room_objects_);
     if (!room_geometry_.empty()) cs->delete_nodes(room_geometry_);
     room_objects_.clear();
     room_geometry_.clear();
+    ground_object_ = nullptr;
     cs->film->set_use_approximate_shadow_catcher(false);
+    const bool prev_visible_ground = visible_ground_;
     portal_count_ = 0;
     visible_ground_ = false;
-    if (st.mode == RS_MODE_LINE || st.mode == RS_MODE_MUTED) return;
+    if (prev_visible_ground) pass_index_dirty_ = true;
+    synced_room_ = std::move(desired);
+    if (!synced_room_.active) return;
 
-    using ccl::float3;
-    const auto up = ccl::make_float3(0, 0, 1);
     auto place = [&](ccl::Geometry* g, ccl::Transform t) {
         room_geometry_.insert(g);
         auto* ob = cs->create_node<ccl::Object>();
@@ -1348,7 +1705,7 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
         l->set_used_shaders(used);
         l->set_strength(energy);
         l->set_normalize(true);
-        l->set_cast_shadow(st.shadows && shadows);
+        l->set_cast_shadow(synced_room_.shadows && shadows);
         l->set_use_mis(true);
         t.x.w = p.x;
         t.y.w = p.y;
@@ -1364,9 +1721,8 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
         t.z = ccl::make_float4(x.z, y.z, z.z, 0);
         return t;
     };
-    const auto& env = scene.environment;
-    if (st.lamps) for (const auto& lamp : env.lights) {
-        if (lamp.power <= 0) continue;
+
+    for (const auto& lamp : synced_room_.lamps) {
         float3 z = -f3(lamp.direction);
         z = ccl::len(z) > 1e-7f ? ccl::normalize(z) : up;
         auto t = frame_z(z);
@@ -1385,7 +1741,6 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
                 if (ccl::len(n) < 1e-6f) continue;
                 z = ccl::normalize(n) * (ccl::dot(n, z) < 0 ? -1.0f : 1.0f);
             } else {
-                // Model a linear source as a 20 mm wide strip.
                 if (std::abs(ccl::dot(x, z)) > .999f)
                     z = std::abs(x.z) < .99f ? up : ccl::make_float3(1, 0, 0);
                 z = ccl::normalize(z - x * ccl::dot(z, x));
@@ -1405,83 +1760,32 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
         light(l, f3(lamp.location), t, f3(lamp.color) * lamp.power, lamp.shadows);
     }
 
-    const bool ground = st.ground && env.ground_mode != 0;
-    if (st.mode != RS_MODE_PHOTO || (!ground && !st.portals)) return;
-    struct Window {
-        uint64_t id;
-        float3 p, x, z;
-        float w, h;
-    };
-    std::vector<Window> windows;
-    ccl::BoundBox bounds = ccl::BoundBox::empty;
-    for (const auto& [id, inst] : scene.instances) {
-        const auto layer = scene.layers.find(inst.layer_id);
-        if (!inst.visible || (layer != scene.layers.end() && !layer->second.visible)) continue;
-        const auto material = scene.materials.find(inst.material_id);
-        const bool glass = st.portals && ((layer != scene.layers.end() && layer->second.glazing) ||
-            (material != scene.materials.end() && material->second.transmission >= .4f));
-        if (!glass && !ground) continue;
-        const auto it = scene.meshes.find(inst.mesh_id);
-        ccl::Transform t;
-        if (it == scene.meshes.end() || !it->second || !to_transform(inst.transform, t)) continue;
-        const Mesh& mesh = *it->second;
-        auto point = [&](size_t i) {
-            const auto* p = &mesh.positions[i * 3];
-            return ccl::transform_point(&t, ccl::make_float3(p[0], p[1], p[2]));
-        };
-        if (ground) for (size_t i = 0; i < mesh.positions.size()/3; ++i) bounds.grow(point(i));
-        if (!glass) continue;
-        // Use the largest triangle's normal, independent of mesh winding.
-        auto normal = ccl::zero_float3();
-        float area = 0;
-        for (size_t k = 0; k + 2 < mesh.indices.size(); k += 3) {
-            const auto p = point(mesh.indices[k]);
-            const auto n = ccl::cross(point(mesh.indices[k+1])-p, point(mesh.indices[k+2])-p);
-            if (ccl::len(n) > area) { area = ccl::len(n); normal = n; }
-        }
-        if (area < 1e-6f || std::abs(normal.z) > .35f * area) continue;
-        const auto z = normal / area;
-        const auto x = ccl::normalize(ccl::cross(up, z)), y = ccl::cross(z, x);
-        ccl::BoundBox b = ccl::BoundBox::empty;
-        for (size_t i = 0; i < mesh.positions.size()/3; ++i) {
-            const auto p = point(i);
-            b.grow(ccl::make_float3(ccl::dot(p,x), ccl::dot(p,y), ccl::dot(p,z)));
-        }
-        const auto size = b.size(), c = b.center();
-        if (size.z > .16f || size.x < .25f || size.y < .25f || size.x > 12 || size.y > 8) continue;
-        windows.push_back({id, x*c.x + y*c.y + z*c.z, x, z, size.x, size.y});
-    }
-    std::sort(windows.begin(), windows.end(), [](const Window& a, const Window& b) {
-        return a.w*a.h != b.w*b.h ? a.w*a.h > b.w*b.h : a.id < b.id;
-    });
-    std::vector<float3> centers;
-    for (const auto& w : windows) {
-        if (centers.size() == 24) break;
-        if (std::any_of(centers.begin(), centers.end(), [&](float3 p){ return ccl::len(p-w.p) < .12f; })) continue;
-        centers.push_back(w.p);
-        // Each face is sampled only from one side. Pair them to handle
-        // reversed glazing and cameras moving between adjacent rooms.
+    for (const auto& w : synced_room_.portals) {
+        const float3 wp = f3(w.p), wx = f3(w.x), wz = f3(w.z);
         for (float sign : {-1.0f, 1.0f}) {
             auto* portal = cs->create_node<ccl::AreaLight>();
             portal->set_is_portal(true);
             portal->set_sizeu(w.w);
             portal->set_sizev(w.h);
-            light(portal, w.p, axes(w.x, w.z*sign), ccl::zero_float3(), false);
+            light(portal, wp, axes(wx, wz * sign), ccl::zero_float3(), false);
         }
     }
-    portal_count_ = uint32_t(centers.size());
-    if (ground && bounds.valid()) {
-        const auto c = bounds.center(), size = bounds.size();
-        const float z = env.ground_mode == 2 ? bounds.min.z - .0001f : float(env.ground_elevation);
-        const float r = 8 * std::max({size.x, size.y, size.z, 1.0f});
+    portal_count_ = uint32_t(synced_room_.portals.size());
+
+    if (synced_room_.has_ground) {
+        const float cx = synced_room_.ground_xyzw[0], cy = synced_room_.ground_xyzw[1];
+        const float z = synced_room_.ground_xyzw[2], r = synced_room_.ground_xyzw[3];
         Mesh floor;
-        floor.positions = {c.x-r,c.y-r,z, c.x+r,c.y-r,z, c.x+r,c.y+r,z, c.x-r,c.y+r,z};
-        floor.indices = {0,1,2, 0,2,3};
+        floor.positions = {cx - r, cy - r, z, cx + r, cy - r, z, cx + r, cy + r, z, cx - r, cy + r, z};
+        floor.indices = {0, 1, 2, 0, 2, 3};
         auto* ob = place(build_mesh(floor, default_material_), ccl::transform_identity());
-        const bool catcher = env.ground_shadow_catcher || st.transparent;
-        // Keep floor depth and normals in the export without assigning a Rhino object.
+        ground_object_ = ob;
+        const bool catcher = synced_room_.ground_catcher;
         visible_ground_ = !catcher;
-        if (visible_ground_) ob->set_pass_id(int(pass_index_.size()) + 1);
+        if (visible_ground_) {
+            ob->set_pass_id(int(pass_index_.size()) + 1);
+            pass_index_dirty_ = true;
+        }
         ob->set_is_shadow_catcher(catcher);
         cs->film->set_use_approximate_shadow_catcher(catcher);
     }
@@ -1520,6 +1824,7 @@ void CyclesBackend::sync(const SceneSnapshot& scene, const RenderSettings& st, b
     }
     synced_transparent_ = st.transparent;
     synced_shadows_ = st.shadows;
+    sync_passes(desired_pass_mask(st));
     sync_integrator(mode, st);
     synced_mode_ = mode;
     synced_once_ = true;

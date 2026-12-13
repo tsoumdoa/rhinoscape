@@ -34,7 +34,7 @@ public:
 
     void set_scene(std::shared_ptr<const SceneSnapshot> scene) override;
     void set_settings(const RenderSettings& settings) override;
-    void start(std::function<void(const FrameBuffers&)> on_frame) override;
+    void start(std::function<void(FrameBuffers&, bool)> on_frame) override;
     void cancel() override;
 
     ReferenceStats stats() const;
@@ -43,7 +43,7 @@ public:
     struct World; // prepared scene (BVHs, materials); defined in the .cpp
 
 private:
-    void run(std::function<void(const FrameBuffers&)> on_frame);
+    void run(std::function<void(FrameBuffers&, bool)> on_frame);
     void prepare_world(std::shared_ptr<const SceneSnapshot> scene, bool geometry_dirty, bool materials_dirty);
 
     uint32_t threads_;

@@ -62,7 +62,7 @@
         </DataTemplate>
       </ListBox.ItemTemplate>
     </ListBox>
-    <TextBlock Text="{Binding SelectedLayer.FullPath}" TextWrapping="Wrap" Classes="data" Margin="0,8,0,0"
+    <TextBlock x:Name="SelectedLayerPath" AutomationProperties.LiveSetting="Polite" Text="{Binding SelectedLayer.FullPath}" TextWrapping="Wrap" Classes="data" Margin="0,8,0,0"
                IsVisible="{Binding SelectedLayer, Converter={x:Static ObjectConverters.IsNotNull}}" />
     <Button Content="Apply to layer" Margin="0,6,0,0" Command="{Binding ApplyToLayerCommand}" HorizontalAlignment="Stretch"
             HorizontalContentAlignment="Center" IsVisible="{Binding IsAvailable}"
