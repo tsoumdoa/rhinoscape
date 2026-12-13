@@ -297,7 +297,9 @@ struct TransferLuts {
     static constexpr int kPowSize = 4096;
     static constexpr int kSrgbSize = 4096;
     static constexpr int kAgxToeSize = 256;
-    static constexpr float kAgxToeMax = 0.0906035453f; // 0.0031308^(1/2.4)
+    // Encoded value whose 2.4 power is the sRGB toe break 0.0031308: at this v
+    // 12.92 * v^2.4 and 1.055 * v - 0.055 meet, so the two branches are continuous.
+    static constexpr float kAgxToeMax = 0.0904738456f; // 0.0031308^(1/2.4)
     float pow24[kPowSize + 1]{};
     float srgb_sqrt[kSrgbSize + 1]{}; // srgb_encode(x^2) for x = sqrt(l) in [0, 1]
     float agx_toe[kAgxToeSize + 1]{}; // 12.92 * v^2.4 for v in [0, kAgxToeMax]
@@ -359,8 +361,9 @@ inline void agx_lut_sample(const float m[9], const AgxLut& lut, float r, float g
     constexpr float kMinE = 0.18f / 1024.0f;   // 0.18 * 2^-10
     constexpr float kMaxE = 0.18f * 32768.0f;  // 0.18 * 2^+15
     constexpr float kLogScale = float(N - 1) / float(kLutRangeStops);
-    // (10.0 - log2(0.18)) * (56 / 25)
-    constexpr float kLogBias = 12.473931188332412f * kLogScale;
+    // enc = (log2(e / 0.18) - kLutMinStops) * kLogScale = log2(e) * kLogScale + kLogBias.
+    constexpr double kLog2Of018 = -2.473931188332412; // log2(0.18)
+    constexpr float kLogBias = float((-kLog2Of018 - kLutMinStops) * double(kLogScale));
     float f[3];
     int i0[3];
     const float e0 = m[0] * r + m[1] * g + m[2] * b;

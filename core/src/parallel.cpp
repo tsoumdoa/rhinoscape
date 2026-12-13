@@ -95,12 +95,19 @@ void parallel_for_chunks(uint32_t count, uint32_t threads, uint32_t chunk,
 #ifdef _WIN32
     // Dedicated OS thread pool pre-warmed to hardware_threads() - 1 workers:
     // avoids Windows' default pool 500ms ramp-up delay, avoids per-call thread
-    // creation churn, supports nested/concurrent calls, and never deadlocks on
-    // DLL_PROCESS_DETACH.
+    // creation churn, and never deadlocks on DLL_PROCESS_DETACH.
+    //
+    // The caller always drains chunks itself, so once job.run() returns every
+    // chunk has been claimed. Waiting with fCancelPendingCallbacks = TRUE then
+    // only blocks on callbacks that already started (and are finishing their
+    // claimed chunks); queued callbacks that never got a worker are cancelled.
+    // That keeps this call from depending on pool workers that are busy with
+    // other callers' jobs, so nested and concurrent parallel_for calls cannot
+    // deadlock waiting for a free worker.
     if (PTP_WORK work = CreateThreadpoolWork(win32_pool_cb, &job, win32_pool_env())) {
         for (uint32_t t = 1; t < n; ++t) SubmitThreadpoolWork(work);
         job.run();
-        WaitForThreadpoolWorkCallbacks(work, FALSE);
+        WaitForThreadpoolWorkCallbacks(work, TRUE);
         CloseThreadpoolWork(work);
     } else {
         job.run();

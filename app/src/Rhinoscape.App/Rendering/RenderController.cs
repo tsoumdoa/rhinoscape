@@ -62,6 +62,7 @@ public sealed class RenderController : IRenderHost, IDisposable
     public event Action<string?>? RenderErrorChanged;
 
     private volatile SessionInfo _info;
+    private int _infoStale; // set by commits (any thread), consumed on the UI tick
     public SessionInfo SessionInfo => _info;
     public CoreSession Session => _session;
     public ISceneSink Sink => _sink;
@@ -78,7 +79,9 @@ public sealed class RenderController : IRenderHost, IDisposable
         // Commits happen on the UI thread (demo, presets) or the pipe thread (protocol).
         _sink.Committed += rev =>
         {
-            _info = _session.GetInfo();
+            // Don't query the session (or enumerate devices for a CPU-fallback
+            // message) on the pipe thread for every commit; the UI tick refreshes it.
+            Volatile.Write(ref _infoStale, 1);
             Volatile.Write(ref _revision, rev);
             Interlocked.Increment(ref _commitCount);
             if (!_hasScene) { _hasScene = true; _restartPending = true; }
@@ -235,6 +238,7 @@ public sealed class RenderController : IRenderHost, IDisposable
     {
         try
         {
+            if (Interlocked.Exchange(ref _infoStale, 0) != 0) _info = _session.GetInfo();
             if (!_exporting)
             {
                 ApplyPending();

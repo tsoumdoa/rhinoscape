@@ -302,6 +302,22 @@ struct DrawScratch {
     std::vector<Point> points;
     std::vector<Point> tri_n;
     std::vector<uint8_t> tri_flags; // bit 0: valid, bit 1: facing
+
+    // Scratch lives in thread_local storage on long-lived pool workers: release
+    // the buffers after an unusually large mesh instead of holding the peak
+    // allocation for the life of the process.
+    static constexpr size_t kKeepElements = size_t(1) << 16;
+    void trim() {
+        auto release = [](auto& v) {
+            if (v.capacity() > kKeepElements) {
+                v.clear();
+                v.shrink_to_fit();
+            }
+        };
+        release(points);
+        release(tri_n);
+        release(tri_flags);
+    }
 };
 
 void draw_mesh(View& view, const Mesh& mesh, const Instance& instance, DrawScratch& scratch, bool concurrent) {
@@ -454,13 +470,16 @@ void line(const SceneSnapshot& scene, const FrameBuffers& f, std::vector<uint8_t
         if (mesh != scene.meshes.end() && mesh->second) items.push_back({&inst, mesh->second.get()});
     }
 
-    // Warm unique mesh topology caches once (often a handful of meshes shared by
-    // thousands of instances), then project and rasterize instances in parallel.
+    // Project and rasterize instances in parallel. Each mesh's topology cache
+    // (often a handful of meshes shared by thousands of instances) is built
+    // lazily on first use inside the loop; std::call_once in diagram_mesh_of
+    // makes concurrent first uses build it exactly once.
     const bool concurrent = items.size() >= 16;
     if (concurrent) {
         parallel_for(uint32_t(items.size()), [&](uint32_t idx) {
             thread_local DrawScratch scratch;
             draw_mesh(view, *items[idx].mesh, *items[idx].inst, scratch, true);
+            scratch.trim();
         }, 0, 8);
     } else {
         DrawScratch scratch;
@@ -555,18 +574,22 @@ void paper(const FrameBuffers& f, std::vector<uint8_t>& out) {
         return t;
     }();
     const size_t count = size_t(f.width) * f.height;
-    if (f.ao.size() != count || f.depth.size() != count) return;
+    const bool has_depth = f.depth.size() == count;
+    // Clay shading needs AO and depth; without them (as clay() would do) the
+    // paper texture is applied over the incoming pixels unshaded.
+    const bool shade = has_depth && f.ao.size() == count;
     const bool has_normal = f.normal.size() == 4 * count;
     const bool has_oid = f.object_id.size() == count;
     const float* normal_data = has_normal ? f.normal.data() : nullptr;
-    const float* ao_data = f.ao.data();
+    const float* ao_data = shade ? f.ao.data() : nullptr;
     const float* oid_data = has_oid ? f.object_id.data() : nullptr;
-    const float* depth_data = f.depth.data();
+    const float* depth_data = has_depth ? f.depth.data() : nullptr;
     const float strength = 0.32f * std::min(1.f, f.samples / 8.f);
     const uint32_t w = f.width, h = f.height;
 
-    // Fused single-pass clay + paper texture. Two offset, differently oriented
-    // samples break up repetition on large sheets and anchor grain to the image.
+    // Single pass: clay (when AO and depth exist) fused with the paper texture.
+    // Two offset, differently oriented samples break up repetition on large
+    // sheets and anchor grain to the image.
     parallel_for(h, [&](uint32_t y) {
         const size_t row = size_t(y) * w;
         const float v = (y + 0.5f) / float(h);
@@ -583,9 +606,12 @@ void paper(const FrameBuffers& f, std::vector<uint8_t>& out) {
                 if (++x600 == 600u) x600 = 0u;
                 continue;
             }
-            const bool is_geo = std::isfinite(depth_data[i]);
+            // Without depth there is no sky to wash: treat every pixel as geometry.
+            const bool is_geo = !depth_data || std::isfinite(depth_data[i]);
             float value;
-            if (is_geo) {
+            if (!shade) {
+                value = p[0];
+            } else if (is_geo) {
                 float fill = 0.f;
                 if (has_normal) {
                     const float* n = normal_data + 4 * i;

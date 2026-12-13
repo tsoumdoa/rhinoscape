@@ -165,7 +165,8 @@ foreach ($tfm in 'net48', 'net7.0') {
         $src = Join-Path $o $f
         if (-not (Test-Path $src)) { throw "Plugin build ($tfm) is missing $f" }
         Copy-Item $src $dst
-        if ($f -match '\.(rhp|dll)$') { Set-PublisherSignature (Join-Path $dst $f) }
+        # Sign only first-party assemblies; any third-party DLL added later keeps its own signature.
+        if ($f -match '^Rhinoscape(\.[A-Za-z0-9]+)*\.(rhp|dll)$') { Set-PublisherSignature (Join-Path $dst $f) }
     }
     if (Get-ChildItem $o -Filter 'RhinoCommon.dll' -Recurse) { throw "Plugin output ($tfm) contains RhinoCommon.dll; it must come from Rhino" }
 }

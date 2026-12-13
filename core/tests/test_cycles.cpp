@@ -722,7 +722,8 @@ TEST_CASE("cycles: incremental object updates and preview/motion pass toggling")
     box_scene(s);
     REQUIRE(rs_scene_commit(s, 1) == RS_OK);
 
-    // 1. Motion render: Photo omits auxiliary passes while still producing a denoised display frame.
+    // 1. Motion render: Photo keeps depth/object ID (haze stays stable while moving) but omits
+    //    AO/normal/albedo while still producing a denoised display frame.
     auto opts = settings(64, 48, RS_MODE_PHOTO, 1);
     opts.flags = RS_RENDER_PREVIEW | RS_RENDER_MOTION;
     w.reset();
@@ -736,9 +737,10 @@ TEST_CASE("cycles: incremental object updates and preview/motion pass toggling")
     float dummy[64 * 48];
     uint32_t ch = 0;
     CHECK(rs_frame_read_pass(s, RS_PASS_AO, dummy, 64 * 4, &ch) == RS_ERR_NOT_FOUND);
-    CHECK(rs_frame_read_pass(s, RS_PASS_DEPTH, dummy, 64 * 4, &ch) == RS_ERR_NOT_FOUND);
+    CHECK(rs_frame_read_pass(s, RS_PASS_DEPTH, dummy, 64 * 4, &ch) == RS_OK);
+    CHECK(rs_frame_read_pass(s, RS_PASS_OBJECT_ID, dummy, 64 * 4, &ch) == RS_OK);
 
-    // 2. Settled preview: keeps depth and object ID, still skips AO/normal/albedo in Photo.
+    // 2. Settled preview: same depth and object ID passes, still skips AO/normal/albedo in Photo.
     opts.flags = RS_RENDER_PREVIEW;
     opts.max_samples = 2;
     w.reset();

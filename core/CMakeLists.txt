@@ -18,6 +18,9 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
+# Optimisation flags are spelled out per config rather than relying on
+# CMAKE_CXX_FLAGS_<CONFIG>: in the Ninja + cl Cycles configuration that cache
+# entry ends up empty, which silently built "Release" unoptimised.
 if(MSVC)
   add_compile_options(/W4 /permissive- /Zc:__cplusplus /utf-8 /EHsc
                       /wd4100 /wd4201 /wd4324
@@ -98,7 +101,8 @@ if(RS_BUILD_TESTS)
     tests/test_diagram.cpp
     tests/test_reference.cpp
     tests/test_materials.cpp
-    tests/test_device_select.cpp)
+    tests/test_device_select.cpp
+    tests/test_parallel.cpp)
   if(TARGET rs_backend_cycles)
     target_sources(rs_core_tests PRIVATE tests/test_cycles.cpp tests/test_cycles_materials.cpp)
   endif()

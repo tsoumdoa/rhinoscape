@@ -70,8 +70,11 @@ void rs_session::on_frame(rs::FrameBuffers& fb, bool reusable, const std::shared
     rs::FrameBuffers* incoming = &spare;
     if (reusable) {
         // Zero-copy handoff: adjust in-place and swap directly with `frame`,
-        // returning the old frame buffers to the backend for reuse.
+        // returning the old frame buffers to the backend for reuse. The staging
+        // copy is not needed on this path; drop any allocation left from an
+        // earlier copying frame instead of holding a full spare framebuffer.
         incoming = &fb;
+        spare = rs::FrameBuffers{}; // frees nothing once already empty
     } else {
         // Fill the spare buffers first (may throw on allocation; nothing published
         // yet), then publish dimensions, pixels and metadata together under the lock.

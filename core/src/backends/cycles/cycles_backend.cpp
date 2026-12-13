@@ -63,6 +63,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <thread>
 #include <unordered_map>
@@ -182,10 +183,12 @@ uint32_t desired_pass_mask(const RenderSettings& st) {
     case RS_MODE_LINE:
         return kPassBitPosition | kPassBitObjectId | kPassBitAo | kPassBitAlbedo;
     default: // PHOTO, MUTED
-        // Motion only needs the display colour pass; settled preview keeps depth
-        // (position + object_id) for aerial haze and geometry hit probes while
-        // skipping unused AO ray tracing, normal and albedo passes.
-        return st.motion ? 0u : (kPassBitPosition | kPassBitObjectId);
+        // Motion and settled preview both keep depth (position + object_id) so
+        // aerial haze and the haze-driven exposure estimate stay consistent while
+        // the camera moves, and so Cycles does not reallocate passes on the
+        // motion -> settled transition. AO ray tracing, normal and albedo passes
+        // are unused here and skipped.
+        return kPassBitPosition | kPassBitObjectId;
     }
 }
 
@@ -343,6 +346,7 @@ private:
     void sync_material_shaders(const SceneSnapshot& scene, std::set<ccl::Shader*>& removed);
     void sync_objects(const SceneSnapshot& scene, ModeClass mode, bool shadows);
     ccl::Mesh* build_mesh(const Mesh& src, ccl::Shader* shader);
+    void fill_mesh(ccl::Mesh* m, const Mesh& src, ccl::Shader* shader);
 
     std::unique_ptr<ccl::ShaderGraph> material_graph(const Material& m) const;
     std::unique_ptr<ccl::ShaderGraph> clay_graph() const;
@@ -411,7 +415,9 @@ private:
         bool ground_catcher = false;
         bool operator==(const RoomState&) const = default;
     };
-    RoomState synced_room_;
+    // Room actually built in the Cycles scene; nullopt when unknown (fresh
+    // session, or a rebuild that did not finish) so the next sync rebuilds.
+    std::optional<RoomState> synced_room_;
     ccl::Object* ground_object_ = nullptr;
     uint32_t portal_count_ = 0;
     bool visible_ground_ = false;
@@ -545,7 +551,7 @@ bool CyclesBackend::create_session(std::string* error) {
     default_material_ = clay_shader_ = line_shader_ = background_shader_ = sun_shader_ = nullptr;
     sun_ = nullptr;
     sun_object_ = nullptr;
-    synced_room_ = {};
+    synced_room_.reset();
     ground_object_ = nullptr;
     room_objects_.clear();
     room_geometry_.clear();
@@ -1379,11 +1385,22 @@ void CyclesBackend::sync_material_shaders(const SceneSnapshot& scene, std::set<c
 }
 
 ccl::Mesh* CyclesBackend::build_mesh(const Mesh& src, ccl::Shader* shader) {
-    const size_t nv = src.positions.size() / 3, nt = src.indices.size() / 3;
+    const size_t nv = src.positions.size() / 3;
     for (uint32_t i : src.indices)
         if (i >= nv) return nullptr; // validated by the API layer; be safe anyway
     ccl::Scene* scene = session_->scene.get();
     ccl::Mesh* m = scene->create_node<ccl::Mesh>();
+    try {
+        fill_mesh(m, src, shader);
+    } catch (...) {
+        scene->delete_node(m); // never leave a half-built mesh in the scene
+        throw;
+    }
+    return m;
+}
+
+void CyclesBackend::fill_mesh(ccl::Mesh* m, const Mesh& src, ccl::Shader* shader) {
+    const size_t nv = src.positions.size() / 3, nt = src.indices.size() / 3;
     ccl::array<ccl::Node*> used;
     used.push_back_slow(shader);
     m->set_used_shaders(used);
@@ -1417,7 +1434,6 @@ ccl::Mesh* CyclesBackend::build_mesh(const Mesh& src, ccl::Shader* shader) {
             uv[i] = ccl::make_float2(src.uvs[v * 2], src.uvs[v * 2 + 1]);
         }
     }
-    return m;
 }
 
 void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, bool shadows) {
@@ -1455,6 +1471,21 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, boo
     const uint64_t gen = ++object_gen_;
     objects_.reserve(visible.size());
     bool any_geometry_swapped = false;
+    // Exception safety: meshes move from meshes_ into `next` (or are built into
+    // it) as the loop runs. If anything throws before the swap below, the guard
+    // hands every mesh in `next` back to meshes_ so it stays owned and is reused
+    // or deleted by the next sync, never orphaned in the Cycles scene. Keys in
+    // `next` were moved out of meshes_ or freshly built, so they never collide.
+    // Objects are registered in objects_ as soon as they are created, so they
+    // are tracked (and reconciled next sync) as well.
+    struct ReturnMeshes {
+        decltype(meshes_)& owner;
+        decltype(next)& pending;
+        bool armed = true;
+        ~ReturnMeshes() {
+            if (armed) owner.merge(pending);
+        }
+    } return_meshes{meshes_, next};
     for (const Item& it : visible) {
         ccl::Shader* shader = default_material_;
         if (mode == ModeClass::Clay) shader = clay_shader_;
@@ -1481,8 +1512,13 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, boo
         } else {
             mesh = build_mesh(*it.mesh, shader);
             if (!mesh) continue;
+            try {
+                next.emplace(key, MeshEntry{it.mesh, mesh});
+            } catch (...) {
+                cs->delete_node(mesh);
+                throw;
+            }
             ++built;
-            next.emplace(key, MeshEntry{it.mesh, mesh});
         }
         ccl::Transform tfm;
         if (!to_transform(it.inst->transform, tfm)) continue;
@@ -1529,13 +1565,18 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, boo
             if (modified) oe.object->tag_update(cs);
         } else {
             ccl::Object* ob = cs->create_node<ccl::Object>();
+            try {
+                objects_.emplace(it.id, ObjectEntry{ob, mesh, tfm, col, pid, vis, gen});
+            } catch (...) {
+                cs->delete_node(ob);
+                throw;
+            }
             ob->set_geometry(mesh);
             ob->set_tfm(tfm);
             ob->set_pass_id(pid);
             ob->set_color(col);
             ob->set_random_id(ccl::hash_uint2(uint32_t(it.id), uint32_t(it.id >> 32)));
             ob->set_visibility(vis);
-            objects_.emplace(it.id, ObjectEntry{ob, mesh, tfm, col, pid, vis, gen});
         }
     }
     if (any_geometry_swapped) {
@@ -1559,6 +1600,7 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, boo
         cs->delete_nodes(dead);
     }
     meshes_ = std::move(next);
+    return_meshes.armed = false;
     // Forget closedness of meshes that left the scene.
     if (!closed_cache_.empty()) {
         std::unordered_set<const Mesh*> live;
@@ -1665,7 +1707,7 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
         }
     }
 
-    if (synced_once_ && desired == synced_room_) {
+    if (synced_once_ && synced_room_ && desired == *synced_room_) {
         // Keep floor pass_id synced if new scene objects grew pass_index_.
         if (visible_ground_ && ground_object_) {
             const int target_pid = int(pass_index_.size()) + 1;
@@ -1688,8 +1730,14 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
     portal_count_ = 0;
     visible_ground_ = false;
     if (prev_visible_ground) pass_index_dirty_ = true;
-    synced_room_ = std::move(desired);
-    if (!synced_room_.active) return;
+    // Only record the room once it is fully built: if creating a lamp, portal or
+    // the ground throws, the partial nodes stay tracked in room_objects_ /
+    // room_geometry_ and the next sync tears them down and rebuilds.
+    synced_room_.reset();
+    if (!desired.active) {
+        synced_room_ = std::move(desired);
+        return;
+    }
 
     auto place = [&](ccl::Geometry* g, ccl::Transform t) {
         room_geometry_.insert(g);
@@ -1705,7 +1753,7 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
         l->set_used_shaders(used);
         l->set_strength(energy);
         l->set_normalize(true);
-        l->set_cast_shadow(synced_room_.shadows && shadows);
+        l->set_cast_shadow(desired.shadows && shadows);
         l->set_use_mis(true);
         t.x.w = p.x;
         t.y.w = p.y;
@@ -1722,7 +1770,7 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
         return t;
     };
 
-    for (const auto& lamp : synced_room_.lamps) {
+    for (const auto& lamp : desired.lamps) {
         float3 z = -f3(lamp.direction);
         z = ccl::len(z) > 1e-7f ? ccl::normalize(z) : up;
         auto t = frame_z(z);
@@ -1760,7 +1808,7 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
         light(l, f3(lamp.location), t, f3(lamp.color) * lamp.power, lamp.shadows);
     }
 
-    for (const auto& w : synced_room_.portals) {
+    for (const auto& w : desired.portals) {
         const float3 wp = f3(w.p), wx = f3(w.x), wz = f3(w.z);
         for (float sign : {-1.0f, 1.0f}) {
             auto* portal = cs->create_node<ccl::AreaLight>();
@@ -1770,17 +1818,17 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
             light(portal, wp, axes(wx, wz * sign), ccl::zero_float3(), false);
         }
     }
-    portal_count_ = uint32_t(synced_room_.portals.size());
+    portal_count_ = uint32_t(desired.portals.size());
 
-    if (synced_room_.has_ground) {
-        const float cx = synced_room_.ground_xyzw[0], cy = synced_room_.ground_xyzw[1];
-        const float z = synced_room_.ground_xyzw[2], r = synced_room_.ground_xyzw[3];
+    if (desired.has_ground) {
+        const float cx = desired.ground_xyzw[0], cy = desired.ground_xyzw[1];
+        const float z = desired.ground_xyzw[2], r = desired.ground_xyzw[3];
         Mesh floor;
         floor.positions = {cx - r, cy - r, z, cx + r, cy - r, z, cx + r, cy + r, z, cx - r, cy + r, z};
         floor.indices = {0, 1, 2, 0, 2, 3};
         auto* ob = place(build_mesh(floor, default_material_), ccl::transform_identity());
         ground_object_ = ob;
-        const bool catcher = synced_room_.ground_catcher;
+        const bool catcher = desired.ground_catcher;
         visible_ground_ = !catcher;
         if (visible_ground_) {
             ob->set_pass_id(int(pass_index_.size()) + 1);
@@ -1789,6 +1837,7 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
         ob->set_is_shadow_catcher(catcher);
         cs->film->set_use_approximate_shadow_catcher(catcher);
     }
+    synced_room_ = std::move(desired);
 }
 
 void CyclesBackend::sync(const SceneSnapshot& scene, const RenderSettings& st, bool geo, bool mat, bool env) {

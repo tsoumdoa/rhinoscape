@@ -65,7 +65,10 @@ public sealed class FrameReader
             }
             else
             {
+                // Empty the buffer first: if the read is cancelled or throws, nothing
+                // already consumed may be replayed by a later read.
                 _pos = 0;
+                _len = 0;
                 _len = await _stream.ReadAsync(_buf, 0, _buf.Length, ct).ConfigureAwait(false);
                 if (_len == 0) break;
             }

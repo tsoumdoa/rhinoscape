@@ -207,8 +207,9 @@ Check ($ver -eq $props['ProductVersion']) "manifest version $ver matches the MSI
 Check ((Split-Path $Yak -Leaf) -match "^rhinoscape-$([regex]::Escape($ver))-rh8_\d+-win\.yak$") "file name $(Split-Path $Yak -Leaf) targets Rhino 8 on Windows"
 foreach ($tfm in 'net48', 'net7.0') {
     foreach ($n in 'Rhinoscape.rhp', 'Rhinoscape.Plugin.Core.dll', 'Rhinoscape.Protocol.dll') {
-        Assert-PublisherSignature (Join-Path $yakDir "$tfm\$n")
-        Check (Test-Path (Join-Path $yakDir "$tfm\$n")) "$tfm\$n"
+        $path = Join-Path $yakDir "$tfm\$n"
+        Check (Test-Path $path) "$tfm\$n"
+        if (Test-Path $path) { Assert-PublisherSignature $path }
     }
 }
 Check (@(Get-ChildItem $yakDir -Recurse -Filter 'RhinoCommon.dll').Count -eq 0) 'no RhinoCommon.dll in the package'
