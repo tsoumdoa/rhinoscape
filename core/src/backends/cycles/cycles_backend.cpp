@@ -1565,13 +1565,15 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, boo
             if (modified) oe.object->tag_update(cs);
         } else {
             ccl::Object* ob = cs->create_node<ccl::Object>();
+            // Set geometry before emplace so Scene::delete_node(ob) has a
+            // non-null get_geometry() if emplace throws.
+            ob->set_geometry(mesh);
             try {
                 objects_.emplace(it.id, ObjectEntry{ob, mesh, tfm, col, pid, vis, gen});
             } catch (...) {
                 cs->delete_node(ob);
                 throw;
             }
-            ob->set_geometry(mesh);
             ob->set_tfm(tfm);
             ob->set_pass_id(pid);
             ob->set_color(col);
