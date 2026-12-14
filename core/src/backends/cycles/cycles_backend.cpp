@@ -22,6 +22,7 @@
 #include "cycles_materials.h"
 #include "cycles_devices.h"
 #include "parallel.h"
+#include "ground_matte.h"
 #include "key_light.h"
 
 #include "device/device.h"
@@ -418,6 +419,7 @@ private:
     void recover_device();
     void start_render(std::function<void(FrameBuffers&, bool)> on_frame);
     void publish_frame(const ccl::OutputDriver::Tile& tile);
+    void apply_ground_matte(FrameBuffers& fb) const;
     void fail_render(const std::string& message); // session thread
     void on_progress_update(ccl::Progress* progress);
 
@@ -476,6 +478,16 @@ private:
     uint32_t frame_pass_mask_ = kPassMaskAll;
     ccl::Transform cam_tfm_{};
     bool cam_ortho_ = false;
+    // Viewplane (left, right, bottom, top) and tan(fov / 2) (perspective) or
+    // world units per viewplane unit (parallel): the ray through each pixel.
+    std::array<float, 4> cam_view_{-1, 1, -1, 1};
+    float cam_scale_ = 1;
+    // The generated ground over a transparent film this render (ground_matte.h):
+    // its shadow fades out with distance; AO's sampled shadow is smoothed.
+    struct GroundMatte {
+        bool on = false, smooth = false;
+        float cx = 0, cy = 0, z = 0, half = 0;
+    } frame_ground_;
     std::vector<uint32_t> publish_pass_index_; // object pass id - 1 -> object_index
     FrameBuffers fb_;
     std::vector<float> tmp_;
@@ -875,6 +887,11 @@ void CyclesBackend::start_render(std::function<void(FrameBuffers&, bool)> on_fra
         frame_h_ = H;
         frame_denoise_ = denoise_request_ != RS_DENOISE_OFF && mode_denoises(mode_class(st.mode));
         frame_pass_mask_ = synced_pass_mask_;
+        frame_ground_ = {};
+        if (st.transparent && synced_room_ && synced_room_->has_ground) {
+            const auto& g = synced_room_->ground_xyzw;
+            frame_ground_ = {true, mode_class(st.mode) == ModeClass::Ao, g[0], g[1], g[2], g[3]};
+        }
         if (pass_index_dirty_) {
             publish_pass_index_ = pass_index_;
             if (visible_ground_) publish_pass_index_.push_back(0);
@@ -990,6 +1007,7 @@ void CyclesBackend::publish_frame(const ccl::OutputDriver::Tile& tile) {
     } else {
         fb.object_id.clear();
     }
+    if (frame_ground_.on && oid_out) apply_ground_matte(fb);
 
     if (mask & kPassBitPosition) {
         fb.depth.resize(n);
@@ -1119,6 +1137,38 @@ void CyclesBackend::publish_frame(const ccl::OutputDriver::Tile& tile) {
         saw_denoised_ = true;
     }
     on_frame_(fb, true); // zero-copy swap with session; exceptions fail the render, see publish()
+}
+
+// The generated ground's shadow over a transparent film (ground_matte.h):
+// fade it out with distance from the model on the ground plane, then (AO)
+// smooth the sampled occlusion the denoiser leaves in alpha. Shadow-only
+// pixels are black (premultiplied), so scaling or replacing alpha is exact.
+void CyclesBackend::apply_ground_matte(FrameBuffers& fb) const {
+    const GroundMatte g = frame_ground_;
+    const uint32_t W = fb.width, H = fb.height;
+    const ccl::Transform& t = cam_tfm_;
+    const ccl::float3 right = ccl::make_float3(t.x.x, t.y.x, t.z.x), up = ccl::make_float3(t.x.y, t.y.y, t.z.y);
+    const ccl::float3 fwd = ccl::make_float3(t.x.z, t.y.z, t.z.z), eye = ccl::make_float3(t.x.w, t.y.w, t.z.w);
+    const auto [l, r, b, top] = cam_view_;
+    const float k = cam_scale_;
+    const bool ortho = cam_ortho_;
+    parallel_for(H, [&](uint32_t y) {
+        const float vy = top - (float(y) + 0.5f) / float(H) * (top - b);
+        for (uint32_t x = 0; x < W; ++x) {
+            const size_t i = size_t(y) * W + x;
+            float* c = &fb.color[i * 4];
+            if (!ground::shadow_only(c, fb.object_id[i]) || c[3] <= 0.0f) continue;
+            const float vx = l + (float(x) + 0.5f) / float(W) * (r - l);
+            const ccl::float3 o = ortho ? eye + right * vx + up * vy : eye;
+            const ccl::float3 d = ortho ? fwd : fwd + (right * vx + up * vy) * k;
+            if (std::fabs(d.z) < 1e-12f) continue;
+            const float s = (g.z - o.z) / d.z;
+            if (!(s > 0.0f)) continue;
+            const float f = ground::shadow_fade(std::hypot(o.x + d.x * s - g.cx, o.y + d.y * s - g.cy), g.half);
+            if (f < 1.0f) c[0] *= f, c[1] *= f, c[2] *= f, c[3] *= f;
+        }
+    }, 0, 32);
+    if (g.smooth) ground::smooth_shadow_alpha(fb, ground::smoothing_radius(fb.samples));
 }
 
 // ---- scene translation -----------------------------------------------------
@@ -1310,6 +1360,11 @@ void CyclesBackend::create_static_nodes() {
         sun_object_->set_geometry(sun_);
         sun_object_->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
         sun_object_->set_tfm(frame_z(ccl::make_float3(0, 0, 1)));
+        // Every light also lights the shadow catcher's unshadowed reference
+        // (Cycles leaves a light out of it unless its object is flagged), else
+        // the ground's shadow ratio is >= 1 everywhere and no shadow reaches
+        // alpha. Lights are never catchers themselves (Scene::has_shadow_catcher).
+        sun_object_->set_is_shadow_catcher(true);
     }
     // Toon key point light: emission times the squared distance (Light Falloff
     // "Constant"), so its irradiance does not fall off. Off until Toon uses it.
@@ -1336,6 +1391,7 @@ void CyclesBackend::create_static_nodes() {
         key_point_object_->set_geometry(key_point_);
         key_point_object_->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
         key_point_object_->set_tfm(ccl::transform_identity());
+        key_point_object_->set_is_shadow_catcher(true);
     }
     // Background light: importance sampling of sky / HDRI (Cycles enables it
     // only when the background varies spatially).
@@ -1349,6 +1405,7 @@ void CyclesBackend::create_static_nodes() {
         auto* ob = scene->create_node<ccl::Object>();
         ob->set_geometry(bl);
         ob->set_tfm(ccl::transform_identity());
+        ob->set_is_shadow_catcher(true);
     }
 }
 
@@ -1358,8 +1415,13 @@ void CyclesBackend::sync_passes(uint32_t mask) {
     std::set<ccl::Pass*> dead;
     for (ccl::Pass* p : scene->passes) {
         const ccl::ustring name = p->get_name();
-        if (name == kPassPosition || name == kPassNormal || name == kPassObjectId || name == kPassAo ||
-            name == kAovAlbedo)
+        // The albedo AOV pass stays (created in create_static_nodes; the mask
+        // only decides whether it is read back). Compiled shaders write it at
+        // the offset Cycles last gave it, and Cycles keeps that offset when the
+        // pass goes, so those writes would land in whatever pass takes its
+        // place (in a Photo preview: the shadow catcher's, the ground came
+        // out opaque).
+        if (name == kPassPosition || name == kPassNormal || name == kPassObjectId || name == kPassAo)
             dead.insert(p);
     }
     if (!dead.empty()) scene->delete_nodes(dead);
@@ -1373,7 +1435,6 @@ void CyclesBackend::sync_passes(uint32_t mask) {
     if (mask & kPassBitNormal) add_pass(ccl::PASS_NORMAL, kPassNormal);
     if (mask & kPassBitObjectId) add_pass(ccl::PASS_OBJECT_ID, kPassObjectId);
     if (mask & kPassBitAo) add_pass(ccl::PASS_AO, kPassAo);
-    if (mask & kPassBitAlbedo) add_pass(ccl::PASS_AOV_COLOR, kAovAlbedo);
     synced_pass_mask_ = mask;
 }
 
@@ -1513,6 +1574,9 @@ void CyclesBackend::sync_camera(const Camera& c, uint32_t W, uint32_t H) {
     std::lock_guard<std::mutex> lock(publish_mutex_);
     cam_tfm_ = t;
     cam_ortho_ = ortho;
+    cam_view_ = {cam->get_viewplane_left(), cam->get_viewplane_right(), cam->get_viewplane_bottom(),
+                 cam->get_viewplane_top()};
+    cam_scale_ = ortho ? 1.0f : std::tan(0.5f * cam->get_fov());
 }
 
 void CyclesBackend::sync_environment(const Environment& e, ModeClass mode) {
@@ -1988,7 +2052,10 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
             for (const auto& lamp : env.lights)
                 if (lamp.power > 0) desired.lamps.push_back(lamp);
         }
-        const bool ground = photo ? st.ground && env.ground_mode != 0 : stylised_ground;
+        // Photo: the document's ground plane; over a transparent film (a
+        // backdrop) the switch alone adds a shadow-only ground at the model's
+        // base, so a model without a site does not float.
+        const bool ground = photo ? st.ground && (env.ground_mode != 0 || st.transparent) : stylised_ground;
         if ((photo && st.portals) || ground) {
             struct Window {
                 uint64_t id;
@@ -2060,7 +2127,7 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
                 const auto c = bounds.center(), size = bounds.size();
                 // Fixed elevation (ground_mode 1) or automatic: just below the model.
                 const float z = env.ground_mode == 1 ? float(env.ground_elevation) : bounds.min.z - .0001f;
-                const float r = 8 * std::max({size.x, size.y, size.z, 1.0f});
+                const float r = ground::half_size(size.x, size.y, size.z);
                 desired.has_ground = true;
                 desired.ground_xyzw = {c.x, c.y, z, r};
                 if (photo) {
@@ -2090,6 +2157,10 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
         return;
     }
 
+    // Cycles caches whether the scene has a shadow catcher (it decides the
+    // matte passes) and only re-checks after Object::tag_update; deleting or
+    // creating the ground does not tag it.
+    cs->tag_shadow_catcher_modified();
     if (!room_objects_.empty()) cs->delete_nodes(room_objects_);
     if (!room_geometry_.empty()) cs->delete_nodes(room_geometry_);
     room_objects_.clear();
@@ -2128,7 +2199,9 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
         t.x.w = p.x;
         t.y.w = p.y;
         t.z.w = p.z;
-        place(l, t)->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
+        auto* ob = place(l, t);
+        ob->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
+        ob->set_is_shadow_catcher(true);
     };
     auto axes = [](float3 x, float3 z) {
         const auto y = ccl::normalize(ccl::cross(z, x));

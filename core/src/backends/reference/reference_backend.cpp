@@ -1,6 +1,7 @@
 #include "reference_backend.h"
 
 #include "../../parallel.h"
+#include "../../ground_matte.h"
 #include "../../key_light.h"
 
 #include <algorithm>
@@ -357,6 +358,7 @@ struct CameraRays {
 struct PixelSample {
     Vec3 color, albedo, normal;
     float depth = kInf, ao = 1, id = -1;
+    float matte = 0; // transparent film: the ground's shadow opacity (ground_matte.h)
 };
 
 Vec3 random_unit(Rng& rng) {
@@ -472,15 +474,19 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
         return tmax > 0 ? d / tmax : key_dir;
     };
     const Vec3 bg_colour = mode_background(mode);
-    // AO and Toon ground (RS_RENDER_GROUND): a plane under the model.
-    const bool ground = (ao_mode || toon) && st.ground && !world.inst.empty();
+    // AO and Toon ground (RS_RENDER_GROUND): a plane under the model. Over a
+    // transparent film it is invisible and leaves only its shadow in alpha
+    // (ground_matte.h); Photo then gets one too, as the Cycles backend's
+    // shadow catcher (the document ground of an opaque Photo is not modelled).
+    const bool shadow_ground = st.transparent && (ao_mode || toon || st.mode == RS_MODE_PHOTO);
+    const bool ground = (ao_mode || toon || shadow_ground) && st.ground && !world.inst.empty();
     float ground_z = 0, ground_r = 0;
     Vec3 ground_c{};
     if (ground) {
         const Aabb b = world.tlas.bounds();
         ground_z = scene && scene->environment.ground_mode == 1 ? float(scene->environment.ground_elevation) : b.lo.z - 1e-4f;
         ground_c = (b.lo + b.hi) * 0.5f;
-        ground_r = 8.0f * std::max({b.hi.x - b.lo.x, b.hi.y - b.lo.y, b.hi.z - b.lo.z, 1.0f});
+        ground_r = ground::half_size(b.hi.x - b.lo.x, b.hi.y - b.lo.y, b.hi.z - b.lo.z);
     }
     // The colour a surface takes in the override and stylised modes.
     auto surface_colour = [&](const InstRec& ir, const MatRec& m) {
@@ -521,6 +527,40 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
                     std::fabs(pg.x - ground_c.x) < ground_r && std::fabs(pg.y - ground_c.y) < ground_r) {
                     const Vec3 n{0, 0, ray.d.z < 0 ? 1.0f : -1.0f};
                     const Vec3 po = pg + n * (5e-5f * std::max(1.0f, max_comp(vmax(pg, -pg))));
+                    if (shadow_ground) {
+                        // Shadow only: the share of the light the model takes
+                        // away (1 - shadowed / unshadowed), black, faded with
+                        // distance. AO: the occlusion; Toon: the shade band;
+                        // Photo: sun and sky.
+                        float lit = 1;
+                        auto lum = [](Vec3 v) { return 0.2126f * v.x + 0.7152f * v.y + 0.0722f * v.z; };
+                        if (ao_mode) {
+                            int open = 0;
+                            for (int k = 0; k < 4; ++k)
+                                open += !world.occluded(po, cosine_hemisphere(n, rng.uniform(), rng.uniform()), 0.0f, ao_dist, true, true);
+                            lit = std::pow(float(open) / 4.0f, ao_strength);
+                        } else if (toon) {
+                            float kt;
+                            const Vec3 key = key_at(po, kt);
+                            const Vec3 shade = toon_level(2, 0);
+                            if (dot(n, key) > 0 && world.occluded(po, key, 0.0f, kt, true, true))
+                                lit = (shade.x + shade.y + shade.z) / 3.0f;
+                        } else {
+                            const Vec3 sd = cosine_hemisphere(n, rng.uniform(), rng.uniform());
+                            const float sky = lum(world.sky(sd, false)) * kPi;
+                            float sun = 0, sun_seen = 0;
+                            const float c = dot(n, world.sun_dir);
+                            if (world.env.kind == RS_ENV_SUN_SKY && world.env.sun_strength > 0 && c > 0) {
+                                sun = lum(world.sun_color) * world.env.sun_strength * c;
+                                sun_seen = world.occluded(po, world.sun_dir, 0.0f, kInf, true) ? 0.0f : sun;
+                            }
+                            const float sky_seen = world.occluded(po, sd, 0.0f, kInf, true) ? 0.0f : sky;
+                            lit = sky + sun > 0 ? (sky_seen + sun_seen) / (sky + sun) : 1.0f;
+                        }
+                        const float fade = ground::shadow_fade(std::hypot(pg.x - ground_c.x, pg.y - ground_c.y), ground_r);
+                        out.matte = max_comp(T) * (1.0f - lit) * fade;
+                        break;
+                    }
                     float shade = 1;
                     if (ao_mode) {
                         int open = 0;
@@ -677,7 +717,7 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
             for (uint32_t x = x0; x < x1; ++x) {
                 const size_t i = size_t(y) * W + x;
                 const PixelSample s = trace(x, y, sample);
-                if (st.transparent && s.id >= 0) coverage[i] += 1.0f;
+                if (st.transparent) coverage[i] += s.id >= 0 ? 1.0f : s.matte;
                 float* a = &acc[i * 4];
                 a[0] += s.color.x, a[1] += s.color.y, a[2] += s.color.z, a[3] += s.ao;
                 float* b = &acc_aux[i * 6];
