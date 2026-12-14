@@ -379,9 +379,10 @@
                 <StackPanel Classes="rows">
                   <CheckBox Content="Shadows" IsChecked="{Binding Shadows}" IsVisible="{Binding ShowShadows}" />
                   <!-- Each mode offers backgrounds that suit it, remembered per mode (MainViewModel.Backgrounds.cs). -->
-                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                  <!-- Label above a full-width picker, so names such as "Soft light gradient" are not cut off. -->
+                  <Grid RowDefinitions="Auto,Auto" RowSpacing="3">
                     <TextBlock Text="Background" VerticalAlignment="Center" />
-                    <ComboBox Grid.Column="1" x:Name="BackgroundPicker" ItemsSource="{Binding BackgroundOptions}" AutomationProperties.Name="Background"
+                    <ComboBox Grid.Row="1" x:Name="BackgroundPicker" ItemsSource="{Binding BackgroundOptions}" AutomationProperties.Name="Background"
                               SelectedItem="{Binding SelectedBackgroundOption}" HorizontalAlignment="Stretch">
                       <ComboBox.ItemTemplate>
                         <DataTemplate x:DataType="vm:BackgroundOption">
