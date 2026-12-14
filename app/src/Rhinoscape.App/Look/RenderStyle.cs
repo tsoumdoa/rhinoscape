@@ -222,12 +222,26 @@ public sealed record RenderStyle
     }
 
     /// <summary>
+    /// Exposure lift for a white-model Photo. The meter aims the picture at a mid tone, which turns
+    /// a model that is white all over grey; a light clay gets up to +0.8 EV so it reads as white,
+    /// a mid or dark clay none.
+    /// </summary>
+    public static float ClayExposureBias(Srgb8 clay)
+    {
+        var c = clay.ToLinear();
+        double luminance = 0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B;
+        return (float)(0.8 * Math.Clamp((luminance - 0.25) / 0.4, 0, 1));
+    }
+
+    /// <summary>
     /// The look for a mode: <see cref="Presets.ComposeLook"/> plus outlines, line weight and the
     /// backdrop. None of these restart the render.
     /// </summary>
     public LookData ComposeLook(Preset preset, ViewMode mode, double userExposureEv)
     {
         var look = Presets.ComposeLook(preset, mode, userExposureEv);
+        if (mode == ViewMode.Photo && Surface == SurfaceKind.Clay)
+            look = look with { ExposureEv = look.ExposureEv + ClayExposureBias(ClayColor) };
         bool lines = DrawsOutlines(mode);
         var b = Background;
         return look with

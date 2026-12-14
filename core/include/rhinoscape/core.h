@@ -103,7 +103,8 @@ typedef enum rs_mode {
     RS_MODE_MUTED = 4,
     /* API 0.7. See docs/modes.md. */
     RS_MODE_AO = 5,        /* ambient occlusion only: the surface colour (rs_surface) times
-                            * occlusion, unlit, on white. ao_distance and ao_strength apply */
+                            * occlusion, unlit, on a light ground. ao_distance and
+                            * ao_strength apply */
     RS_MODE_TOON = 6,      /* cel shading: flat tone steps from one key light with cast
                             * shadows, the surface colour (rs_surface), ink outlines */
     RS_MODE_SKETCH = 7,    /* pencil on paper: hatching from tone, hand-drawn outlines */

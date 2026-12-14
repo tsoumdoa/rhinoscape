@@ -90,7 +90,7 @@ public partial class App : Application
                 SceneRecorder? recorder = null;
                 _renderer = RenderController.CreateConnected(session,
                     o.SaveScenePath is null ? null : target => recorder = new SceneRecorder(target));
-                session.SetLook(o.Style.ComposeLook(preset, o.Mode, o.ExposureEv).ToNativeLook());
+                session.SetLook(o.Style.ComposeLook(Presets.LookPreset(o.Lighting, preset), o.Mode, o.ExposureEv).ToNativeLook());
                 if (recorder is not null)
                     _saver = Sync.SceneCapture.Attach(_renderer.Remote!, recorder, o.SaveScenePath!,
                         s => System.Diagnostics.Trace.WriteLine("scene: " + s));
@@ -106,13 +106,13 @@ public partial class App : Application
                 }
                 if (scene.Environment is { } saved) sceneLighting = LightingSource.ForScene(saved);
                 var sky = o.Lighting.IsScene && scene.Environment is { } own ? own : o.Lighting.Resolve(preset, o.PresetHour, o.Rotation);
-                _renderer = RenderController.CreateFromScene(session, scene, sky, o.Style.ComposeLook(preset, o.Mode, o.ExposureEv));
+                _renderer = RenderController.CreateFromScene(session, scene, sky, o.Style.ComposeLook(Presets.LookPreset(o.Lighting, preset), o.Mode, o.ExposureEv));
                 if (o.SaveScenePath is { } copy) SceneFile.WriteAtomic(copy, scene);
             }
             else if (o.Demo)
             {
                 _renderer = RenderController.CreateDemo(session, preset.Environment(o.PresetHour),
-                    o.Style.ComposeLook(preset, o.Mode, o.ExposureEv));
+                    o.Style.ComposeLook(Presets.LookPreset(o.Lighting, preset), o.Mode, o.ExposureEv));
                 if (o.SaveScenePath is { } save)
                 {
                     var recorder = new SceneRecorder();

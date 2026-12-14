@@ -772,9 +772,9 @@ int main(int argc, char** argv) {
             // Steady-state display cost: what every further progressive frame pays.
             std::vector<double> t(look_repeat);
             for (uint32_t r = 0; r < look_repeat; ++r) {
-                const auto t0 = clk::now();
+                const auto r0 = clk::now();
                 rs_look_set(s, &look);
-                t[r] = ms(t0, clk::now());
+                t[r] = ms(r0, clk::now());
             }
             std::sort(t.begin(), t.end());
             std::printf("      display stage: median %.1f ms, min %.1f ms over %u runs\n", t[t.size() / 2], t[0], look_repeat);

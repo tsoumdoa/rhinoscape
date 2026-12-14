@@ -144,6 +144,27 @@ public static class Presets
     public static Preset Default => MorningSun;
 
     /// <summary>
+    /// The look under lighting that does not come from a preset (a Rhino sun, a panorama, a scene
+    /// file's own lighting): the default preset's tone without its exposure offset and white
+    /// balance, which were chosen for that preset's sky and would tint or darken any other light.
+    /// Not in <see cref="All"/>; only its look is used.
+    /// </summary>
+    public static readonly Preset Neutral = new()
+    {
+        Id = "neutral",
+        Name = "Neutral",
+        DefaultHour = MorningSun.DefaultHour,
+        Kind = MorningSun.Kind,
+        Environment = MorningSun.Environment,
+        Look = MorningSun.Look with { ExposureEv = 0f, WhiteBalanceK = 6500f },
+        Swatch = MorningSun.Swatch,
+    };
+
+    /// <summary>The preset whose look applies: the chosen one under preset lighting, else <see cref="Neutral"/>.</summary>
+    public static Preset LookPreset(LightingSource lighting, Preset selected) =>
+        lighting == LightingSource.Local ? selected : Neutral;
+
+    /// <summary>
     /// The look for a preset, mode and user exposure offset. Grain, vignette,
     /// haze and glare are off in Line and Muted.
     /// </summary>

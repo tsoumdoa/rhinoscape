@@ -518,7 +518,7 @@ public partial class MainViewModel : ObservableObject
         if (!_suppressPush && ModeEnvironment != _pushedEnvironment) PushEnvironment();
     }
     private void PushLook() => _host?.SetLook(CurrentStyle.ComposeLook(
-        Lighting == LightingSource.Local ? SelectedPreset : Presets.Default, SelectedMode, ExposureEv));
+        Presets.LookPreset(Lighting, SelectedPreset), SelectedMode, ExposureEv));
     private void PushRenderOptions()
     {
         var options = CurrentRenderOptions;
