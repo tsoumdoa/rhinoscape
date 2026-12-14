@@ -1212,7 +1212,7 @@ TEST_CASE("cycles: the AO overlay reaches preview renders and leaves the render 
         const auto on = display();
         MESSAGE("corner " << green(off, corner) << " -> " << green(on, corner) << ", open " << green(off, open) << " -> "
                           << green(on, open));
-        CHECK(green(on, corner) < green(off, corner) - 10);
+        CHECK(green(on, corner) < green(off, corner) * 0.9); // relative: Toon's corner is in shadow
         CHECK(green(on, open) >= green(off, open) - 3);
         CHECK(on[1] == off[1]); // the sky in the corner
         REQUIRE(rs_render_cancel(s) == RS_OK);

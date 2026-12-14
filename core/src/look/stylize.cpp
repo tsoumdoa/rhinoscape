@@ -780,8 +780,14 @@ void sketch(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, const
     const float chalk_w = 1.f - smoothstep(0.62f, 0.8f, L);
     const float toned = smoothstep(0.2f, 0.42f, L); // 1: chalk for highlights only; 0: chalk draws all light
     const float outline_dark = smoothstep(0.22f, 0.36f, L);
-    float line_col[3];
-    for (int c = 0; c < 3; ++c) line_col[c] = graphite[c] * outline_dark + chalk[c] * (1.f - outline_dark);
+    // On a mid-tone sheet the pencil is pressed harder (a softer, darker lead)
+    // so the shade still reads against the paper.
+    const float soft_lead = 1.f - smoothstep(0.55f, 0.8f, L);
+    float lead[3], line_col[3];
+    for (int c = 0; c < 3; ++c) {
+        lead[c] = graphite[c] + (30.f - graphite[c]) * soft_lead;
+        line_col[c] = lead[c] * outline_dark + chalk[c] * (1.f - outline_dark);
+    }
 
     // Tone: 0 = blank paper .. 1 = darkest; -1 = no surface. Light: how much
     // chalk a surface takes, on the same scale.
@@ -912,7 +918,7 @@ void sketch(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, const
                 if (!hatching[0].empty()) {
                     float clear = 1.f;
                     for (const auto& hl : hatching) clear *= 1.f - hl[i] * (1.f / 255.f);
-                    over(rgb, alpha, graphite, (1.f - clear) * catch_ * graphite_w);
+                    over(rgb, alpha, lead, (1.f - clear) * catch_ * graphite_w);
                 }
                 if (!chalking[0].empty()) {
                     float clear = 1.f;
@@ -1103,6 +1109,7 @@ void ao_overlay(const SceneSnapshot& scene, const FrameBuffers& f, float distanc
     const bool has_oid = f.object_id.size() == n, has_normal = f.normal.size() == n * 4;
 
     // Glass stays clean: its AO is of the pane, not of what is seen through it.
+    // So do translucent and glowing surfaces.
     std::unordered_set<uint32_t> glass;
     if (has_oid)
         for (const auto& [id, inst] : scene.instances) {
@@ -1110,7 +1117,11 @@ void ao_overlay(const SceneSnapshot& scene, const FrameBuffers& f, float distanc
             const auto l = scene.layers.find(inst.layer_id);
             if (l != scene.layers.end() && (l->second.glazing || l->second.ghost)) see_through = true;
             const auto m = scene.materials.find(inst.material_id);
-            if (m != scene.materials.end() && (m->second.transmission > 0.3f || m->second.alpha < 0.6f)) see_through = true;
+            // Glass, translucent paper (shoji, frosted panels), cut-outs and
+            // lamps: they are lit from behind or glow, and AO only greys them.
+            if (m != scene.materials.end() &&
+                (m->second.transmission > 0.1f || m->second.alpha < 0.9f || m->second.emission_strength > 0.f))
+                see_through = true;
             if (see_through) glass.insert(inst.object_index);
         }
 
@@ -1236,8 +1247,11 @@ void ao_overlay(const SceneSnapshot& scene, const FrameBuffers& f, float distanc
         for (uint32_t x = 0; x < w; ++x) {
             const size_t i = size_t(y) * w + x;
             if (!valid[i]) continue;
-            // Four fifths of the occlusion: contact shading, never a black crevice.
-            const float m = 1.f - 0.8f * (1.f - std::pow(std::clamp(ao[i], 0.f, 1.f), strength));
+            // Contact shading, not a dirty room: the curve lets the broad, mild
+            // occlusion of a whole interior fade and keeps the deep occlusion
+            // of contacts and corners; never a black crevice.
+            const float occl = 1.f - std::pow(std::clamp(ao[i], 0.f, 1.f), strength);
+            const float m = 1.f - 0.75f * occl * std::sqrt(occl);
             if (m >= 0.999f) continue;
             uint8_t* p = out.data() + i * 4;
             for (int c = 0; c < 3; ++c) p[c] = uint8_t(p[c] * m + 0.5f);

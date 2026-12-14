@@ -67,12 +67,13 @@ void blueprint(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, co
 bool takes_ao_overlay(rs_mode mode);
 
 // The AO overlay: multiplies the display image (premultiplied sRGB) by
-// 1 - 0.8 (1 - ao^strength), the AO pass after smoothing it along surfaces (same plane
+// 1 - 0.75 o^1.5 with o = 1 - ao^strength, the AO pass after smoothing it along surfaces (same plane
 // and normal, never across silhouettes) over a radius that grows when samples
 // are few and stays well inside the projected `distance`. Silhouette pixels,
 // whose AO the background or a nearer object dilutes, take their value from
-// the surface they belong to. Background and glass (transmissive, cut-out,
-// glazing and ghosted layers) are left alone. Needs the AO and depth passes.
+// the surface they belong to. Background, glass and translucent or glowing
+// surfaces (transmission > 0.1, alpha < 0.9, emission, glazing and ghosted
+// layers) are left alone. Needs the AO and depth passes.
 void ao_overlay(const SceneSnapshot& scene, const FrameBuffers& frame, float distance, float strength,
                 std::vector<uint8_t>& display);
 

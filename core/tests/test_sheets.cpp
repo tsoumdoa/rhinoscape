@@ -249,7 +249,7 @@ TEST_CASE("ao overlay: darkens contact shading, leaves open faces, the backgroun
     const auto before = grey_display(q);
     auto after = before;
     rs::stylize::ao_overlay(q.scene, q.f, 1.f, 1.f, after);
-    CHECK(after[q.at(200, 200)] < 100);                  // in the contact line
+    CHECK(after[q.at(200, 200)] < 110);                  // in the contact line
     CHECK(after[q.at(130, 200)] == before[q.at(130, 200)]); // open face, far from it
     for (uint32_t y = 0; y < 400; ++y)
         for (uint32_t x = 0; x < 400; ++x)
@@ -293,7 +293,7 @@ TEST_CASE("ao overlay: sampling noise is smoothed away") {
     auto px = grey_display(q, 200);
     rs::stylize::ao_overlay(q.scene, q.f, 1.f, 1.f, px);
     const Range r = luma_range(px, q, 130, 130, 270, 270);
-    CHECK(r.mean() == doctest::Approx(160).epsilon(0.05)); // 200 * (1 - 0.8 * 0.25)
+    CHECK(r.mean() == doctest::Approx(181).epsilon(0.05)); // 200 * (1 - 0.75 * 0.25^1.5)
     double var = 0;
     for (uint32_t y = 130; y < 270; ++y)
         for (uint32_t x = 130; x < 270; ++x) var += std::pow(luma(px, q.at(x, y)) - r.mean(), 2);
