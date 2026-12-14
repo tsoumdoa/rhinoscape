@@ -59,16 +59,16 @@ struct Frame {
     size_t at(uint32_t x, uint32_t y) const { return (size_t(y) * f.width + x) * 4; }
 };
 
-std::vector<uint8_t> sketch_of(const Frame& fr, float opacity = 1) {
+std::vector<uint8_t> sketch_of(const Frame& fr, float opacity = 1, const rs::stylize::Sheet& sheet = {}) {
     std::vector<uint8_t> out;
     const auto strokes = rs::diagram::extract_strokes(fr.scene, fr.f.width, fr.f.height, 0.05 * fr.f.height + 8);
-    rs::stylize::sketch(strokes, fr.scene, fr.f, RS_TOON_LIGHT_SUN, opacity, 1.f, out);
+    rs::stylize::sketch(strokes, fr.scene, fr.f, RS_TOON_LIGHT_SUN, opacity, 1.f, out, sheet);
     return out;
 }
-std::vector<uint8_t> blueprint_of(const Frame& fr, float opacity = 1) {
+std::vector<uint8_t> blueprint_of(const Frame& fr, float opacity = 1, const rs::stylize::Sheet& sheet = {}) {
     std::vector<uint8_t> out;
     const auto strokes = rs::diagram::extract_strokes(fr.scene, fr.f.width, fr.f.height, 0.05 * fr.f.height + 8);
-    rs::stylize::blueprint(strokes, fr.scene, fr.f, RS_TOON_LIGHT_SUN, opacity, 1.f, out);
+    rs::stylize::blueprint(strokes, fr.scene, fr.f, RS_TOON_LIGHT_SUN, opacity, 1.f, out, sheet);
     return out;
 }
 int luma(const std::vector<uint8_t>& px, size_t i) { return (px[i] * 2126 + px[i + 1] * 7152 + px[i + 2] * 722) / 10000; }
@@ -230,13 +230,18 @@ TEST_CASE("stylize: Blueprint is deterministic, blue, with white edges and a gri
     CHECK(hi - lo >= 12);
 }
 
-TEST_CASE("stylize: drawn styles leave a transparent background transparent") {
+TEST_CASE("stylize: drawn styles without a sheet (transparent, no backdrop) draw only the marks") {
     Frame fr(540, true);
-    const auto s = sketch_of(fr), b = blueprint_of(fr);
+    rs::stylize::Sheet none;
+    none.kind = rs::stylize::Sheet::None;
+    const auto s = sketch_of(fr, 1, none), b = blueprint_of(fr, 1, none);
     for (const auto* px : {&s, &b}) {
         CHECK((*px)[fr.at(5, 5) + 3] == 0);         // far from the model
-        CHECK((*px)[fr.at(270, 270) + 3] == 255);   // on the model
+        CHECK((*px)[fr.at(270, 270) + 3] < 255);    // an open, lit surface: hardly any marks
         CHECK((*px)[fr.at(530, 300) + 3] == 0);
+        int edge = 0; // the outline at x = 135 is drawn
+        for (uint32_t x = 130; x < 141; ++x) edge = std::max<int>(edge, (*px)[fr.at(x, 270) + 3]);
+        CHECK(edge > 60);
         // Premultiplied: colour never exceeds alpha.
         for (size_t i = 0; i < px->size(); i += 4)
             for (int c = 0; c < 3; ++c) CHECK((*px)[i + c] <= (*px)[i + 3]);
@@ -384,8 +389,8 @@ TEST_CASE("session: the backdrop shows behind transparent renders in every mode,
     w.attach(s);
     box_scene(s);
     REQUIRE(rs_scene_commit(s, 1) == RS_OK);
-    for (rs_mode mode : {RS_MODE_PHOTO, RS_MODE_LINE, RS_MODE_AO, RS_MODE_TOON, RS_MODE_SKETCH, RS_MODE_BLUEPRINT,
-                         RS_MODE_CLAY, RS_MODE_MUTED, RS_MODE_XRAY}) {
+    // Sketch and Blueprint make the backdrop their sheet (test_sheets.cpp).
+    for (rs_mode mode : {RS_MODE_PHOTO, RS_MODE_LINE, RS_MODE_AO, RS_MODE_TOON, RS_MODE_CLAY, RS_MODE_MUTED, RS_MODE_XRAY}) {
         CAPTURE(mode);
         rs_look_desc look = rs::default_look();
         REQUIRE(rs_look_set(s, &look) == RS_OK);

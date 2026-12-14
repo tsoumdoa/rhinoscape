@@ -388,6 +388,13 @@ enum { RS_RENDER_TRANSPARENT = 1u, RS_RENDER_NO_SHADOWS = 2u, RS_RENDER_NO_LAMPS
        RS_RENDER_NO_PORTALS = 8u, RS_RENDER_GROUND = 16u, RS_RENDER_PREVIEW = 32u,
        RS_RENDER_MOTION = 64u,
        RS_RENDER_SOFT_EDGES = 128u /* API 0.7: round hard edges in shading (edge_radius) */ };
+/* API 0.7: soft contact shading multiplied over the display image of RS_MODE_PHOTO,
+ * RS_MODE_MUTED and RS_MODE_TOON (other modes ignore it). It is the AO pass
+ * (rays of ao_distance) smoothed along surfaces, raised to ao_strength; glass,
+ * the background and the linear readback are unchanged. With the flag the
+ * backend also traces the AO pass in RS_RENDER_PREVIEW and RS_RENDER_MOTION
+ * renders, so the shading shows while the camera moves. */
+enum { RS_RENDER_AO_OVERLAY = 256u };
 
 typedef struct rs_render_settings {
     uint32_t struct_size;

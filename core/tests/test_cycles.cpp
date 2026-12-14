@@ -1160,3 +1160,62 @@ TEST_CASE("cycles modes: every mode and surface gives a distinct picture and swi
     CHECK(diff(frames.front(), frames.back()) < 0.03);
     rs_session_destroy(s);
 }
+
+// ---- RS_RENDER_AO_OVERLAY ----
+
+TEST_CASE("cycles: the AO overlay reaches preview renders and leaves the render itself unchanged") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const uint32_t W = 160, H = 120;
+    rs_look_desc look = rs::default_look();
+    look.auto_exposure = 0;
+    REQUIRE(rs_look_set(s, &look) == RS_OK);
+    const auto corner = project(kBoxCamera, W, H, {0.3, -1.05, 0.0});
+    const auto open = project(kBoxCamera, W, H, {-3.0, -2.5, 0.0});
+    auto display = [&] {
+        std::vector<uint8_t> px(size_t(W) * H * 4);
+        rs_frame_info fi{};
+        fi.struct_size = sizeof fi;
+        REQUIRE(rs_frame_read_display(s, px.data(), W * 4, &fi) == RS_OK);
+        return px;
+    };
+    auto green = [&](const std::vector<uint8_t>& px, std::pair<int, int> p) { return int(px[(size_t(p.second) * W + p.first) * 4 + 1]); };
+    for (rs_mode mode : {RS_MODE_PHOTO, RS_MODE_TOON}) {
+        CAPTURE(mode);
+        auto rset = settings(W, H, mode, 16);
+        rset.flags |= RS_RENDER_PREVIEW;
+        w.reset();
+        REQUIRE(rs_render_start(s, &rset) == RS_OK);
+        REQUIRE(w.wait_converged(1));
+        // Off by default: a Photo or Toon preview traces no AO rays.
+        std::vector<float> ao(size_t(W) * H);
+        uint32_t ch = 0;
+        CHECK(rs_frame_read_pass(s, RS_PASS_AO, ao.data(), W * 4, &ch) != RS_OK);
+        const auto off = display();
+        std::vector<float> lin_off(size_t(W) * H * 4), lin_on(lin_off.size());
+        rs_frame_info fi{};
+        fi.struct_size = sizeof fi;
+        REQUIRE(rs_frame_read_linear(s, lin_off.data(), W * 16, &fi) == RS_OK);
+
+        rset.flags |= RS_RENDER_AO_OVERLAY;
+        rset.ao_distance = 1.5f;
+        w.reset();
+        REQUIRE(rs_render_start(s, &rset) == RS_OK);
+        REQUIRE(w.wait_converged(1));
+        CHECK(rs_frame_read_pass(s, RS_PASS_AO, ao.data(), W * 4, &ch) == RS_OK);
+        REQUIRE(rs_frame_read_linear(s, lin_on.data(), W * 16, &fi) == RS_OK);
+        CHECK(lin_on == lin_off); // the AO pass and its distance change nothing else
+        const auto on = display();
+        MESSAGE("corner " << green(off, corner) << " -> " << green(on, corner) << ", open " << green(off, open) << " -> "
+                          << green(on, open));
+        CHECK(green(on, corner) < green(off, corner) - 10);
+        CHECK(green(on, open) >= green(off, open) - 3);
+        CHECK(on[1] == off[1]); // the sky in the corner
+        REQUIRE(rs_render_cancel(s) == RS_OK);
+    }
+    rs_session_destroy(s);
+}

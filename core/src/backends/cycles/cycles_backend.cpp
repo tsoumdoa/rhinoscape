@@ -200,6 +200,15 @@ uint32_t desired_pass_mask(const RenderSettings& st) {
     }
 }
 
+// RS_RENDER_AO_OVERLAY: the display stage smooths the AO pass along surfaces
+// (position, normal and object id), so previews of the overlay modes keep
+// those passes too. Adding passes leaves the combined image unchanged.
+uint32_t overlay_pass_mask(const RenderSettings& st) {
+    if (!st.ao_overlay) return 0;
+    if (st.mode != RS_MODE_PHOTO && st.mode != RS_MODE_MUTED && st.mode != RS_MODE_TOON) return 0;
+    return kPassBitPosition | kPassBitNormal | kPassBitObjectId | kPassBitAo;
+}
+
 // Row-major 4x4 (column vectors) -> Cycles 3x4 affine. Returns false if not finite.
 bool to_transform(const std::array<double, 16>& m, ccl::Transform& t) {
     for (int i = 0; i < 12; ++i)
@@ -2189,7 +2198,7 @@ void CyclesBackend::sync(const SceneSnapshot& scene, const RenderSettings& st, b
     synced_transparent_ = st.transparent;
     synced_shadows_ = st.shadows;
     synced_surface_ = st.surface;
-    sync_passes(desired_pass_mask(st));
+    sync_passes(desired_pass_mask(st) | overlay_pass_mask(st));
     // Cycles writes depth, normal and object id at the first surface at least
     // half opaque. X-ray shells are nearly clear but are what the outlines and
     // depth must follow; elsewhere glass and cut-outs pass them on (default).

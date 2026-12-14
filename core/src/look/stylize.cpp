@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <unordered_set>
 
 
 namespace rs::stylize {
@@ -686,8 +687,76 @@ void hatch_layer(const HatchLayer& L, const std::vector<float>& tone, uint32_t w
 
 } // namespace
 
+// The sheet: its colour per row, its luma and what is drawn on it.
+namespace {
+
+inline float enc255(float v) {
+    if (!(v > 0.f)) return 0.f;
+    if (v >= 1.f) return 255.f;
+    return 255.f * (v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f);
+}
+inline float luma255(const float* c) { return (0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]) * (1.f / 255.f); }
+
+// Median of the non-negative values of `v` (every 29th), or -1 with too few.
+float median_of(const std::vector<float>& v) {
+    std::vector<float> sample;
+    sample.reserve(v.size() / 29 + 1);
+    for (size_t i = 0; i < v.size(); i += 29)
+        if (v[i] >= 0.f) sample.push_back(v[i]);
+    if (sample.size() <= 64) return -1.f;
+    auto mid = sample.begin() + ptrdiff_t(sample.size() / 2);
+    std::nth_element(sample.begin(), mid, sample.end());
+    return *mid;
+}
+
+// Darkest tone per block, so hatching patches over blank areas are skipped.
+std::vector<float> block_maxima(const std::vector<float>& tone, uint32_t w, uint32_t h, uint32_t blk) {
+    const uint32_t bw = (w + blk - 1) / blk, bh = (h + blk - 1) / blk;
+    std::vector<float> block_max(size_t(bw) * bh, -1.f);
+    parallel_for(bh, [&](uint32_t by) {
+        for (uint32_t bx = 0; bx < bw; ++bx) {
+            float m = -1.f;
+            for (uint32_t y = by * blk; y < std::min(h, (by + 1) * blk); ++y)
+                for (uint32_t x = bx * blk; x < std::min(w, (bx + 1) * blk); ++x) m = std::max(m, tone[size_t(y) * w + x]);
+            block_max[size_t(by) * bw + bx] = m;
+        }
+    }, 0, 4);
+    return block_max;
+}
+
+// "Over" in premultiplied colour: col at opacity o over (rgb, alpha).
+inline void over(float* rgb, float& alpha, const float* col, float o) {
+    if (o <= 0.f) return;
+    for (int c = 0; c < 3; ++c) rgb[c] = col[c] * o + rgb[c] * (1.f - o);
+    alpha = o + alpha * (1.f - o);
+}
+
+} // namespace
+
+std::array<float, 3> Sheet::at(uint32_t y, uint32_t height) const {
+    if (top == bottom || height < 2) return top;
+    const float t = float(y) / float(height - 1);
+    return {top[0] + (bottom[0] - top[0]) * t, top[1] + (bottom[1] - top[1]) * t, top[2] + (bottom[2] - top[2]) * t};
+}
+
+Sheet sheet_of(const rs_look_desc& look, bool transparent_render) {
+    Sheet s;
+    if (look.backdrop == RS_BACKDROP_SOLID || look.backdrop == RS_BACKDROP_GRADIENT) {
+        s.kind = Sheet::Colour;
+        const bool gradient = look.backdrop == RS_BACKDROP_GRADIENT;
+        for (int c = 0; c < 3; ++c) {
+            s.top[c] = enc255(look.backdrop_color[c]);
+            s.bottom[c] = enc255(gradient ? look.backdrop_color2[c] : look.backdrop_color[c]);
+        }
+        s.luma = 0.5f * (luma255(s.top.data()) + luma255(s.bottom.data()));
+    } else {
+        s.kind = transparent_render ? Sheet::None : Sheet::Own;
+    }
+    return s;
+}
+
 void sketch(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, const FrameBuffers& f, rs_toon_light light,
-            float opacity, float weight, std::vector<uint8_t>& out) {
+            float opacity, float weight, std::vector<uint8_t>& out, const Sheet& sheet) {
     const uint32_t w = f.width, h = f.height;
     const size_t n = size_t(w) * h;
     out.resize(n * 4);
@@ -698,42 +767,72 @@ void sketch(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, const
     const Vec3 key{kl[0], kl[1], kl[2]};
     const auto [near_d, far_d] = has_depth ? depth_range(f) : std::pair<float, float>{0.f, 1.f};
 
-    // Tone: 0 = blank paper .. 1 = darkest; -1 = no surface.
+    // Warm off-white paper, soft graphite and white chalk.
+    constexpr float paper[3] = {246.f, 243.f, 235.f};
+    constexpr float graphite[3] = {56.f, 58.f, 64.f};
+    constexpr float chalk[3] = {246.f, 244.f, 238.f};
+    const bool own = sheet.kind != Sheet::Colour;
+    const float L = own ? luma255(paper) : sheet.luma;
+    // The medium suits the sheet: graphite shading on light and mid-tone
+    // sheets, white chalk for the light on mid-tone and dark ones (toned-paper
+    // drawing), chalk only on near-black. Outlines in whichever reads.
+    const float graphite_w = smoothstep(0.2f, 0.4f, L);
+    const float chalk_w = 1.f - smoothstep(0.62f, 0.8f, L);
+    const float toned = smoothstep(0.2f, 0.42f, L); // 1: chalk for highlights only; 0: chalk draws all light
+    const float outline_dark = smoothstep(0.22f, 0.36f, L);
+    float line_col[3];
+    for (int c = 0; c < 3; ++c) line_col[c] = graphite[c] * outline_dark + chalk[c] * (1.f - outline_dark);
+
+    // Tone: 0 = blank paper .. 1 = darkest; -1 = no surface. Light: how much
+    // chalk a surface takes, on the same scale.
     const std::vector<float> occl = blurred_occlusion(f, std::max(1, int(std::lround(2.f * k))));
-    std::vector<float> tone(n, -1.f);
+    std::vector<float> tone(n, -1.f), lightness;
+    if (chalk_w > 0.f) lightness.assign(n, -1.f);
     if (has_depth) {
         parallel_for(h, [&](uint32_t y) {
             for (uint32_t x = 0; x < w; ++x) {
                 const size_t i = size_t(y) * w + x;
                 if (!std::isfinite(f.depth[i])) continue;
                 Vec3 nrm;
-                float shade = 0.3f;
-                if (view_normal(f, cam, i, x, y, nrm)) shade = smoothstep(0.55f, -0.35f, float(nrm.dot(key)));
+                float shade = 0.3f, lit = 0.5f;
+                if (view_normal(f, cam, i, x, y, nrm)) {
+                    const float ndl = float(nrm.dot(key));
+                    shade = smoothstep(0.55f, -0.35f, ndl);
+                    // Chalk models form, not only the sun: faces turned to
+                    // the viewer catch some of it too.
+                    const float facing = float(-nrm.dot(cam.ray(x + 0.5, y + 0.5)));
+                    lit = 0.72f * smoothstep(-0.2f, 0.9f, ndl) + 0.28f * std::clamp(facing, 0.f, 1.f);
+                }
                 const float o = smoothstep(0.08f, 0.8f, occl[i]);
-                const float dark = std::max(0.f, 0.55f - albedo_luma(f, i));
+                const float al = albedo_luma(f, i);
+                const float dark = std::max(0.f, 0.55f - al);
                 const float fade = std::clamp((f.depth[i] - near_d) / (far_d - near_d), 0.f, 1.f);
                 tone[i] = std::clamp((0.5f * shade + 0.7f * o + 0.3f * dark) * (1.f - 0.25f * fade), 0.f, 1.f);
+                if (!lightness.empty()) {
+                    const float b = lit * (1.f - 0.85f * o) * (0.6f + 0.4f * std::min(1.f, al / 0.7f));
+                    const float highlight = 0.78f * smoothstep(0.3f, 0.85f, b);
+                    const float drawn = 0.12f + 0.85f * b;
+                    lightness[i] = std::clamp((highlight * toned + drawn * (1.f - toned)) * (1.f - 0.3f * fade), 0.f, 1.f);
+                }
             }
         }, 0, 8);
         // Keep most of the sheet light, as a draughtsman would: when more than
         // half the surfaces would be hatched, lift the whole tone a little.
-        std::vector<float> sample;
-        sample.reserve(n / 29 + 1);
-        for (size_t i = 0; i < n; i += 29)
-            if (tone[i] >= 0.f) sample.push_back(tone[i]);
-        if (sample.size() > 64) {
-            auto mid = sample.begin() + ptrdiff_t(sample.size() / 2);
-            std::nth_element(sample.begin(), mid, sample.end());
-            const float lift = std::max(0.f, *mid - 0.2f) * 0.7f;
-            if (lift > 0.f)
+        // Chalk on a dark sheet likewise keeps to the lit half of the drawing.
+        auto lift = [&](std::vector<float>& t, float keep) {
+            const float mid = median_of(t);
+            const float d = std::max(0.f, mid - keep) * 0.7f;
+            if (d > 0.f)
                 parallel_for(h, [&](uint32_t y) {
                     for (size_t i = size_t(y) * w, e = i + w; i < e; ++i)
-                        if (tone[i] >= 0.f) tone[i] = std::max(0.f, tone[i] - lift);
+                        if (t[i] >= 0.f) t[i] = std::max(0.f, t[i] - d);
                 }, 0, 16);
-        }
+        };
+        lift(tone, 0.2f);
+        if (!lightness.empty()) lift(lightness, 0.45f);
     }
 
-    // Pencil strokes along the edges.
+    // Pencil (or chalk) strokes along the edges.
     std::vector<uint8_t> ink;
     if (opacity > 0 && has_depth) {
         StrokeStyle st;
@@ -761,56 +860,71 @@ void sketch(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, const
         {-142.f * d2r, 6.6f * k, 60.f * k, 6, 0.55f, 0.58f, 0x89ABCDEu},
         {-97.f * d2r, 6.0f * k, 52.f * k, 6, 0.78f, 0.6f, 0x2468ACEu},
     };
+    // Chalk is laid in a little broader and lighter, crossing the graphite.
+    const HatchLayer chalk_layers[3] = {
+        {-38.f * d2r, 7.6f * k, 64.f * k, 6, 0.22f, 0.72f, 0x7C4A1D3u},
+        {-8.f * d2r, 7.0f * k, 56.f * k, 6, 0.5f, 0.7f, 0x3E91B57u},
+        {-128.f * d2r, 6.4f * k, 50.f * k, 6, 0.74f, 0.72f, 0x51F0C29u},
+    };
     const float hatch_hw = std::max(0.32f, 0.5f * k);
-    // Coarse map of the darkest tone per block, so patches over light areas are skipped.
-    const uint32_t blk = 16, bw = (w + blk - 1) / blk, bh = (h + blk - 1) / blk;
-    std::vector<float> block_max(size_t(bw) * bh, -1.f);
-    parallel_for(bh, [&](uint32_t by) {
-        for (uint32_t bx = 0; bx < bw; ++bx) {
-            float m = -1.f;
-            for (uint32_t y = by * blk; y < std::min(h, (by + 1) * blk); ++y)
-                for (uint32_t x = bx * blk; x < std::min(w, (bx + 1) * blk); ++x) m = std::max(m, tone[size_t(y) * w + x]);
-            block_max[size_t(by) * bw + bx] = m;
+    const uint32_t blk = 16;
+    std::vector<uint8_t> hatching[3], chalking[3];
+    if (graphite_w > 0.f && has_depth) {
+        const std::vector<float> block_max = block_maxima(tone, w, h, blk);
+        for (int l = 0; l < 3; ++l) {
+            hatching[l].assign(n, 0);
+            hatch_layer(layers[l], tone, w, h, hatch_hw, std::max(1.5f, 4.f * k), block_max, blk, hatching[l]);
         }
-    }, 0, 4);
-    std::vector<uint8_t> hatching[3];
-    for (int l = 0; l < 3; ++l) {
-        hatching[l].assign(n, 0);
-        if (has_depth) hatch_layer(layers[l], tone, w, h, hatch_hw, std::max(1.5f, 4.f * k), block_max, blk, hatching[l]);
+    }
+    if (!lightness.empty() && has_depth) {
+        const std::vector<float> block_max = block_maxima(lightness, w, h, blk);
+        for (int l = 0; l < 3; ++l) {
+            chalking[l].assign(n, 0);
+            hatch_layer(chalk_layers[l], lightness, w, h, hatch_hw * 1.15f, std::max(1.5f, 4.f * k), block_max, blk,
+                        chalking[l]);
+        }
     }
     const float inv_k = 1.f / std::max(k, 1e-3f);
-    // Warm off-white paper and soft graphite.
-    constexpr float paper[3] = {246.f, 243.f, 235.f};
-    constexpr float graphite[3] = {56.f, 58.f, 64.f};
+    const bool sheet_drawn = sheet.kind != Sheet::None;
+    // Paper texture shows as light on a dark sheet, as shade on a light one.
+    const float texture_add = 10.f * (1.f - smoothstep(0.15f, 0.6f, L));
 
     parallel_for(h, [&](uint32_t y) {
+        const std::array<float, 3> row = own ? std::array<float, 3>{paper[0], paper[1], paper[2]} : sheet.at(y, h);
         for (uint32_t x = 0; x < w; ++x) {
             const size_t i = size_t(y) * w + x;
             uint8_t* p = out.data() + i * 4;
-            const float a = frame_alpha(f, i);
             const float fx = x * inv_k, fy = y * inv_k; // texture space: same drawing at any size
             // Paper: fine tooth, a softer medium grain and broad mottling.
             const float tooth = noise2(0xC0FFEEu, fx * 0.75f, fy * 0.75f);
             const float catch_ = 0.78f + 0.22f * (0.5f + 0.5f * tooth); // graphite catches the tooth
-            const float g = ink.empty() ? 0.f : ink[i] * (1.f / 255.f) * catch_;
-            float rgb[3] = {0.f, 0.f, 0.f};
-            if (a > 0.f) {
+            const float chalk_catch = 0.62f + 0.38f * (0.5f + 0.5f * tooth); // chalk skips the pits more
+            float rgb[3] = {0.f, 0.f, 0.f}, alpha = 0.f;
+            if (sheet_drawn) {
                 const float grain = noise2(0xBEEF01u, fx * 0.16f, fy * 0.11f);
                 const float mottle = noise2(0x5EED02u, fx * 0.006f, fy * 0.006f);
                 const float paper_l = 1.f + 0.011f * tooth + 0.008f * grain + 0.012f * mottle;
-                float coverage = 0.f;
-                if (tone[i] >= 0.f) {
+                const float add = texture_add * (0.6f * tooth + 0.25f * grain + 0.35f * mottle);
+                for (int c = 0; c < 3; ++c) rgb[c] = std::clamp(row[c] * paper_l + add, 0.f, 255.f);
+                alpha = 1.f;
+            }
+            if (has_depth && tone[i] >= 0.f) {
+                if (!hatching[0].empty()) {
                     float clear = 1.f;
                     for (const auto& hl : hatching) clear *= 1.f - hl[i] * (1.f / 255.f);
-                    coverage = (1.f - clear) * catch_;
+                    over(rgb, alpha, graphite, (1.f - clear) * catch_ * graphite_w);
                 }
-                for (int c = 0; c < 3; ++c) rgb[c] = a * (paper[c] * paper_l * (1.f - coverage) + graphite[c] * coverage);
+                if (!chalking[0].empty()) {
+                    float clear = 1.f;
+                    for (const auto& hl : chalking) clear *= 1.f - hl[i] * (1.f / 255.f);
+                    over(rgb, alpha, chalk, (1.f - clear) * chalk_catch * chalk_w);
+                }
             }
-            // Edge strokes over the sheet (premultiplied), also past a
-            // transparent silhouette.
-            const float alpha = g + a * (1.f - g);
+            // Edge strokes over the sheet, also past a silhouette.
+            const float g = ink.empty() ? 0.f : ink[i] * (1.f / 255.f) * (outline_dark > 0.5f ? catch_ : chalk_catch);
+            over(rgb, alpha, line_col, g);
             p[3] = to8(255.f * alpha);
-            for (int c = 0; c < 3; ++c) p[c] = to8(std::min(graphite[c] * g + rgb[c] * (1.f - g), 255.f * alpha));
+            for (int c = 0; c < 3; ++c) p[c] = to8(std::min(rgb[c], 255.f * alpha));
         }
     }, 0, 8);
 }
@@ -818,7 +932,7 @@ void sketch(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, const
 // ------------------------------------------------------------- Blueprint ----
 
 void blueprint(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, const FrameBuffers& f,
-               rs_toon_light light, float opacity, float weight, std::vector<uint8_t>& out) {
+               rs_toon_light light, float opacity, float weight, std::vector<uint8_t>& out, const Sheet& sheet) {
     const uint32_t w = f.width, h = f.height;
     const size_t n = size_t(w) * h;
     out.resize(n * 4);
@@ -829,28 +943,35 @@ void blueprint(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, co
     const Vec3 key{kl[0], kl[1], kl[2]};
     const std::vector<float> occl = blurred_occlusion(f, std::max(1, int(std::lround(1.5f * k))));
 
+    // Deep blueprint blue, its lighter surfaces, white ink; blue ink on a light sheet.
+    constexpr float blue_ground[3] = {20.f, 62.f, 128.f};
+    constexpr float blue_surface[3] = {44.f, 96.f, 164.f};
+    constexpr float white[3] = {236.f, 244.f, 255.f};
+    constexpr float blue_ink[3] = {26.f, 66.f, 142.f};
+    const bool own = sheet.kind != Sheet::Colour;
+    const bool dark = own || sheet.luma < 0.5f;
+    const float* ink_col = dark ? white : blue_ink;
+
     std::vector<uint8_t> ink, hidden;
     Glow glow;
     if (opacity > 0 && has_depth) {
+        // Fine, crisp lines: a technical pen, not a light tube.
         StrokeStyle st;
-        st.radius_outline = std::max(0.45f, 0.9f * k * weight);
-        st.radius_crease = std::max(0.35f, 0.55f * k * weight);
+        st.radius_outline = std::max(0.42f, 0.62f * k * weight);
+        st.radius_crease = std::max(0.32f, 0.4f * k * weight);
         st.ink_outline = 1.f;
-        st.ink_crease = 0.82f;
+        st.ink_crease = 0.8f;
         st.step = std::max(2.f, 6.f * k);
         st.hidden = true;
-        st.hidden_radius = std::max(0.35f, 0.45f * k * weight);
-        st.hidden_ink = 0.42f;
+        st.hidden_radius = std::max(0.3f, 0.36f * k * weight);
+        st.hidden_ink = 0.4f;
         st.dash_on = 9.f * k;
         st.dash_off = 7.f * k;
         rasterize(strokes, f, st, ink, &hidden);
-        glow = glow_of(ink, w, h, std::max(1, int(std::lround(1.5f * k))));
+        // A hint of bloom on dark sheets only, so white lines do not look cut out.
+        if (dark && sheet.kind != Sheet::None) glow = glow_of(ink, w, h, std::max(1, int(std::lround(1.f * k))));
     }
 
-    // Deep blueprint blue, its lighter surfaces, white ink.
-    constexpr float ground[3] = {20.f, 62.f, 128.f};
-    constexpr float surface[3] = {44.f, 96.f, 164.f};
-    constexpr float white[3] = {236.f, 244.f, 255.f};
     const float inv_k = 1.f / std::max(k, 1e-3f);
     const float minor = 30.f * k, major = 5.f * minor;
     const float grid_hw = std::max(0.3f, 0.5f * k);
@@ -860,57 +981,71 @@ void blueprint(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, co
         const float d = std::abs(q - std::round(q)) * spacing;
         return std::clamp(grid_hw + 0.5f - d, 0.f, std::min(1.f, 2.f * grid_hw));
     };
+    const bool sheet_drawn = sheet.kind != Sheet::None;
+    const float uneven_amp = dark ? 1.f : 0.35f;
 
     parallel_for(h, [&](uint32_t y) {
+        float ground[3], surface[3];
+        if (own) {
+            std::copy(blue_ground, blue_ground + 3, ground);
+            std::copy(blue_surface, blue_surface + 3, surface);
+        } else {
+            const auto s = sheet.at(y, h);
+            for (int c = 0; c < 3; ++c) {
+                ground[c] = s[c];
+                // Dark sheets: surfaces a little lighter in the sheet's own hue.
+                // Light sheets: shading is a faint wash of the ink (below).
+                surface[c] = dark ? std::min(255.f, s[c] * 1.3f + (white[c] - s[c]) * 0.07f) : s[c];
+            }
+        }
         for (uint32_t x = 0; x < w; ++x) {
             const size_t i = size_t(y) * w + x;
             uint8_t* p = out.data() + i * 4;
-            const float a = frame_alpha(f, i);
             const float line = ink.empty() ? 0.f : ink[i] * (1.f / 255.f) * opacity;
             const float hid = hidden.empty() ? 0.f : hidden[i] * (1.f / 255.f) * opacity;
-            const float gl = glow.v.empty() ? 0.f : std::min(1.f, 1.6f * glow.at(x, y)) * 0.3f * opacity;
-            float rgb[3] = {0.f, 0.f, 0.f}, alpha = a;
-            if (a > 0.f) {
+            const float gl = glow.v.empty() ? 0.f : std::min(1.f, 1.2f * glow.at(x, y)) * 0.09f * opacity;
+            float rgb[3] = {0.f, 0.f, 0.f}, alpha = 0.f;
+            const bool geo = has_depth && std::isfinite(f.depth[i]);
+            if (sheet_drawn) {
                 const float fx = x * inv_k, fy = y * inv_k;
-                const bool geo = has_depth && std::isfinite(f.depth[i]);
-                const float uneven = 1.f + 0.05f * noise2(0x00B1Eu, fx * 0.004f, fy * 0.004f) +
-                                     0.02f * noise2(0xB1E2u, fx * 0.03f, fy * 0.03f) +
-                                     0.012f * noise2(0xB1E3u, fx * 0.6f, fy * 0.6f);
-                float c3[3];
+                const float uneven = 1.f + uneven_amp * (0.05f * noise2(0x00B1Eu, fx * 0.004f, fy * 0.004f) +
+                                                         0.02f * noise2(0xB1E2u, fx * 0.03f, fy * 0.03f) +
+                                                         0.012f * noise2(0xB1E3u, fx * 0.6f, fy * 0.6f));
                 // Fine grid: minor lines and every fifth one heavier. It is the
                 // sheet, so it shows faintly through the surfaces too.
                 const float gm = std::max(grid_line(x + 0.5f, gx0, minor), grid_line(y + 0.5f, gy0, minor));
                 const float gM = std::max(grid_line(x + 0.5f, gx0, major), grid_line(y + 0.5f, gy0, major));
-                const float gg = std::max(0.07f * gm, 0.17f * gM);
-                if (geo || a < 1.f) {
-                    // Surfaces (and partly covered silhouette pixels on a
-                    // transparent render): lighter blue shaded by the key
-                    // light, the facing ratio and occlusion.
-                    float lit = 0.5f, o = 0.f;
+                const float gg = std::max(0.07f * gm, 0.17f * gM) * (dark ? 1.f : 0.75f);
+                if (geo) {
+                    // Surfaces: shaded by the key light, the facing ratio and occlusion.
+                    float lit = 0.5f;
                     Vec3 nrm;
-                    if (geo) {
-                        if (view_normal(f, cam, i, x, y, nrm)) {
-                            const float ndl = float(nrm.dot(key));
-                            const float facing = float(-nrm.dot(cam.ray(x + 0.5, y + 0.5)));
-                            lit = std::clamp(0.62f * (0.5f + 0.5f * ndl) + 0.38f * facing, 0.f, 1.f);
-                        }
-                        o = occl[i];
+                    if (view_normal(f, cam, i, x, y, nrm)) {
+                        const float ndl = float(nrm.dot(key));
+                        const float facing = float(-nrm.dot(cam.ray(x + 0.5, y + 0.5)));
+                        lit = std::clamp(0.62f * (0.5f + 0.5f * ndl) + 0.38f * facing, 0.f, 1.f);
                     }
-                    const float m = (0.72f + 0.42f * lit) * (1.f - 0.5f * o);
+                    const float o = occl[i];
                     const float gs = 0.35f * gg;
-                    for (int c = 0; c < 3; ++c)
-                        c3[c] = (ground[c] + (surface[c] - ground[c]) * m) * uneven * (1.f - gs) + white[c] * gs;
+                    if (dark) {
+                        const float m = (0.72f + 0.42f * lit) * (1.f - 0.5f * o);
+                        for (int c = 0; c < 3; ++c)
+                            rgb[c] = (ground[c] + (surface[c] - ground[c]) * m) * uneven * (1.f - gs) + ink_col[c] * gs;
+                    } else {
+                        const float wash = std::clamp(0.04f + 0.1f * (1.f - lit) + 0.24f * o, 0.f, 0.4f);
+                        for (int c = 0; c < 3; ++c)
+                            rgb[c] = (ground[c] * uneven * (1.f - wash) + ink_col[c] * wash) * (1.f - gs) + ink_col[c] * gs;
+                    }
                 } else {
-                    for (int c = 0; c < 3; ++c) c3[c] = ground[c] * uneven * (1.f - gg) + white[c] * gg;
+                    for (int c = 0; c < 3; ++c) rgb[c] = ground[c] * uneven * (1.f - gg) + ink_col[c] * gg;
                 }
-                for (int c = 0; c < 3; ++c) rgb[c] = a * (c3[c] * (1.f - hid) + white[c] * hid);
+                for (int c = 0; c < 3; ++c) rgb[c] = std::min(rgb[c], 255.f);
+                alpha = 1.f;
             }
-            // Glow, then the crisp line, each white "over" (premultiplied).
-            for (const float o : {gl, line}) {
-                if (o <= 0.f) continue;
-                for (int c = 0; c < 3; ++c) rgb[c] = white[c] * o + rgb[c] * (1.f - o);
-                alpha = o + alpha * (1.f - o);
-            }
+            // Hidden dashes, glow, then the crisp line, each "over" (premultiplied).
+            over(rgb, alpha, ink_col, hid);
+            over(rgb, alpha, ink_col, gl);
+            over(rgb, alpha, ink_col, line);
             p[3] = to8(255.f * alpha);
             for (int c = 0; c < 3; ++c) p[c] = to8(std::min(rgb[c], 255.f * alpha));
         }
@@ -950,6 +1085,162 @@ void backdrop(std::vector<uint8_t>& out, uint32_t w, uint32_t h, const rs_look_d
                 p[c] = uint8_t(std::min(255, p[c] + (bg * inv + 127) / 255));
             }
             p[3] = 255;
+        }
+    }, 0, 16);
+}
+
+// ------------------------------------------------------------ AO overlay ----
+
+bool takes_ao_overlay(rs_mode mode) { return mode == RS_MODE_PHOTO || mode == RS_MODE_MUTED || mode == RS_MODE_TOON; }
+
+void ao_overlay(const SceneSnapshot& scene, const FrameBuffers& f, float distance, float strength,
+                std::vector<uint8_t>& out) {
+    const uint32_t w = f.width, h = f.height;
+    const size_t n = size_t(w) * h;
+    if (n == 0 || f.ao.size() != n || f.depth.size() != n || out.size() < n * 4) return;
+    distance = distance > 0 && std::isfinite(distance) ? distance : 1.f;
+    strength = std::clamp(strength > 0 && std::isfinite(strength) ? strength : 1.f, 0.25f, 4.f);
+    const bool has_oid = f.object_id.size() == n, has_normal = f.normal.size() == n * 4;
+
+    // Glass stays clean: its AO is of the pane, not of what is seen through it.
+    std::unordered_set<uint32_t> glass;
+    if (has_oid)
+        for (const auto& [id, inst] : scene.instances) {
+            bool see_through = false;
+            const auto l = scene.layers.find(inst.layer_id);
+            if (l != scene.layers.end() && (l->second.glazing || l->second.ghost)) see_through = true;
+            const auto m = scene.materials.find(inst.material_id);
+            if (m != scene.materials.end() && (m->second.transmission > 0.3f || m->second.alpha < 0.6f)) see_through = true;
+            if (see_through) glass.insert(inst.object_index);
+        }
+
+    // Per pixel: position (camera space), normal towards the camera, the
+    // footprint of one pixel at that depth, and whether it is a surface the
+    // overlay shades.
+    const CameraRays cam(scene.camera, w, h);
+    std::vector<float> pos(n * 3), nrm(n * 3), foot(n), ao(n), tmp(n);
+    std::vector<uint8_t> valid(n);
+    parallel_for(h, [&](uint32_t y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * w + x;
+            const float d = f.depth[i];
+            bool ok = std::isfinite(d) && d > 0.f;
+            if (ok && has_oid) {
+                const float id = f.object_id[i];
+                ok = id >= 0.f && !glass.count(uint32_t(id));
+            }
+            valid[i] = ok;
+            const float a = f.ao[i];
+            ao[i] = ok && std::isfinite(a) ? std::clamp(a, 0.f, 1.f) : 1.f;
+            if (!ok) continue;
+            const double px = (x + 0.5 - cam.cx) * cam.inv_scale, py = (y + 0.5 - cam.cy) * cam.inv_scale;
+            Vec3 p;
+            if (cam.ortho) p = cam.right * px - cam.up * py + cam.forward * double(d);
+            else p = cam.ray(x + 0.5, y + 0.5) * double(d);
+            pos[i * 3] = float(p.x), pos[i * 3 + 1] = float(p.y), pos[i * 3 + 2] = float(p.z);
+            foot[i] = float(cam.ortho ? cam.inv_scale : d * cam.inv_scale);
+            Vec3 nv;
+            if (!(has_normal && view_normal(f, cam, i, x, y, nv))) nv = cam.ray(x + 0.5, y + 0.5) * -1.0;
+            nrm[i * 3] = float(nv.x), nrm[i * 3 + 1] = float(nv.y), nrm[i * 3 + 2] = float(nv.z);
+        }
+    }, 0, 16);
+
+    auto plane_gap = [&](size_t i, size_t j) {
+        const float* a = &pos[i * 3];
+        const float* b = &pos[j * 3];
+        const float* m = &nrm[i * 3];
+        return std::abs(m[0] * (b[0] - a[0]) + m[1] * (b[1] - a[1]) + m[2] * (b[2] - a[2]));
+    };
+    // Silhouette pixels: the background or a nearer object covers part of
+    // them, so their AO is diluted. They are not used as sources and take the
+    // value of their own surface.
+    std::vector<uint8_t> trusted(n);
+    parallel_for(h, [&](uint32_t y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * w + x;
+            if (!valid[i]) continue;
+            bool ok = true;
+            const int dx[4] = {-1, 1, 0, 0}, dy[4] = {0, 0, -1, 1};
+            for (int q = 0; q < 4 && ok; ++q) {
+                const int xx = int(x) + dx[q], yy = int(y) + dy[q];
+                if (xx < 0 || yy < 0 || xx >= int(w) || yy >= int(h)) continue;
+                const size_t j = size_t(yy) * w + xx;
+                if (!std::isfinite(f.depth[j])) ok = false; // background: diluted
+                else if (valid[j] && plane_gap(i, j) > 3.f * foot[i] && f.depth[j] < f.depth[i]) ok = false;
+                else if (!valid[j] && f.depth[j] < f.depth[i]) ok = false; // behind glass edge
+            }
+            trusted[i] = ok;
+        }
+    }, 0, 16);
+
+    // Few samples mean more noise: a wider kernel. The kernel stays inside a
+    // fraction of the projected AO distance, so distant contact shading is
+    // not smeared into the open.
+    const float scale = h / 720.f;
+    const float noise = std::clamp(std::sqrt(32.f / float(std::max(1u, f.samples))), 1.f, 2.2f);
+    const int rmax = std::clamp(int(std::lround(5.f * scale * noise)), 2, 32);
+    std::vector<float> gauss(size_t(rmax + 1) * (rmax + 1));
+    for (int r = 1; r <= rmax; ++r) {
+        const float s = std::max(1.f, 0.55f * r);
+        for (int q = 0; q <= r; ++q) gauss[size_t(r) * (rmax + 1) + q] = std::exp(-0.5f * q * q / (s * s));
+    }
+    // Each pass carries a confidence: silhouette pixels start almost
+    // untrusted, and a pixel filtered only from such pixels stays so, so a
+    // row of silhouette pixels cannot pass its diluted AO on.
+    std::vector<float> conf(n), conf2(n);
+    for (size_t i = 0; i < n; ++i) conf[i] = trusted[i] ? 1.f : 0.02f;
+    auto pass = [&](const std::vector<float>& src, const std::vector<float>& csrc, std::vector<float>& dst,
+                    std::vector<float>& cdst, bool vertical) {
+        parallel_for(h, [&](uint32_t y) {
+            for (uint32_t x = 0; x < w; ++x) {
+                const size_t i = size_t(y) * w + x;
+                if (!valid[i]) {
+                    dst[i] = 1.f, cdst[i] = 0.f;
+                    continue;
+                }
+                const int r = std::clamp(int(0.45f * distance / foot[i]), 1, rmax);
+                const float* g = &gauss[size_t(r) * (rmax + 1)];
+                const float* ni = &nrm[i * 3];
+                float sum = 0.f, wsum = 0.f, wall = 0.f;
+                const int c = vertical ? int(y) : int(x), len = vertical ? int(h) : int(w);
+                const int q0 = std::max(0, c - r), q1 = std::min(len - 1, c + r);
+                for (int q = q0; q <= q1; ++q) {
+                    const size_t j = vertical ? size_t(q) * w + x : size_t(y) * w + q;
+                    if (!valid[j]) continue;
+                    const int off = std::abs(q - c);
+                    const float tol = foot[i] * (1.f + 0.5f * off);
+                    const float gap = plane_gap(i, j) / tol;
+                    if (gap > 3.f) continue;
+                    const float* nj = &nrm[j * 3];
+                    float nd = std::max(0.f, ni[0] * nj[0] + ni[1] * nj[1] + ni[2] * nj[2]);
+                    nd *= nd, nd *= nd, nd *= nd; // ^8
+                    const float wt = g[off] * std::exp(-gap * gap) * nd;
+                    const float we = wt * csrc[j];
+                    sum += we * src[j];
+                    wsum += we;
+                    wall += wt;
+                }
+                dst[i] = wsum > 1e-9f ? sum / wsum : src[i];
+                cdst[i] = wall > 1e-9f ? wsum / wall : csrc[i];
+            }
+        }, 0, 8);
+    };
+    pass(ao, conf, tmp, conf2, false);
+    pass(tmp, conf2, ao, conf, true);
+    // A second round evens out what one separable pass leaves.
+    pass(ao, conf, tmp, conf2, false);
+    pass(tmp, conf2, ao, conf, true);
+
+    // Multiply, as an AO layer is laid over a picture (display-encoded values).
+    parallel_for(h, [&](uint32_t y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * w + x;
+            if (!valid[i]) continue;
+            // Four fifths of the occlusion: contact shading, never a black crevice.
+            const float m = 1.f - 0.8f * (1.f - std::pow(std::clamp(ao[i], 0.f, 1.f), strength));
+            if (m >= 0.999f) continue;
+            uint8_t* p = out.data() + i * 4;
+            for (int c = 0; c < 3; ++c) p[c] = uint8_t(p[c] * m + 0.5f);
         }
     }, 0, 16);
 }

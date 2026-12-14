@@ -132,6 +132,7 @@ const char* const kUsage =
     "  --surface material|clay|layer  --clay-color r,g,b  --ao-distance D  --ao-strength S\n"
     "  --toon-bands N  --toon-light sun|camera  --edge-radius R\n"
     "  --transparent  --no-shadows  --no-lamps  --no-portals  --ground  --soft-edges  --preview\n"
+    "  --ao-overlay                 contact shading over Photo, Muted and Toon (--ao-distance, --ao-strength)\n"
     "Look (defaults per mode when none is given; each one given overrides that default):\n"
     "  --exposure EV  --no-auto-exposure  --view agx|standard  --white-balance K  --contrast C\n"
     "  --saturation S  --vignette V  --grain G  --haze H  --glare G  --line-weight W  --outline O\n"
@@ -477,6 +478,7 @@ int main(int argc, char** argv) {
         else if (a == "--no-portals") base_settings.flags |= RS_RENDER_NO_PORTALS;
         else if (a == "--ground") base_settings.flags |= RS_RENDER_GROUND;
         else if (a == "--soft-edges") base_settings.flags |= RS_RENDER_SOFT_EDGES;
+        else if (a == "--ao-overlay") base_settings.flags |= RS_RENDER_AO_OVERLAY;
         else if (a == "--preview") base_settings.flags |= RS_RENDER_PREVIEW;
         // ---- look
         else if (a == "--exposure") { if (!f32(lo.exposure)) return bad("EV"); }
