@@ -15,8 +15,6 @@ How it is organised
 
   index.txt          this file: the entry point
   SOURCES.txt        where every file here came from, with its SHA-256
-  paper001.txt       ambientCG Paper 001, embedded in the core (CC0 1.0).
-                     Staged from assets/ by the Windows app build.
   environments.txt   Poly Haven HDRIs (CC0 1.0), authors and asset hashes.
   materials.txt      CC0 material sources, credits and scan hashes.
   managed/<id>/      .NET assemblies and their native helpers (app only)

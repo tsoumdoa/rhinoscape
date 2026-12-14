@@ -72,7 +72,7 @@ internal static class LiveFrameProbe
                 _ = CheckExport(renderer, vm, root, prefix, Path.GetFileName(directory) == "locked");
             }
             else if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null &&
-                Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM") is "Line" or "Paper" or "Muted" or "Photo")
+                Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM") is "Line" or "Muted" or "Photo")
                 _ = ExportDiagrams(renderer, prefix);
             else
                 File.Move(prefix + ".tmp", prefix + ".txt");
@@ -179,14 +179,15 @@ internal static class LiveFrameProbe
             vm.CameraLocked = false;
             vm.FollowRhino = false;
             vm.WalkMode = true;
+            var walkStart = vm.Camera!;
             vm.Move(1, 0, 0, .5);
             vm.Pitch = -12;
             vm.FieldOfView = 60;
             var size = new ExportSize("probe", 640, 360);
             await renderer.ExportPngAsync(prefix + "-free.png", size);
             var local = remote.AppliedCamera!;
-            if (original == null || Math.Abs((local.Eye - original.Eye).Length - 1) > 1e-6 ||
-                local.Eye.Z != original.Eye.Z || Math.Abs(ViewCamera.Pitch(local) + 12) > 1e-6 || local.FovYDeg != 60)
+            if (original == null || Math.Abs((local.Eye - walkStart.Eye).Length - 1) > 1e-6 ||
+                local.Eye.Z != walkStart.Eye.Z || Math.Abs(ViewCamera.Pitch(local) + 12) > 1e-6 || local.FovYDeg != 60)
                 throw new Exception("The free view did not apply the requested walk, pitch and lens.");
             vm.FollowRhino = true;
             await renderer.ExportPngAsync(prefix + "-sync.png", size);

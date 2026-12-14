@@ -28,7 +28,7 @@ public sealed class AppOptions
     public const string Usage = """
         Rhinoscape.App [options]
           --demo                 open the built-in demo scene (no Rhino needed)
-          --mode <mode>          photo | line | paper | muted (default photo)
+          --mode <mode>          photo | line | muted (default photo)
           --lighting <source>    preset | rhino (pipe only) | cloudy | midday | sunset | dusk | studio | warehouse
           --rotation <degrees>   panorama rotation, 0 to 360
           --pipe <name>          connect to the Rhino plugin
@@ -48,7 +48,6 @@ public sealed class AppOptions
     public static AppOptions Parse(IReadOnlyList<string> args)
     {
         var o = new AppOptions();
-        bool lightingSpecified = false;
         for (int i = 0; i < args.Count; i++)
         {
             string a = args[i];
@@ -57,7 +56,6 @@ public sealed class AppOptions
             {
                 case "--demo": o.Demo = true; break;
                 case "--lighting":
-                    lightingSpecified = true;
                     var id = Next();
                     o.Lighting = LightingSource.Available(true, true).FirstOrDefault(x =>
                         x.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
@@ -100,8 +98,6 @@ public sealed class AppOptions
         if (o.Width == 0 || o.Height == 0) throw new ArgumentException("--size must be non-zero");
         if (o.SmokeOutput is { } file && Path.GetExtension(file).ToLowerInvariant() is not (".png" or ".exr"))
             throw new ArgumentException("--smoke expects a .png or .exr path");
-        if (!lightingSpecified && o.Pipe != null && o.Mode is not (ViewMode.Line or ViewMode.Muted))
-            o.Lighting = LightingSource.Rhino;
         if (o.Lighting == LightingSource.Rhino && o.Pipe == null)
             throw new ArgumentException("Rhino sun requires --pipe");
         if (o.Lighting.Asset != null && o.Backend == RsBackendKind.Reference)
@@ -109,7 +105,7 @@ public sealed class AppOptions
         if (!double.IsFinite(o.Rotation) || o.Rotation is < 0 or > 360 || (o.Rotation != 0 && o.Lighting.Asset == null))
             throw new ArgumentException("Use --rotation 0 to 360 with a panorama");
         if (o.Lighting != LightingSource.Local && o.Mode is ViewMode.Muted or ViewMode.Line)
-            throw new ArgumentException("Lighting selection applies to Photo and Paper");
+            throw new ArgumentException("Lighting selection applies to Photo");
         return o;
     }
 

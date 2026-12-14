@@ -345,6 +345,13 @@ public class WorkspaceTests
             follow.Focus();
             KeyStroke(PhysicalKey.Space);
             Assert.False(vm.CanNavigate);
+            Assert.False(vm.WalkMode);
+            view.Focus();
+            KeyStroke(PhysicalKey.Space);
+            Assert.True(vm.CanNavigate);
+            Assert.True(vm.WalkMode);
+            follow.Focus();
+            KeyStroke(PhysicalKey.Space);
             KeyStroke(PhysicalKey.Tab);
             var camera = window.FindControl<Button>("CameraLock")!;
             Assert.True(camera.IsFocused);

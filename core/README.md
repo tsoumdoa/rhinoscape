@@ -95,7 +95,7 @@ build\zig\bin\rscore-cli.exe --backend reference --samples 64 --out out
 
 ## Look pipeline
 
-Order: exposure (log-average luminance metered to 0.18, clamped to +-16 EV, plus
+Order: exposure (trimmed log-average luminance metered to 0.18, clamped to +-16 EV, plus
 the EV offset) -> white balance -> vignette -> view transform (AgX or plain
 sRGB) -> saturation -> sRGB encode -> contrast (S-curve fixing 0, 0.5, 1) ->
 deterministic film grain -> premultiplied RGBA8.
@@ -133,7 +133,7 @@ A compact progressive path tracer, not the product renderer.
 - Modes: CLAY (matte 0.8 white, 3-bounce diffuse, sun NEE + sky), LINE (layer
   colour x 1-ray AO, white background), PHOTO (base-colour diffuse, Schlick
   specular/metal lobe with roughness jitter, thin straight-through
-  transmission, alpha cut-out, emission). PAPER renders as CLAY and MUTED as
+  transmission, alpha cut-out, emission). MUTED renders as
   PHOTO for now.
 - Environments: uniform, and sun + sky (an analytic gradient sky plus a sun
   disc with NEE; sun strength is irradiance). HDRI returns `RS_ERR_UNSUPPORTED`.

@@ -60,6 +60,7 @@ public interface IRenderHost
     /// <summary>Rhino's viewport shape, when known. The view fills its pane and
     /// marks this frame inside it.</summary>
     double? FrameAspect => null;
+    double? GroundHeight(Vec3 eye) => null;
     Bounds3? Extents => null;
     Bounds3? Pick(double x, double y) => null;
     void SetLocalCamera(CameraData camera);

@@ -53,7 +53,7 @@ try
     {
         Send(new ViewSettingsSave { RequestId = 1, ViewName = view, Settings = new ViewSettings
         {
-            Mode = "Paper", Lighting = "preset", PresetId = "overcast-soft", ExposureEv = 1.25,
+            Mode = "Photo", Lighting = "preset", PresetId = "overcast-soft", ExposureEv = 1.25,
             TimeOfDay = 12, MaxSamples = 32,
         }});
         if (Read<ViewSettingsResult>(m => m.RequestId == 1).Status != ViewSettingsStatus.Saved)
@@ -72,7 +72,7 @@ try
     {
         if (!list.Views.Any(v => v.Name == view && v.HasSettings)) throw new Exception("Lost view data");
         var auto = Read<ViewSettingsApply>(m => m.Reason == ViewSettingsReason.SessionStart);
-        if (auto.Settings.Mode != "Paper" || auto.Settings.ExposureEv != 1.25) throw new Exception("Wrong auto recall");
+        if (auto.Settings.Mode != "Photo" || auto.Settings.ExposureEv != 1.25) throw new Exception("Wrong auto recall");
     }
     var material = await oak.Task.WaitAsync(TimeSpan.FromSeconds(20));
     foreach (var t in material.Textures)
@@ -88,7 +88,7 @@ try
     }
     Send(new ViewSettingsRequest { RequestId = 3, ViewName = view });
     var recalled = Read<ViewSettingsApply>(m => m.RequestId == 3);
-    if (recalled.Settings.Mode != "Paper" || recalled.Settings.ExposureEv != 1.25)
+    if (recalled.Settings.Mode != "Photo" || recalled.Settings.ExposureEv != 1.25)
         throw new Exception("Wrong recall");
     if (phase == "reopen")
     {

@@ -495,7 +495,9 @@ float log_average_luminance(const float* rgba, uint32_t width, uint32_t height, 
     if (!rgba || width == 0 || height == 0) return 0.0f;
     const double pixels = double(width) * height;
     const uint32_t step = std::max<uint32_t>(1, uint32_t(std::sqrt(pixels / 65536.0)));
-    double sum = 0;
+    // Quarter-stop bins retain exact log sums, including for a uniform frame.
+    struct Bin { double sum = 0; uint64_t count = 0; };
+    std::array<Bin, 160> bins{};
     uint64_t n = 0;
     for (uint32_t y = step / 2; y < height; y += step) {
         const float* row = rgba + size_t(y) * stride_floats;
@@ -503,13 +505,26 @@ float log_average_luminance(const float* rgba, uint32_t width, uint32_t height, 
             const float* p = row + size_t(x) * 4;
             if (!(p[3] > 0)) continue;
             float l = luminance(p[0], p[1], p[2]);
-            if (!std::isfinite(l)) continue;
-            l = std::clamp(l, 1e-6f, 1e6f);
-            sum += std::log(double(l));
+            if (!std::isfinite(l) || l <= 0) continue;
+            const double ev = std::log2(double(std::clamp(l, 1e-6f, 1e6f)));
+            auto& bin = bins[size_t((ev + 20) * 4)];
+            bin.sum += ev;
+            ++bin.count;
             ++n;
         }
     }
-    return n ? float(std::exp(sum / double(n))) : 0.0f;
+    if (!n) return 0;
+    // Trim deep shadows and bright windows before averaging the room in EV.
+    const uint64_t first = n / 20, last = n - n / 5;
+    double sum = 0;
+    uint64_t start = 0;
+    for (const auto& bin : bins) {
+        const uint64_t end = start + bin.count;
+        const auto lo = std::max(start, first), hi = std::min(end, last);
+        if (hi > lo) sum += bin.sum * double(hi - lo) / double(bin.count);
+        start = end;
+    }
+    return float(std::exp2(sum / double(last - first)));
 }
 
 float exposure_scale(const rs_look_desc& look, float log_avg) {

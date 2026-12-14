@@ -149,6 +149,14 @@ public partial class MainViewModel : ObservableObject
     /// <summary>Why the camera controls are off, shown beside their heading.</summary>
     public string? CameraNote => CameraLocked ? "Locked" : FollowRhino && !IsDemo ? "Synced to Rhino" : null;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(MotionLabel))] private bool _walkMode;
+    partial void OnWalkModeChanged(bool value)
+    {
+        const double eyeHeight = 1.65; // metres above the first surface below the camera
+        if (value && CanNavigate && _host?.Camera is { } camera &&
+            _host.GroundHeight(camera.Eye) is double floor)
+            SetView(ViewCamera.Move(camera, 0, 0, floor + eyeHeight - camera.Eye.Z, true));
+    }
+
     public string MotionLabel => WalkMode ? "Walk" : "Fly";
     [ObservableProperty] private double _moveSpeed = 2;
     [ObservableProperty] private double _lineWeight = 1;
@@ -466,6 +474,7 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnFollowRhinoChanged(bool value)
     {
+        if (value) WalkMode = false;
         _host?.SetCameraLocked(CameraLocked || !value);
         NotifyCamera();
     }

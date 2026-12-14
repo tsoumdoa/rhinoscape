@@ -47,7 +47,7 @@ TEST_CASE("a box scene renders non-black in every mode") {
     w.attach(s);
     box_scene(s);
     REQUIRE(rs_scene_commit(s, 1) == RS_OK);
-    const rs_mode modes[] = {RS_MODE_PHOTO, RS_MODE_CLAY, RS_MODE_LINE, RS_MODE_PAPER, RS_MODE_MUTED};
+    const rs_mode modes[] = {RS_MODE_PHOTO, RS_MODE_CLAY, RS_MODE_LINE, RS_MODE_MUTED};
     std::vector<float> lin(48 * 32 * 4);
     std::vector<uint8_t> disp(48 * 32 * 4);
     std::vector<float> id(48 * 32);

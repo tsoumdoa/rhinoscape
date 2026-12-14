@@ -3,7 +3,7 @@ using Rhinoscape.App.Scene;
 
 namespace Rhinoscape.App.Look;
 
-public enum ViewMode { Photo = 0, Line = 2, Paper = 3, Muted = 4 }
+public enum ViewMode { Photo = 0, Line = 2, Muted = 4 }
 
 /// <summary>
 /// Look stage parameters (mirrors rs_look_desc). Changing these never restarts rendering.
@@ -47,9 +47,6 @@ public sealed record LookData(
         d.line_weight = LineWeight;
         return d;
     }
-
-    /// <summary>The same look without the photographic effects (diagram modes).</summary>
-    public LookData WithoutEffects() => this with { Grain = 0f, Vignette = 0f, Haze = 0f, Glare = 0f };
 }
 
 /// <summary>
@@ -149,8 +146,7 @@ public static class Presets
 
     /// <summary>
     /// The look for a preset, mode and user exposure offset. Grain, vignette,
-    /// haze and glare are off in the diagram modes (Line, Paper) and in
-    /// Muted, which use flat light.
+    /// haze and glare are off in Line and Muted.
     /// </summary>
     public static LookData ComposeLook(Preset preset, ViewMode mode, double userExposureEv)
     {
@@ -160,10 +156,7 @@ public static class Presets
             return new LookData((float)userExposureEv, AutoExposure: false, View: RsViewTransform.Standard);
         if (mode == ViewMode.Muted)
             return new LookData((float)userExposureEv + 0.35f, Contrast: 0.9f);
-        var look = preset.Look with { ExposureEv = preset.Look.ExposureEv + (float)userExposureEv };
-        if (mode == ViewMode.Paper)
-            look = look.WithoutEffects();
-        return look;
+        return preset.Look with { ExposureEv = preset.Look.ExposureEv + (float)userExposureEv };
     }
 }
 

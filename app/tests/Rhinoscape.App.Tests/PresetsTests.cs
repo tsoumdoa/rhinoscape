@@ -37,7 +37,6 @@ public class PresetsTests
 
     [Theory]
     [InlineData(ViewMode.Line)]
-    [InlineData(ViewMode.Paper)]
     [InlineData(ViewMode.Muted)]
     public void Diagram_modes_have_no_photographic_effects(ViewMode mode)
     {

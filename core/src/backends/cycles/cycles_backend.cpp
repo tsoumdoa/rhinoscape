@@ -178,7 +178,6 @@ uint32_t desired_pass_mask(const RenderSettings& st) {
     if (!st.preview && !st.motion) return kPassMaskAll;
     switch (st.mode) {
     case RS_MODE_CLAY:
-    case RS_MODE_PAPER:
         return kPassBitPosition | kPassBitNormal | kPassBitObjectId | kPassBitAo;
     case RS_MODE_LINE:
         return kPassBitPosition | kPassBitObjectId | kPassBitAo | kPassBitAlbedo;
@@ -217,8 +216,7 @@ ccl::Transform frame_z(ccl::float3 z) {
 enum class ModeClass { Photo, Clay, Line };
 ModeClass mode_class(rs_mode m) {
     switch (m) {
-    case RS_MODE_CLAY:
-    case RS_MODE_PAPER: return ModeClass::Clay;
+    case RS_MODE_CLAY: return ModeClass::Clay;
     case RS_MODE_LINE: return ModeClass::Line;
     default: return ModeClass::Photo; // PHOTO, MUTED (muting is a look-stage operation)
     }
@@ -1167,14 +1165,14 @@ void CyclesBackend::sync_integrator(ModeClass mode, const RenderSettings& st) {
     switch (mode) {
     case ModeClass::Photo:
         if (st.motion) {
-            it->set_max_bounce(4);
-            it->set_max_diffuse_bounce(2);
+            it->set_max_bounce(6);
+            it->set_max_diffuse_bounce(3);
             it->set_max_glossy_bounce(2);
             it->set_max_transmission_bounce(4);
             it->set_transparent_max_bounce(6);
         } else {
-            it->set_max_bounce(8);
-            it->set_max_diffuse_bounce(4);
+            it->set_max_bounce(12);
+            it->set_max_diffuse_bounce(8);
             it->set_max_glossy_bounce(4);
             it->set_max_transmission_bounce(8);
             it->set_transparent_max_bounce(8);

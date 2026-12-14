@@ -65,6 +65,23 @@ public class ViewCameraTests
         }
     }
 
+    [Fact]
+    public void Ground_uses_nearest_visible_triangle_below_eye_in_world_space()
+    {
+        var cache = new NavigationCache();
+        cache.Mesh(1, new MeshData([0,0,0, 1,0,0, 0,1,1], [0,1,2]));
+        void Floor(ulong id, double z, bool visible = true) =>
+            cache.Instance(id, new(1, Scene.Transforms.ScaleTranslate(2, 2, 2, 10, 10, z), 1, 0, 1, visible));
+        Floor(1, -3);
+        Floor(2, 2);
+        Floor(3, 4, false);
+        Floor(4, 8);
+        cache.Commit();
+        Assert.Equal(2.5, cache.Current.GroundHeight(new(10.5, 10.5, 6)));
+        Assert.Equal(-2.5, cache.Current.GroundHeight(new(10.5, 10.5, 1)));
+        Assert.Null(cache.Current.GroundHeight(new(11.5, 11.5, 6)));
+    }
+
     [Theory]
     [InlineData(Projection.Parallel)]
     [InlineData(Projection.Perspective)]

@@ -171,7 +171,8 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
-        if (Viewport.IsFocused && _vm?.CanNavigate == true && !e.KeyModifiers.HasFlag(KeyModifiers.Alt) &&
+        if (Viewport.IsFocused && _vm != null && !e.KeyModifiers.HasFlag(KeyModifiers.Alt) &&
+            (_vm.CanNavigate || (e.Key == Key.Space && _vm.BeginNavigation())) &&
             e.Key is Key.W or Key.A or Key.S or Key.D or Key.Q or Key.E or Key.Space)
         {
             if (_held.Add(e.Key))

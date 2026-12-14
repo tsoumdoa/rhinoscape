@@ -133,7 +133,6 @@ void rs_session::ensure_display_locked() {
         std::memset(display.data(), 0, bytes);
     if (frame_mode == RS_MODE_LINE && line_scene) rs::diagram::line(*line_scene, frame, display, lk.line_weight);
     if (frame_mode == RS_MODE_CLAY) rs::diagram::clay(frame, display);
-    if (frame_mode == RS_MODE_PAPER) rs::diagram::paper(frame, display);
     if (frame_mode == RS_MODE_MUTED) rs::diagram::muted(display);
     display_valid = true;
 }

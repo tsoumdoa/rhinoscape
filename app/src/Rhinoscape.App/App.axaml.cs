@@ -116,7 +116,7 @@ public partial class App : Application
             if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null &&
                 Environment.GetEnvironmentVariable("RS_SMOKE_SUN") == "1")
                 vm.Lighting = LightingSource.Rhino;
-            if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null && diagram is "Line" or "Paper" or "Muted" or "Photo")
+            if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null && diagram is "Line" or "Muted" or "Photo")
             {
                 vm.SelectedMode = Enum.Parse<ViewMode>(diagram);
                 vm.Lighting = LightingSource.Local;

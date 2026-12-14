@@ -1,10 +1,10 @@
 # Lighting in Windows build 0.1.0
 
-Choose **Photo** or **Paper**. Open **Look** and choose a lighting source. **Preset lighting** starts with Overcast soft. Choosing another source keeps the current exposure adjustment. Returning to preset lighting restores the selected preset and its time of day. Line uses layer colours and Muted keeps its fixed overcast light.
+Choose **Photo**. Open **Look** and choose a lighting source. **Preset lighting** starts with Overcast soft. Choosing another source keeps the current exposure adjustment. Returning to preset lighting restores the selected preset and its time of day. Line uses layer colours and Muted keeps its fixed overcast light.
 
 ## Follow the document sun
 
-Live sessions start with **Rhino sun**. Change the sun in Rhino with manual direction or the document’s location, north, date and time. Rhino computes the direction. Cycles uses a physical sky and a separate directional light. Disabling the sun in Rhino changes the environment to a uniform sky. When no sun data arrives, the app uses Overcast soft.
+Live sessions start with **Overcast soft**. Select **Rhino sun** to follow the document. Change the sun in Rhino with manual direction or the document’s location, north, date and time. Rhino computes the direction. Cycles uses a physical sky and a separate directional light. Disabling the sun in Rhino changes the environment to a uniform sky. When no sun data arrives, the app uses Overcast soft.
 
 The app keeps the latest document light even during local lighting edits. Switching to Rhino sun applies that light immediately. A new document snapshot replaces the previous light. Camera lock leaves lighting updates enabled. As with other scene changes, a Rhino edit during a fresh export cancels the render.
 

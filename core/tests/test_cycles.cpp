@@ -454,7 +454,7 @@ TEST_CASE("cycles: transparency and shadow flags survive switching modes and res
     REQUIRE(rs_scene_commit(s, 1) == RS_OK);
     auto st = settings(96, 64, RS_MODE_CLAY, 4);
     st.flags = RS_RENDER_TRANSPARENT | RS_RENDER_NO_SHADOWS;
-    for (auto mode : {RS_MODE_CLAY, RS_MODE_LINE, RS_MODE_PAPER, RS_MODE_MUTED, RS_MODE_PHOTO}) {
+    for (auto mode : {RS_MODE_CLAY, RS_MODE_LINE, RS_MODE_MUTED, RS_MODE_PHOTO}) {
         w.reset();
         st.mode = mode;
         REQUIRE(rs_render_start(s, &st) == RS_OK);

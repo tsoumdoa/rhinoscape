@@ -39,7 +39,7 @@ def verify(root, case, device="hip"):
     if case == "locked":
         labels.extend(["locked", "moved"])
     if case == "diagrams":
-        labels.extend(["Line", "Paper", "Muted"])
+        labels.extend(["Line", "Muted"])
     if case == "sun":
         labels.extend(["morning", "evening", "dim", "disabled", "restored"])
     if case == "lamps":

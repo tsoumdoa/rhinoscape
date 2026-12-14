@@ -131,7 +131,7 @@ if ($Case -eq 'motion') {
     }
     Add-RhinoCommand '_RhinoscapeClose'
 } elseif ($Case -eq 'diagrams') {
-    foreach ($mode in 'Line','Paper','Muted') {
+    foreach ($mode in 'Line','Muted') {
         Add-Load section section $mode
         Add-RhinoCommand '_RhinoscapeClose'
     }

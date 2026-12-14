@@ -7,7 +7,7 @@ the .3dm. Recall updates the look while Rhino controls the camera.
 
 | Setting | Stored as |
 | --- | --- |
-| Mode | `Photo`, `Clay`, `Line`, `Paper` or `Muted` |
+| Mode | `Photo`, `Line` or `Muted` |
 | Lighting | `preset` (preset lighting), `rhino` (Rhino sun) or a bundled panorama id (`cloudy`, `midday`, `sunset`, `dusk`, `studio`, `warehouse`) |
 | Preset | preset id, e.g. `golden-hour` |
 | Rotation | panorama rotation, degrees |

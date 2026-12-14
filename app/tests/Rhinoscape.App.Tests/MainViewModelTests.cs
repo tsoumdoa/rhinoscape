@@ -30,6 +30,8 @@ public class MainViewModelTests
         public List<(double Width, double Height)> ViewportSizes { get; } = [];
         public void SetViewportSize(double width, double height) => ViewportSizes.Add((width, height));
         public CameraData? Camera { get; private set; } = new OrbitCamera().ToCameraData();
+        public double? Floor { get; set; }
+        public double? GroundHeight(Vec3 eye) => Floor;
         public void SetLocalCamera(CameraData camera) => Camera = camera;
         public void Navigate(NavigateKind kind, double dx, double dy, double viewHeight) => Navigations.Add(kind);
         public List<bool> CameraLocks { get; } = [];
@@ -63,6 +65,25 @@ public class MainViewModelTests
     }
 
     [Fact]
+    public void Walk_sets_eye_level_once_and_preserves_view_direction()
+    {
+        var (vm, host) = Create();
+        var initial = host.Camera!;
+        vm.WalkMode = true;
+        Assert.Equal(initial, host.Camera);
+        vm.WalkMode = false;
+        host.Floor = -2;
+        vm.WalkMode = true;
+        var walk = host.Camera!;
+        Assert.Equal(-.35, walk.Eye.Z, 8);
+        Assert.Equal(initial.Eye.X, walk.Eye.X);
+        Assert.Equal(initial.Eye.Y, walk.Eye.Y);
+        Assert.Equal(0, (ViewCamera.Forward(initial) - ViewCamera.Forward(walk)).Length, 8);
+        vm.WalkMode = false;
+        Assert.Equal(walk, host.Camera);
+    }
+
+    [Fact]
     public void Lighting_sources_preserve_local_time_exposure_and_rotation()
     {
         var host = new FakeHost();
@@ -85,7 +106,7 @@ public class MainViewModelTests
         Assert.Equal(125f, host.Environments[^1].HdriRotationDeg);
         vm.SelectedMode = ViewMode.Muted;
         Assert.False(vm.ShowRotation);
-        vm.SelectedMode = ViewMode.Paper;
+        vm.SelectedMode = ViewMode.Photo;
         Assert.True(vm.ShowRotation);
         vm.Lighting = LightingSource.Local;
         Assert.True(vm.ShowPresets);
@@ -106,7 +127,8 @@ public class MainViewModelTests
             Assert.True(File.Exists(item.PathOnDisk));
         }
         Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--lighting", "rhino"]));
-        Assert.Equal(LightingSource.Rhino, AppOptions.Parse(["--pipe", "test"]).Lighting);
+        Assert.Equal(LightingSource.Local, AppOptions.Parse(["--pipe", "test"]).Lighting);
+        Assert.Equal(LightingSource.Rhino, AppOptions.Parse(["--pipe", "test", "--lighting", "rhino"]).Lighting);
         Assert.Equal(LightingSource.Local, AppOptions.Parse(["--pipe", "test", "--lighting", "preset"]).Lighting);
         Assert.Equal(LightingSource.Local, AppOptions.Parse(["--pipe", "test", "--mode", "Line"]).Lighting);
         Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--lighting", "sunset", "--rotation", "NaN"]));
@@ -238,9 +260,9 @@ public class MainViewModelTests
         vm.SelectedPresetItem = vm.PresetItems.Single(p => p.Preset == Presets.GoldenHour);
         host.Reset();
 
-        vm.SelectedMode = ViewMode.Paper;
+        vm.SelectedMode = ViewMode.Line;
 
-        Assert.Equal(ViewMode.Paper, Assert.Single(host.Options).Mode);
+        Assert.Equal(ViewMode.Line, Assert.Single(host.Options).Mode);
         var look = Assert.Single(host.Looks);
         Assert.Equal(0f, look.Grain);
         Assert.Equal(0f, look.Vignette);

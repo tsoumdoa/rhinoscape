@@ -629,7 +629,7 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: unsupported flags");
         if (d->width == 0 || d->height == 0 || d->width > 16384 || d->height > 16384)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: width/height must be 1..16384");
-        if (d->mode < RS_MODE_PHOTO || d->mode > RS_MODE_MUTED)
+        if (d->mode < RS_MODE_PHOTO || (d->mode > RS_MODE_LINE && d->mode != RS_MODE_MUTED))
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: unknown mode");
         if (!std::isfinite(d->preview_scale) || d->preview_scale < 0 || d->preview_scale > 1)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: preview_scale must be in [0, 1] (0 = full)");

@@ -20,6 +20,10 @@ you export. The linear readback and EXR export never include the look.
 The output is sRGB RGBA8 with premultiplied alpha. Alpha passes through the look unchanged.
 Haze and glare only add light to covered pixels, so transparent backgrounds stay transparent.
 
+Photo and Muted meter positive luminance from covered pixels. The meter drops
+the darkest 5% and brightest 20% before averaging in log space so bright windows
+have less influence on interior exposure. Line uses the EV offset alone.
+
 ## AgX
 
 Rhinoscape's AgX matches Blender's **AgX** view on an **sRGB** display (Blender 4.0 and
@@ -91,7 +95,7 @@ exposure (`app/src/Rhinoscape.App/Look/Presets.cs`).
 | Gallery white | 0 | 0 | High key, neutral |
 | Dusk interior | 0 | 0.35 (lamps) | 7200 K |
 
-Clay, Line, Paper and Muted turn off grain, vignette, haze and glare (`Presets.ComposeLook`).
+Line and Muted turn off grain, vignette, haze and glare (`Presets.ComposeLook`).
 The core also never applies haze or glare in `RS_MODE_LINE`, because its fills are unlit layer
 colours.
 

@@ -404,10 +404,9 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
     CameraRays cam;
     cam.setup(scene ? scene->camera : Camera{}, W, H);
     rs_mode mode = st.mode;
-    if (mode == RS_MODE_PAPER) mode = RS_MODE_CLAY;
     if (mode == RS_MODE_MUTED) mode = RS_MODE_PHOTO;
     const bool photo = mode == RS_MODE_PHOTO;
-    const int max_depth = photo ? 4 : 3;
+    const int max_depth = photo ? 8 : 3;
     const float ao_dist = st.ao_distance > 0 ? st.ao_distance : 1.0f;
 
     FrameBuffers fb;

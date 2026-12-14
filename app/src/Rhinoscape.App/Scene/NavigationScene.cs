@@ -53,6 +53,20 @@ internal sealed record NavigationScene(NavigationItem[] Items, Bounds3? Extents)
             (camera.Target - camera.Eye + offset) * (1 / (camera.Target - camera.Eye).Length);
         double near = Math.Max(.00001, camera.NearClip);
         double closest = camera.FarClip > near ? camera.FarClip : double.PositiveInfinity;
+        var hit = FirstHit(origin, ray, near, closest)?.ObjectIndex;
+        Bounds3? result = null;
+        if (hit != null)
+            foreach (var item in Items)
+                if (item.Instance.ObjectIndex == hit)
+                    result = result?.Union(item.Bounds) ?? item.Bounds;
+        return result;
+    }
+
+    public double? GroundHeight(Vec3 eye) =>
+        eye.Z - FirstHit(eye, Vec3.UnitZ * -1, 0, double.PositiveInfinity)?.Distance;
+
+    private (uint ObjectIndex, double Distance)? FirstHit(Vec3 origin, Vec3 ray, double near, double closest)
+    {
         uint? hit = null;
         foreach (var item in Items)
         {
@@ -80,12 +94,7 @@ internal sealed record NavigationScene(NavigationItem[] Items, Bounds3? Extents)
                 }
             }
         }
-        Bounds3? result = null;
-        if (hit != null)
-            foreach (var item in Items)
-                if (item.Instance.ObjectIndex == hit)
-                    result = result?.Union(item.Bounds) ?? item.Bounds;
-        return result;
+        return hit is uint id ? (id, closest) : null;
     }
 }
 

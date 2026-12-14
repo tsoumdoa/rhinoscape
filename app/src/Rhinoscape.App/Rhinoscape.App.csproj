@@ -32,8 +32,6 @@
     <InternalsVisibleTo Include="Rhinoscape.App.Tests" />
     <None Include="../../../notices/**/*" Link="ThirdPartyNotices/%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="../../../assets/paper001.txt" Link="ThirdPartyNotices/paper001.txt"
-          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../../../assets/environments.txt" Link="ThirdPartyNotices/environments.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../../../assets/environments/*.hdr" Link="Environments/%(Filename)%(Extension)"

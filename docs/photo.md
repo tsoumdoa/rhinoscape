@@ -9,10 +9,9 @@ package hashes and the outstanding Raytraced comparison.
 ## Render the current view
 
 1. Run `RhinoscapeOpen` in Rhino. The app follows the active viewport.
-2. Choose **Photo**. Live sessions start with **Rhino sun**. Open **Look** and select **Preset lighting**
-   for Overcast soft, Morning sun, Golden hour, Gallery white or Dusk interior.
-   The demo starts with Overcast soft. [Six panoramas](lighting.md) are included.
-3. Use **Exposure** to adjust the result. The [look pipeline](look.md) applies
+2. Choose **Photo**. Live sessions and the demo start with **Overcast soft**.
+   Open **Look** to change the preset or follow **Rhino sun** in a live session. [Six panoramas](lighting.md) are included.
+3. Use **Exposure** to adjust the automatic meter in EV. The [look pipeline](look.md) applies
    an AgX transform, white balance, depth haze, glare and grain according to the preset.
 4. Use **Advanced** to set maximum samples and resolution. Use **Export** to
    save the preview, render a larger PNG or write [multi-channel EXR](v0.md).
@@ -71,8 +70,10 @@ the camera settles. The app waits 180 ms after the last movement before
 restarting the full render. **As shown** requires a fresh rendered preview.
 Larger exports use the latest camera and the same frame proportions as the view.
 
-Walk keeps forward movement level. There is no floor detection or collision
-handling. In Free, use **Look → Camera** for speed, pitch, vertical field of
+Press Space in the viewport to enter Free and switch to Walk. The camera moves
+to 1.65 m above the first visible surface directly below it, keeping its viewing
+direction. With no surface below, the height stays unchanged. Forward movement
+stays level. Walk does not continuously follow terrain or prevent collisions. In Free, use **Look → Camera** for speed, pitch, vertical field of
 view (5–150° in perspective) and vertical shift in two-point.
 
 In **Line**, open **Look → Line weight** to set the stroke width from
@@ -102,7 +103,7 @@ view look does not store them.
 ## Lighting in Advanced
 
 **Rhino lights** follows enabled, visible point, spot, rectangular, linear and
-directional lights in Photo, Clay and Paper. This is independent of the selected
+directional lights in Photo. This is independent of the selected
 sky. Explicit watts are multiplied by Rhino intensity. The fallback is 60 for
 local emitters and 3 for distant lights. Linear lights use a 20 mm strip.
 Only the first 4,096 active lights are sent. IES profiles are outside this build.

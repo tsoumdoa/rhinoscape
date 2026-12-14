@@ -287,7 +287,7 @@
                   <views:SliderField Label="Time" ValueText="{Binding TimeOfDayText}" IsVisible="{Binding ShowPresets}"
                                      Minimum="{Binding MinHour}" Maximum="{Binding MaxHour}" Value="{Binding TimeOfDay}"
                                      AutomationProperties.Name="Time of day" SmallChange="0.25" LargeChange="1" />
-                  <views:SliderField x:Name="ExposureSlider" Label="Exposure" ValueText="{Binding ExposureText}"
+                  <views:SliderField x:Name="ExposureSlider" Label="Exposure" ToolTip.Tip="Adjust automatic exposure in Photo and Muted. Line uses manual exposure." ValueText="{Binding ExposureText}"
                                      Minimum="-3" Maximum="3" Value="{Binding ExposureEv}" AutomationProperties.Name="Exposure in EV"
                                      TickFrequency="0.1" IsSnapToTickEnabled="True" SmallChange="0.1" LargeChange="0.5" />
                 </StackPanel>
@@ -311,7 +311,7 @@
                   <views:SliderField Label="Speed" ValueText="{Binding MoveSpeed, StringFormat='{}{0:0.#} m/s'}"
                                      Minimum="0.5" Maximum="12" SmallChange="0.5" Value="{Binding MoveSpeed}"
                                      AutomationProperties.Name="Movement speed in metres per second" />
-                  <CheckBox Content="Walk at fixed height" IsChecked="{Binding WalkMode}" />
+                  <CheckBox Content="Walk at eye level (1.65 m)" IsChecked="{Binding WalkMode}" />
                 </StackPanel>
                 <TextBlock Classes="section" Text="SCENE" />
                 <StackPanel Classes="rows" Orientation="Horizontal" Spacing="12">

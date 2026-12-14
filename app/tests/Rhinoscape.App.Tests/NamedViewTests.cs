@@ -38,7 +38,7 @@ public class NamedViewTests
 
     private static ViewSettings Saved() => new()
     {
-        Mode = "Paper", PresetId = "golden-hour", Lighting = "rhino", RotationDeg = 0, TimeOfDay = 18.25, ExposureEv = -0.7,
+        Mode = "Muted", PresetId = "golden-hour", Lighting = "rhino", RotationDeg = 0, TimeOfDay = 18.25, ExposureEv = -0.7,
         Shadows = false, TransparentBackground = true, MaxSamples = 1024, ResolutionScale = 0.5,
     };
 
@@ -55,7 +55,7 @@ public class NamedViewTests
         var vm = Vm();
         var skipped = vm.ApplyViewSettings(Saved());
         Assert.Empty(skipped);
-        Assert.Equal(ViewMode.Paper, vm.SelectedMode);
+        Assert.Equal(ViewMode.Muted, vm.SelectedMode);
         Assert.Equal(LightingSource.Rhino, vm.Lighting);
         Assert.Equal(Presets.GoldenHour, vm.SelectedPreset);
         Assert.Equal(18.25, vm.TimeOfDay); // set after the preset, which resets time and exposure
@@ -67,16 +67,18 @@ public class NamedViewTests
         Assert.Equal(Saved(), vm.CaptureViewSettings());
     }
 
-    [Fact]
-    public void Retired_mode_is_skipped_without_losing_other_named_view_settings()
+    [Theory]
+    [InlineData("Clay")]
+    [InlineData("Paper")]
+    public void Retired_mode_is_skipped_without_losing_other_named_view_settings(string retired)
     {
         var vm = Vm();
         var legacy = Saved();
-        legacy.Mode = "Clay";
+        legacy.Mode = retired;
         Assert.Single(vm.ApplyViewSettings(legacy));
         Assert.Equal(ViewMode.Photo, vm.SelectedMode);
         Assert.Equal(Presets.GoldenHour, vm.SelectedPreset);
-        Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--mode", "clay"]));
+        Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--mode", retired]));
     }
 
     [Fact]
@@ -168,7 +170,7 @@ public class NamedViewTests
         Assert.Equal(s2, wire.Sent.Single().Item1);
         wire.Sent.Clear();
         link.OnMessage(s2, new ViewSettingsApply { RequestId = req2.RequestId, Reason = ViewSettingsReason.Requested, ViewName = "A", Settings = Saved() });
-        Assert.Equal(ViewMode.Paper, vm.SelectedMode);
+        Assert.Equal(ViewMode.Muted, vm.SelectedMode);
         Assert.Empty(wire.Sent);
 
         // When the pipe refuses, nothing stays pending.
@@ -186,19 +188,19 @@ public class NamedViewTests
         link.OnMessage(s1, List(null, ("A", true), ("B", true)));
 
         link.OnMessage(s1, new ViewSettingsApply { Reason = ViewSettingsReason.ViewRestored, ViewName = "B", Settings = Saved() });
-        Assert.Equal(ViewMode.Paper, vm.SelectedMode);
+        Assert.Equal(ViewMode.Muted, vm.SelectedMode);
         Assert.Equal("B", vm.SelectedNamedView!.Name);
 
         vm.RecallOnViewRestore = false;
         var other = Saved(); other.Mode = "Line";
         link.OnMessage(s1, new ViewSettingsApply { Reason = ViewSettingsReason.ViewRestored, ViewName = "A", Settings = other });
-        Assert.Equal(ViewMode.Paper, vm.SelectedMode);
+        Assert.Equal(ViewMode.Muted, vm.SelectedMode);
         vm.RecallOnViewRestore = true;
 
         // After a reconnect the user's current settings win over SessionStart.
         vm.ExposureEv = -1.25;
         link.OnMessage(Guid.NewGuid(), new ViewSettingsApply { Reason = ViewSettingsReason.SessionStart, ViewName = "A", Settings = other });
-        Assert.Equal(ViewMode.Paper, vm.SelectedMode);
+        Assert.Equal(ViewMode.Muted, vm.SelectedMode);
         Assert.Equal(-1.25, vm.ExposureEv);
     }
 
@@ -208,6 +210,6 @@ public class NamedViewTests
         var vm = Vm();
         var link = new NamedViewLink(vm, new Wire().Send);
         link.OnMessage(Guid.NewGuid(), new ViewSettingsApply { Reason = ViewSettingsReason.SessionStart, ViewName = "A", Settings = Saved() });
-        Assert.Equal(ViewMode.Paper, vm.SelectedMode);
+        Assert.Equal(ViewMode.Muted, vm.SelectedMode);
     }
 }

@@ -100,7 +100,6 @@ typedef enum rs_mode {
     RS_MODE_PHOTO = 0,
     RS_MODE_CLAY = 1,  /* material override: matte white, sky light, AO */
     RS_MODE_LINE = 2,  /* layer colour, AO and projected mesh edges */
-    RS_MODE_PAPER = 3, /* clay/line x paper texture, grain */
     RS_MODE_MUTED = 4
 } rs_mode;
 

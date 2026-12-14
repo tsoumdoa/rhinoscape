@@ -57,7 +57,6 @@ const char* mode_name(rs_mode m) {
     case RS_MODE_PHOTO: return "photo";
     case RS_MODE_CLAY: return "clay";
     case RS_MODE_LINE: return "line";
-    case RS_MODE_PAPER: return "paper";
     case RS_MODE_MUTED: return "muted";
     }
     return "?";
@@ -104,7 +103,7 @@ int usage() {
     std::fprintf(stderr,
                  "usage: rscore-cli [--backend reference|cycles|auto] [--device auto|cpu|hip|hiprt|cuda|optix|oneapi|metal]\n"
                  "                  [--denoiser auto|off|cpu|gpu] [--samples N] [--width W] [--height H]\n"
-                 "                  [--modes line,photo,paper,muted] [--out DIR] [--grid XxY] [--threads N]\n"
+                 "                  [--modes line,photo,muted] [--out DIR] [--grid XxY] [--threads N]\n"
                  "                  [--camera ex,ey,ez,tx,ty,tz] [--list-devices]\n");
     return 2;
 }
@@ -165,7 +164,6 @@ int main(int argc, char** argv) {
         while (std::getline(ss, m, ',')) {
             if (m == "photo") modes.push_back(RS_MODE_PHOTO);
             else if (m == "line") modes.push_back(RS_MODE_LINE);
-            else if (m == "paper") modes.push_back(RS_MODE_PAPER);
             else if (m == "muted") modes.push_back(RS_MODE_MUTED);
             else return usage();
         }

@@ -55,13 +55,6 @@ add_library(rs_core_obj OBJECT
   src/backends/reference/bvh.cpp
   src/backends/reference/reference_backend.cpp)
 target_link_libraries(rs_core_obj PUBLIC rs_core_headers)
-# Bake the paper height map into the DLL. No runtime dependency on a
-# working directory, image codec or external texture search path.
-set(RS_PAPER "${CMAKE_CURRENT_SOURCE_DIR}/../assets/paper001.r8")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RS_PAPER}")
-file(READ "${RS_PAPER}" RS_PAPER_HEX HEX)
-string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," RS_PAPER_DATA "${RS_PAPER_HEX}")
-file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/paper_data.inc" CONTENT "${RS_PAPER_DATA}\n")
 target_include_directories(rs_core_obj PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 find_package(Threads REQUIRED)
 target_link_libraries(rs_core_obj PUBLIC Threads::Threads)

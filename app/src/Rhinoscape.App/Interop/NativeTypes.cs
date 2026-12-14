@@ -29,7 +29,7 @@ public enum RsDeviceKind : int { Auto = 0, Cpu = 1, Hip = 2, HipRt = 3, Cuda = 4
 
 public enum RsDenoiserDevice : int { Auto = 0, Off = 1, Cpu = 2, Gpu = 3 }
 
-public enum RsMode : int { Photo = 0, Line = 2, Paper = 3, Muted = 4 }
+public enum RsMode : int { Photo = 0, Line = 2, Muted = 4 }
 
 public enum RsProjection : int { Perspective = 0, Parallel = 1 }
 

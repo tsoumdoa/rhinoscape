@@ -376,8 +376,6 @@ How it is organised
 
   index.txt          this file: the entry point
   SOURCES.txt        where every file here came from, with its SHA-256
-  paper001.txt       ambientCG Paper 001, embedded in the core (CC0 1.0).
-                     Staged from assets/ by the Windows app build.
   environments.txt   Poly Haven HDRIs (CC0 1.0), authors and asset hashes.
   materials.txt      CC0 material sources, credits and scan hashes.
   managed/<id>/      .NET assemblies and their native helpers (app only)
@@ -563,7 +561,7 @@ def check(build_dir: Path) -> int:
             errors.append(f"Missing or modified notice {rel}")
     for name in sorted(expected - indexed):
         errors.append(f"Missing notice from SOURCES.txt: {name}")
-    for rel, source in (("index.txt", OUT), ("SOURCES.txt", OUT), ("paper001.txt", REPO / "assets"),
+    for rel, source in (("index.txt", OUT), ("SOURCES.txt", OUT),
                         ("environments.txt", REPO / "assets")):
         file = shipped / rel
         if not file.is_file() or file.read_bytes() != (source / rel).read_bytes():

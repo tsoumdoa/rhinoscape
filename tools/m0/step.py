@@ -138,7 +138,7 @@ def start(folder):
     if folder:
         os.mkdir(path(folder))
         photo = folder in ("morning-sun", "golden-hour", "overcast-soft", "gallery-white", "dusk-interior")
-        mode = "Photo" if photo else folder if folder in ("Line", "Paper", "Muted") else None
+        mode = "Photo" if photo else folder if folder in ("Line", "Muted") else None
         System.Environment.SetEnvironmentVariable("RS_SMOKE_DIAGRAM", mode)
         System.Environment.SetEnvironmentVariable("RS_SMOKE_PRESET", folder if photo else None)
         System.Environment.SetEnvironmentVariable("RS_SMOKE_RENDER_DIR", path(folder))

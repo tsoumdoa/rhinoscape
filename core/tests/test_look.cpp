@@ -33,6 +33,13 @@ TEST_CASE("auto exposure meters log-average luminance to middle grey") {
     two[0] = two[1] = two[2] = 0.01f;
     CHECK(log_average_luminance(two.data(), 2, 1, 8) == doctest::Approx(0.1f).epsilon(1e-3));
 
+    // A bright window, black samples and a transparent sky leave the room metered.
+    auto room = flat_image(100, 1, .03f, .03f, .03f);
+    for (int i = 0; i < 20; ++i)
+        room[4*i] = room[4*i+1] = room[4*i+2] = i < 18 ? 300.f : 0.f;
+    room[3] = 0;
+    CHECK(log_average_luminance(room.data(), 100, 1, 400) == doctest::Approx(.03f));
+
     // Clamped for black frames.
     auto black = flat_image(8, 8, 0, 0, 0);
     look = rs::default_look();
