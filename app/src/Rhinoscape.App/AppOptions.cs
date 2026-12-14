@@ -30,6 +30,8 @@ public sealed class AppOptions
     /// <summary>Time of day for the preset; null uses the preset's default hour.</summary>
     public double? Hour { get; set; }
     public double ExposureEv { get; set; }
+    /// <summary>Surface, AO, toon, outline, soft-edge and background settings, as in the Look panel.</summary>
+    public RenderStyle Style { get; set; } = RenderStyle.Default;
 
     public bool IsSmoke => SmokeOutput is not null;
     public double PresetHour => Hour ?? Preset.DefaultHour;
@@ -41,7 +43,8 @@ public sealed class AppOptions
                                  its camera and viewport shape start the view
           --save-scene <file>    save the current scene as .rsscene; with --pipe after every
                                  Rhino update (env RHINOSCAPE_SAVE_SCENE does the same)
-          --mode <mode>          photo | line | muted (default photo)
+          --mode <mode>          photo | muted | ao | toon | line | sketch | blueprint | xray
+                                 (default photo)
           --lighting <source>    preset | rhino (pipe only) | scene (--scene only: the file's
                                  own lighting) | cloudy | midday | sunset | dusk | studio | warehouse
           --preset <id>          overcast-soft | morning-sun | golden-hour | gallery-white |
@@ -53,7 +56,21 @@ public sealed class AppOptions
           --core <dir>           folder containing rhinoscape_core.dll
           --backend <b>          auto | reference | cycles
           --device <d>           auto | cpu | hip | hiprt | cuda | optix | oneapi | metal
-          --transparent          render with a transparent sky
+          --surface <s>          photo, ao and toon: material | clay | layer (default material)
+          --clay-color <hex>     clay colour, e.g. #EFEBE4 (implies --surface clay)
+          --ao-distance <m>      ao: occlusion distance in metres, 0.05 to 20 (default 1)
+          --ao-strength <x>      ao: 0.25 to 4, higher is darker (default 1)
+          --toon-bands <n>       toon: tone steps, 2 to 5 (default 3)
+          --toon-light <l>       toon and sketch key light: sun (follows --hour) | camera
+          --outline              ink outlines in photo, muted and ao (always on in line, toon,
+                                 sketch and blueprint)
+          --line-weight <x>      outline weight, 0.25 to 4 (default 1)
+          --soft-edges           photo: round hard edges so they catch the light
+          --ground               photo: use the Rhino ground plane of the scene
+          --background <b>       scene | transparent | <hex> | <hex>,<hex> (top, bottom);
+                                 a colour or gradient is shown behind the model only and
+                                 does not change the lighting
+          --transparent          same as --background transparent
           --no-shadows           disable cast shadows and ambient occlusion
           --smoke <path>         render the demo, --scene file or connected scene to .png
                                  or .exr, print timings and exit
@@ -91,11 +108,62 @@ public sealed class AppOptions
                 case "--rotation":
                     o.Rotation = double.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture);
                     break;
-                case "--transparent": o.Flags |= RenderFlags.Transparent; break;
+                case "--transparent": o.Style = o.Style with { Background = Background.Transparent }; break;
+                case "--background":
+                    var bg = Next();
+                    o.Style = o.Style with
+                    {
+                        Background = Background.TryParse(bg, out var background) ? background
+                            : throw new ArgumentException($"--background expects scene, transparent, a colour such as #F3EFE7 or two colours such as #FFFFFF,#D5DADE (got '{bg}')"),
+                    };
+                    break;
+                case "--surface":
+                    var surface = Next();
+                    o.Style = o.Style with
+                    {
+                        Surface = RenderStyle.TryEnum(surface, out SurfaceKind kind) ? kind
+                            : throw new ArgumentException($"--surface expects material, clay or layer (got '{surface}')"),
+                    };
+                    break;
+                case "--clay-color" or "--clay-colour":
+                    var clay = Next();
+                    o.Style = o.Style with
+                    {
+                        Surface = SurfaceKind.Clay,
+                        ClayColor = Srgb8.TryParse(clay, out var clayColour) ? clayColour
+                            : throw new ArgumentException($"--clay-color expects a colour such as #EFEBE4 (got '{clay}')"),
+                    };
+                    break;
+                case "--ao-distance":
+                    o.Style = o.Style with { AoDistance = Number(Next(), a, RenderStyle.MinAoDistance, RenderStyle.MaxAoDistance) };
+                    break;
+                case "--ao-strength":
+                    o.Style = o.Style with { AoStrength = Number(Next(), a, RenderStyle.MinAoStrength, RenderStyle.MaxAoStrength) };
+                    break;
+                case "--toon-bands":
+                    var bands = Number(Next(), a, RenderStyle.MinToonBands, RenderStyle.MaxToonBands);
+                    if (bands != Math.Round(bands)) throw new ArgumentException("--toon-bands expects a whole number");
+                    o.Style = o.Style with { ToonBands = (int)bands };
+                    break;
+                case "--toon-light":
+                    var light = Next();
+                    o.Style = o.Style with
+                    {
+                        KeyLight = RenderStyle.TryEnum(light, out KeyLight key) ? key
+                            : throw new ArgumentException($"--toon-light expects sun or camera (got '{light}')"),
+                    };
+                    break;
+                case "--outline": o.Style = o.Style with { InkOutlines = true }; break;
+                case "--line-weight":
+                    o.Style = o.Style with { LineWeight = Number(Next(), a, RenderStyle.MinLineWeight, RenderStyle.MaxLineWeight) };
+                    break;
+                case "--soft-edges": o.Style = o.Style with { SoftEdges = true }; break;
+                case "--ground": o.Flags |= RenderFlags.Ground; break;
                 case "--no-shadows": o.Flags |= RenderFlags.NoShadows; break;
                 case "--mode":
-                    if (!Enum.TryParse<ViewMode>(Next(), true, out var mode) || !Enum.IsDefined(mode))
-                        throw new ArgumentException("Unknown render mode");
+                    var modeName = Next();
+                    if (!ViewModes.TryParse(modeName, out var mode))
+                        throw new ArgumentException($"Unknown render mode '{modeName}' ({string.Join(" | ", ViewModes.All.Select(m => m.Id().ToLowerInvariant()))})");
                     o.Mode = mode;
                     break;
                 case "--core": o.CoreDir = Next(); break;
@@ -143,9 +211,18 @@ public sealed class AppOptions
             throw new ArgumentException("Panoramas require Cycles");
         if (!double.IsFinite(o.Rotation) || o.Rotation is < 0 or > 360 || (o.Rotation != 0 && o.Lighting.Asset == null))
             throw new ArgumentException("Use --rotation 0 to 360 with a panorama");
-        if (o.Lighting != LightingSource.Local && o.Mode is ViewMode.Muted or ViewMode.Line)
+        if (o.Lighting != LightingSource.Local && !o.Mode.UsesLighting())
             throw new ArgumentException("Lighting selection applies to Photo");
         return o;
+    }
+
+    private static double Number(string text, string option, double min, double max)
+    {
+        if (!double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v) ||
+            !double.IsFinite(v) || v < min || v > max)
+            throw new ArgumentException(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "{0} must be between {1} and {2} (got '{3}')", option, min, max, text));
+        return v;
     }
 
     // Exact names only: Enum.Parse would also accept "42" or "cpu,hip" (= HipRt).

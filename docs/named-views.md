@@ -7,13 +7,14 @@ the .3dm. Recall updates the look while Rhino controls the camera.
 
 | Setting | Stored as |
 | --- | --- |
-| Mode | `Photo`, `Line` or `Muted` |
+| Mode | `Photo`, `Muted`, `Ao`, `Toon`, `Line`, `Sketch`, `Blueprint` or `XRay`. A legacy `Clay` loads as Photo with a clay surface. |
+| Mode style | the mode's own settings, only those that differ from the defaults (see below) |
 | Lighting | `preset` (preset lighting), `rhino` (Rhino sun) or a bundled panorama id (`cloudy`, `midday`, `sunset`, `dusk`, `studio`, `warehouse`) |
 | Preset | preset id, e.g. `golden-hour` |
 | Rotation | panorama rotation, degrees |
 | Time of day | hours |
 | Exposure | EV |
-| Shadows, Transparent sky | flags |
+| Shadows, Transparent background | flags |
 | Max samples, Resolution scale | Advanced values |
 
 The preset, time of day and rotation are stored for every lighting source, so
@@ -57,7 +58,9 @@ Attribute User Text panel does not show them.
   id moves its name entry to the id key.
 - The value is a percent-escaped `key=value` list with a version:
   `v=1;view=Entrance;mode=Clay;preset=golden-hour;lighting=sunset;rotation=135;hour=17.5;ev=-0.7;shadows=0;transparent=1;samples=1024;scale=0.75`.
-  Version 1 ignores unknown keys. Save and Forget refuse unreadable or
+  The mode style follows as further keys, e.g. `;surface=clay;bands=4;bg=ffffff%2Cd5dade`.
+  Version 1 ignores unknown keys, so an older plugin still reads the rest of the
+  record. Save and Forget refuse unreadable or
   unsupported versions, including legacy entries during migration.
 - The plugin writes only when the app sends **Save** or **Forget**, and skips
   the write when the stored value is already identical. Listing, matching,
@@ -89,6 +92,25 @@ session and ignores replies to requests it did not make in that session.
 `RotationDeg` f64, `TimeOfDay` f64, `ExposureEv` f64, `Shadows` bool,
 `TransparentBackground` bool, `MaxSamples` u32 (0 = no limit),
 `ResolutionScale` f64. Non-finite numbers are decode failures.
+
+The mode style rides in the `Mode` string as `Mode?key=value&key=value`, so the
+payload layout and protocol version did not change. A plugin that predates it
+stores and returns the combined string unchanged (a 128-character cap applies;
+the longest style fits). An app that does not know a style key or value skips it
+and names it on the status line.
+
+| Style key | Values | Default | Modes |
+| --- | --- | --- | --- |
+| `surface` | `material`, `clay`, `layer` | `material` | Photo, AO, Toon |
+| `clay` | sRGB hex `rrggbb` | `efebe4` | with a clay surface |
+| `ao` | AO distance, metres (0.05–20) | `1` | AO |
+| `aos` | AO strength (0.25–4) | `1` | AO |
+| `bands` | tone steps (2–5) | `3` | Toon |
+| `key` | `sun`, `camera` | `sun` | Toon, Sketch |
+| `ink` | `1` = ink outlines on | off | Photo, Muted, AO |
+| `weight` | line weight (0.25–4) | `1` | modes that draw outlines |
+| `soft` | `1` = soft edges on | off | Photo |
+| `bg` | `rrggbb` (solid) or `rrggbb,rrggbb` (gradient, top then bottom) | scene | all; transparent uses the `transparent` flag |
 
 | Id | Direction | Message | Fields |
 | --- | --- | --- | --- |

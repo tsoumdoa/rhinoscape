@@ -96,6 +96,42 @@ public class NamedViewSettingsTests
         Assert.True(s.Shadows);
     }
 
+    [Fact]
+    public void Format_stores_the_style_as_keys_an_older_plugin_ignores()
+    {
+        var s = Settings("Toon");
+        s.Style = "surface=clay&bands=4&bg=ffffff,d5dade";
+        string text = ViewSettingsFormat.Serialize("A", s);
+        Assert.Contains(";mode=Toon;", text);
+        Assert.EndsWith(";surface=clay;bands=4;bg=ffffff%2Cd5dade", text);
+        Assert.True(ViewSettingsFormat.TryParse(text, out _, out var back));
+        Assert.Equal(s, back);
+    }
+
+    [Fact]
+    public void Format_reads_a_style_an_older_plugin_stored_inside_the_mode()
+    {
+        // An older plugin keeps the app's "Mode?Style" wire string as the mode.
+        var stored = "v=1;view=A;mode=" + Uri.EscapeDataString("Ao?surface=clay&ao=2") + ";lighting=preset;bg=000000";
+        Assert.True(ViewSettingsFormat.TryParse(stored, out _, out var s));
+        Assert.Equal("Ao", s.Mode);
+        Assert.Equal("surface=clay&ao=2&bg=000000", s.Style);
+    }
+
+    [Fact]
+    public void Format_style_keys_never_override_the_record()
+    {
+        var s = Settings("Line");
+        s.Style = "mode=Photo&ev=9&Bad=1&a;b=2&ink=1&ink=0&" + string.Join("&", Enumerable.Range(0, 40).Select(i => $"k{i}=1"));
+        string text = ViewSettingsFormat.Serialize("A", s);
+        Assert.True(ViewSettingsFormat.TryParse(text, out _, out var back));
+        Assert.Equal(("Line", 0.5), (back.Mode, back.ExposureEv));
+        var pairs = ViewSettings.SplitStyle(back.Style);
+        Assert.Equal(ViewSettingsFormat.MaxStyleEntries, pairs.Count);
+        Assert.Equal(("ink", "1"), (pairs[0].Key, pairs[0].Value));
+        Assert.DoesNotContain(pairs, p => p.Key is "mode" or "ev" or "Bad" or "a;b");
+    }
+
     // ------------------------------------------------------------------ matching
 
     [Fact]

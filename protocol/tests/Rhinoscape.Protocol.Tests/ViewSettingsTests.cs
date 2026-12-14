@@ -182,3 +182,71 @@ public class ViewSettingsPipeTests
         await server.StopAsync("done");
     }
 }
+
+/// <summary>The app's per-mode style travels after the mode, <c>Mode?Style</c>, in the unchanged payload.</summary>
+public class ViewSettingsStyleTests
+{
+    private static ViewSettings Styled() => new()
+    {
+        Mode = "Toon", Style = "surface=clay&bands=4&bg=f3efe7", PresetId = "overcast-soft", Lighting = "preset",
+        TimeOfDay = 12, Shadows = true, MaxSamples = 256, ResolutionScale = 1,
+    };
+
+    [Fact]
+    public void Style_round_trips_and_counts_for_equality()
+    {
+        var s = Styled();
+        var decoded = (ViewSettingsApply)MessageCodec.DecodeFrame(MessageCodec.EncodeFrame(new ViewSettingsApply { ViewName = "A", Settings = s }));
+        Assert.Equal("Toon", decoded.Settings.Mode);
+        Assert.Equal(s.Style, decoded.Settings.Style);
+        Assert.Equal(s, decoded.Settings);
+        var other = s.Clone();
+        other.Style = "";
+        Assert.NotEqual(s, other);
+        Assert.EndsWith(" surface=clay&bands=4&bg=f3efe7", s.ToString());
+    }
+
+    [Fact]
+    public void Without_a_style_the_bytes_are_those_of_the_previous_release()
+    {
+        var plain = Styled();
+        plain.Style = "";
+        Assert.Equal("Toon", plain.WireMode);
+        // Mode as the only string: identical to a frame written before Style existed.
+        var withModeOnly = new ViewSettingsSave { RequestId = 1, ViewName = "A", Settings = plain };
+        var legacy = new ViewSettingsSave { RequestId = 1, ViewName = "A", Settings = plain.Clone() };
+        legacy.Settings.WireMode = "Toon";
+        Assert.Equal(MessageCodec.EncodeFrame(legacy), MessageCodec.EncodeFrame(withModeOnly));
+    }
+
+    [Fact]
+    public void An_older_peer_sees_one_mode_string_and_hands_it_back_intact()
+    {
+        var s = Styled();
+        Assert.Equal("Toon?surface=clay&bands=4&bg=f3efe7", s.WireMode);
+        // What a peer that predates Style stores and later sends back.
+        var echoed = new ViewSettings { WireMode = s.WireMode };
+        Assert.Equal(("Toon", s.Style), (echoed.Mode, echoed.Style));
+    }
+
+    [Theory]
+    [InlineData("", "", "")]
+    [InlineData("Photo", "Photo", "")]
+    [InlineData("Photo?", "Photo", "")]
+    [InlineData("?bg=ffffff", "", "bg=ffffff")]
+    [InlineData("Ao?ao=2?x", "Ao", "ao=2?x")]
+    public void Wire_mode_splits_at_the_first_separator(string wire, string mode, string style)
+    {
+        var s = new ViewSettings { WireMode = wire };
+        Assert.Equal((mode, style), (s.Mode, s.Style));
+    }
+
+    [Fact]
+    public void Style_pairs_split_and_join()
+    {
+        var pairs = ViewSettings.SplitStyle("a=1&&b&c=x=y");
+        Assert.Equal(new[] { ("a", "1"), ("b", ""), ("c", "x=y") }, pairs.Select(p => (p.Key, p.Value)));
+        Assert.Equal("a=1&b=&c=x=y", ViewSettings.JoinStyle(pairs));
+        Assert.Empty(ViewSettings.SplitStyle(null));
+    }
+}

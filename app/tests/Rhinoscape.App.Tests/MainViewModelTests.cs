@@ -168,7 +168,7 @@ public class MainViewModelTests
     public void Output_flags_are_independent_and_exr_always_requests_a_fresh_render()
     {
         var (vm, host) = Create();
-        vm.TransparentBackground = true;
+        vm.Background = BackgroundKind.Transparent;
         Assert.Equal(RenderFlags.Transparent, host.Options[^1].Flags);
         vm.Shadows = false;
         Assert.Equal(RenderFlags.Transparent | RenderFlags.NoShadows, host.Options[^1].Flags);

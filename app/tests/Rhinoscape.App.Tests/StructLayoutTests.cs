@@ -25,8 +25,8 @@ public class StructLayoutTests
         { typeof(rs_camera_desc), 128 },     // 4+4 + 3 x 3d@8 + 2d@80 + 2d@96 + 2d@112
         { typeof(rs_environment_desc), 96 },
         { typeof(rs_light_desc), 128 },
-        { typeof(rs_look_desc), 64 },       // API 0.6 adds line_weight
-        { typeof(rs_render_settings), 32 },
+        { typeof(rs_look_desc), 96 },       // 0.6 line_weight@60; 0.7 outline@64, backdrop@68, 2 x 3f@72/84
+        { typeof(rs_render_settings), 64 }, // 0.4: 8 x 4; 0.7 surface@32, 3f@36, f@48, u@52, u@56, f@60
         { typeof(rs_render_status), 520 },
         { typeof(rs_frame_info), 40 },       // 6 x 4 + u64@24 + double@32
     };
@@ -106,9 +106,19 @@ public class StructLayoutTests
         { typeof(rs_look_desc), "haze_color", 44 },
         { typeof(rs_look_desc), "glare", 56 },
         { typeof(rs_look_desc), "line_weight", 60 },
+        { typeof(rs_look_desc), "outline", 64 },
+        { typeof(rs_look_desc), "backdrop", 68 },
+        { typeof(rs_look_desc), "backdrop_color", 72 },
+        { typeof(rs_look_desc), "backdrop_color2", 84 },
         { typeof(rs_render_settings), "mode", 12 },
         { typeof(rs_render_settings), "ao_distance", 24 },
         { typeof(rs_render_settings), "flags", 28 },
+        { typeof(rs_render_settings), "surface", 32 },
+        { typeof(rs_render_settings), "clay_color", 36 },
+        { typeof(rs_render_settings), "ao_strength", 48 },
+        { typeof(rs_render_settings), "toon_bands", 52 },
+        { typeof(rs_render_settings), "toon_light", 56 },
+        { typeof(rs_render_settings), "edge_radius", 60 },
         { typeof(rs_render_status), "message", 8 },
         { typeof(rs_frame_info), "converged", 20 },
         { typeof(rs_frame_info), "scene_revision", 24 },
@@ -133,8 +143,8 @@ public class StructLayoutTests
         Assert.Equal(24u, rs_layer_desc.Create().struct_size);
         Assert.Equal(128u, rs_camera_desc.Create().struct_size);
         Assert.Equal(96u, rs_environment_desc.Create().struct_size);
-        Assert.Equal(64u, rs_look_desc.Create().struct_size);
-        Assert.Equal(32u, rs_render_settings.Create().struct_size);
+        Assert.Equal(96u, rs_look_desc.Create().struct_size);
+        Assert.Equal(64u, rs_render_settings.Create().struct_size);
         Assert.Equal(520u, rs_render_status.Create().struct_size);
         Assert.Equal(40u, rs_frame_info.Create().struct_size);
     }
@@ -142,12 +152,24 @@ public class StructLayoutTests
     [Fact]
     public void Enums_are_32_bit_with_header_values()
     {
-        foreach (var t in new[] { typeof(RsStatus), typeof(RsBackendKind), typeof(RsDeviceKind), typeof(RsDenoiserDevice), typeof(RsMode), typeof(RsProjection), typeof(RsEnvKind), typeof(RsViewTransform), typeof(RsPass) })
+        foreach (var t in new[] { typeof(RsStatus), typeof(RsBackendKind), typeof(RsDeviceKind), typeof(RsDenoiserDevice), typeof(RsMode), typeof(RsProjection), typeof(RsEnvKind), typeof(RsViewTransform), typeof(RsPass),
+                               typeof(RsSurface), typeof(RsToonLight), typeof(RsBackdrop) })
             Assert.Equal(typeof(int), Enum.GetUnderlyingType(t));
         Assert.Equal(99, (int)RsStatus.Internal);
         Assert.Equal(7, (int)RsStatus.FrameSize); // API 0.2
         Assert.Equal(7, (int)RsDeviceKind.Metal);
         Assert.Equal(4, (int)RsMode.Muted);
+        // API 0.7
+        Assert.Equal([5, 6, 7, 8, 9], new[] { RsMode.Ao, RsMode.Toon, RsMode.Sketch, RsMode.Blueprint, RsMode.XRay }.Select(m => (int)m));
+        Assert.Equal(2, (int)RsSurface.Layer);
+        Assert.Equal(1, (int)RsToonLight.Camera);
+        Assert.Equal(2, (int)RsBackdrop.Gradient);
+        Assert.Equal(128u, (uint)RenderFlags.SoftEdges);
+        // The app's enums are cast straight to the core's.
+        foreach (var mode in Rhinoscape.App.Look.ViewModes.All)
+            Assert.Equal(mode.ToString(), ((RsMode)(int)mode).ToString());
+        Assert.Equal((int)RsSurface.Clay, (int)Rhinoscape.App.Look.SurfaceKind.Clay);
+        Assert.Equal((int)RsToonLight.Camera, (int)Rhinoscape.App.Look.KeyLight.Camera);
         Assert.Equal(4, (int)RsPass.ObjectId);
     }
 

@@ -90,7 +90,7 @@ public partial class App : Application
                 SceneRecorder? recorder = null;
                 _renderer = RenderController.CreateConnected(session,
                     o.SaveScenePath is null ? null : target => recorder = new SceneRecorder(target));
-                session.SetLook(Presets.ComposeLook(preset, o.Mode, o.ExposureEv).ToNative());
+                session.SetLook(o.Style.ComposeLook(preset, o.Mode, o.ExposureEv).ToNativeLook());
                 if (recorder is not null)
                     _saver = Sync.SceneCapture.Attach(_renderer.Remote!, recorder, o.SaveScenePath!,
                         s => System.Diagnostics.Trace.WriteLine("scene: " + s));
@@ -106,13 +106,13 @@ public partial class App : Application
                 }
                 if (scene.Environment is { } saved) sceneLighting = LightingSource.ForScene(saved);
                 var sky = o.Lighting.IsScene && scene.Environment is { } own ? own : o.Lighting.Resolve(preset, o.PresetHour, o.Rotation);
-                _renderer = RenderController.CreateFromScene(session, scene, sky, Presets.ComposeLook(preset, o.Mode, o.ExposureEv));
+                _renderer = RenderController.CreateFromScene(session, scene, sky, o.Style.ComposeLook(preset, o.Mode, o.ExposureEv));
                 if (o.SaveScenePath is { } copy) SceneFile.WriteAtomic(copy, scene);
             }
             else if (o.Demo)
             {
                 _renderer = RenderController.CreateDemo(session, preset.Environment(o.PresetHour),
-                    Presets.ComposeLook(preset, o.Mode, o.ExposureEv));
+                    o.Style.ComposeLook(preset, o.Mode, o.ExposureEv));
                 if (o.SaveScenePath is { } save)
                 {
                     var recorder = new SceneRecorder();
@@ -147,7 +147,8 @@ public partial class App : Application
             else vm.StatusMessage = "Requested lighting is unavailable. Using preset lighting.";
             vm.Rotation = o.Rotation;
             vm.Shadows = !o.Flags.HasFlag(RenderFlags.NoShadows);
-            vm.TransparentBackground = o.Flags.HasFlag(RenderFlags.Transparent);
+            vm.DocumentGround = o.Flags.HasFlag(RenderFlags.Ground);
+            vm.ApplyStyle(o.Style);
             var diagram = Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM");
             if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null &&
                 Environment.GetEnvironmentVariable("RS_M0_CASE") is "stress" or "locked")
@@ -155,9 +156,9 @@ public partial class App : Application
             if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null &&
                 Environment.GetEnvironmentVariable("RS_SMOKE_SUN") == "1")
                 vm.Lighting = LightingSource.Rhino;
-            if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null && diagram is "Line" or "Muted" or "Photo")
+            if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null && ViewModes.TryParse(diagram, out var diagramMode))
             {
-                vm.SelectedMode = Enum.Parse<ViewMode>(diagram);
+                vm.SelectedMode = diagramMode;
                 vm.Lighting = LightingSource.Local;
                 vm.MaxSamples = diagram == "Photo" ? 64 : 16;
                 if (diagram == "Photo")

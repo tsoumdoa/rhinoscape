@@ -50,7 +50,7 @@ public static class PipeSmokeRunner
             var saver = o.SaveScenePath is { } savePath
                 ? SceneCapture.Attach(remote, recorder, savePath, s => Console.WriteLine("smoke: " + s))
                 : null;
-            session.SetLook(Presets.ComposeLook(preset, o.Mode, o.ExposureEv).ToNative());
+            session.SetLook(o.Style.ComposeLook(preset, o.Mode, o.ExposureEv).ToNativeLook());
 
             // ---- measurement state (written from pipe and render threads) ----
             var pending = new ConcurrentDictionary<ulong, Pending>();
@@ -99,9 +99,9 @@ public static class PipeSmokeRunner
             // Render from the start (an empty scene until the snapshot lands), so each
             // commit's latency is measured on a live progressive render as in the UI.
             var settings = rs_render_settings.Create();
-            settings.width = o.Width; settings.height = o.Height; settings.mode = (RsMode)o.Mode;
-            settings.flags = o.Flags;
-            settings.max_samples = o.Samples; settings.preview_scale = 1f; settings.ao_distance = 1f;
+            o.Style.ToRenderParams(o.Mode, o.Samples, 1, o.Flags).Fill(ref settings);
+            settings.width = o.Width; settings.height = o.Height;
+            settings.max_samples = o.Samples; settings.preview_scale = 1f;
             session.StartRender(settings);
 
             Console.WriteLine($"smoke: connecting to pipe '{o.Pipe}', waiting for {o.Deltas} deltas");

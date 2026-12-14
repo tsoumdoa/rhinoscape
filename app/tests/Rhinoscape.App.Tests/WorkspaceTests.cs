@@ -331,6 +331,29 @@ public class WorkspaceTests
             ((Control)modes.ContainerFromIndex(0)!).Focus();
             KeyStroke(PhysicalKey.ArrowRight);
             Assert.Equal(ViewMode.Line, vm.SelectedMode);
+            var more = window.FindControl<Button>("MoreModes")!;
+            KeyStroke(PhysicalKey.Tab);
+            Assert.True(more.IsFocused);
+            // More lists every mode with a description. Choosing one closes the menu and
+            // names the mode on the button, while the strip shows no selection.
+            KeyStroke(PhysicalKey.Enter);
+            Assert.True(more.Flyout!.IsOpen);
+            var menu = Assert.IsType<StackPanel>(Assert.IsType<Flyout>(more.Flyout).Content);
+            var choices = menu.GetVisualDescendants().OfType<Button>().ToList();
+            Assert.Equal(ViewModes.All.Count, choices.Count);
+            Assert.Contains(choices, b => b.Classes.Contains("current") && Equals(b.Tag, ViewMode.Line));
+            var sketch = choices.Single(b => Equals(b.Tag, ViewMode.Sketch));
+            Assert.True(sketch.Focus(NavigationMethod.Tab));
+            KeyStroke(PhysicalKey.Enter);
+            Assert.Equal(ViewMode.Sketch, vm.SelectedMode);
+            Assert.False(more.Flyout.IsOpen);
+            Assert.Equal("Sketch", vm.MoreLabel);
+            Assert.Contains("current", more.Classes);
+            Assert.Equal(-1, modes.SelectedIndex);
+            Click((Control)modes.ContainerFromIndex(1)!);
+            Assert.Equal(ViewMode.Line, vm.SelectedMode);
+            Assert.Equal("More", vm.MoreLabel);
+            more.Focus();
             KeyStroke(PhysicalKey.Tab);
             Assert.True(status.IsFocused);
             follow.Focus();

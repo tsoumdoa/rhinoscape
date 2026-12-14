@@ -5,9 +5,40 @@ using Rhinoscape.App.Scene;
 
 namespace Rhinoscape.App.Rendering;
 
-/// <summary>Render options whose change restarts rendering.</summary>
+/// <summary>
+/// Render options whose change restarts rendering. Build them with
+/// <see cref="RenderStyle.ToRenderParams"/>, which leaves values a mode does not use at their
+/// defaults so that changing those never restarts the render.
+/// </summary>
 public sealed record RenderParams(ViewMode Mode, uint MaxSamples, double ResolutionScale,
-                                  RenderFlags Flags = RenderFlags.None);
+                                  RenderFlags Flags = RenderFlags.None)
+{
+    /// <summary>Photo, AO and Toon: material, clay or layer colour.</summary>
+    public SurfaceKind Surface { get; init; } = SurfaceKind.Material;
+    /// <summary>Linear clay colour; black = the core's default.</summary>
+    public Rgb ClayColor { get; init; }
+    /// <summary>Occlusion distance in metres (AO, and the AO fill of Line).</summary>
+    public float AoDistance { get; init; } = 1f;
+    public float AoStrength { get; init; } = 1f;
+    public uint ToonBands { get; init; } = 3;
+    public KeyLight KeyLight { get; init; } = KeyLight.Sun;
+
+    /// <summary>Copies everything except size and samples into the core settings.</summary>
+    public unsafe void Fill(ref rs_render_settings s)
+    {
+        s.mode = (RsMode)(int)Mode;
+        s.flags = Flags;
+        s.ao_distance = AoDistance;
+        s.surface = (uint)Surface;
+        s.clay_color[0] = ClayColor.R;
+        s.clay_color[1] = ClayColor.G;
+        s.clay_color[2] = ClayColor.B;
+        s.ao_strength = AoStrength;
+        s.toon_bands = ToonBands;
+        s.toon_light = (uint)KeyLight;
+        s.edge_radius = 0f; // the core's default rounding
+    }
+}
 
 public enum NavigateKind { Orbit, Pan, Zoom, Look }
 

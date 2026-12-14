@@ -61,14 +61,26 @@ public class NamedViewTests
         Assert.Equal(18.25, vm.TimeOfDay); // set after the preset, which resets time and exposure
         Assert.Equal(-0.7, vm.ExposureEv, 6);
         Assert.False(vm.Shadows);
-        Assert.True(vm.TransparentBackground);
+        Assert.Equal(BackgroundKind.Transparent, vm.Background);
         Assert.Equal(1024m, vm.MaxSamples);
         Assert.Equal(0.5, vm.ResolutionScale);
         Assert.Equal(Saved(), vm.CaptureViewSettings());
     }
 
+    [Fact]
+    public void Retired_clay_mode_becomes_photo_with_a_clay_surface()
+    {
+        var vm = Vm();
+        var legacy = Saved();
+        legacy.Mode = "Clay";
+        Assert.Empty(vm.ApplyViewSettings(legacy));
+        Assert.Equal(ViewMode.Photo, vm.SelectedMode);
+        Assert.Equal(SurfaceKind.Clay, vm.Surface);
+        Assert.Equal(Presets.GoldenHour, vm.SelectedPreset);
+        Assert.Throws<ArgumentException>(() => AppOptions.Parse(["--mode", "clay"]));
+    }
+
     [Theory]
-    [InlineData("Clay")]
     [InlineData("Paper")]
     public void Retired_mode_is_skipped_without_losing_other_named_view_settings(string retired)
     {

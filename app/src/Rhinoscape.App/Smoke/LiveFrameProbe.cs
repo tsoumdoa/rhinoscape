@@ -72,8 +72,8 @@ internal static class LiveFrameProbe
                 _ = CheckExport(renderer, vm, root, prefix, Path.GetFileName(directory) == "locked");
             }
             else if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null &&
-                Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM") is "Line" or "Muted" or "Photo")
-                _ = ExportDiagrams(renderer, prefix);
+                ViewModes.TryParse(Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM"), out _))
+                _ = ExportDiagrams(renderer, vm, prefix);
             else
                 File.Move(prefix + ".tmp", prefix + ".txt");
         };
@@ -200,7 +200,7 @@ internal static class LiveFrameProbe
         catch (Exception ex) { File.WriteAllText(Path.Combine(root, "failure.txt"), ex.ToString()); }
     }
 
-    private static async Task ExportDiagrams(RenderController renderer, string prefix)
+    private static async Task ExportDiagrams(RenderController renderer, MainViewModel vm, string prefix)
     {
         try
         {
@@ -215,7 +215,7 @@ internal static class LiveFrameProbe
                 {
                     foreach (var (weight, label) in new[] { (.5f, "thin"), (2f, "bold") })
                     {
-                        renderer.SetLook(Presets.ComposeLook(Presets.Default, ViewMode.Line, 0) with { LineWeight = weight });
+                        renderer.SetLook((vm.CurrentStyle with { LineWeight = weight }).ComposeLook(Presets.Default, ViewMode.Line, 0));
                         await renderer.ExportPngAsync(prefix + "-" + label + ".png", ExportSize.Standard[1]);
                     }
                 }

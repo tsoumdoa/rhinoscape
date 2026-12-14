@@ -8,10 +8,10 @@
         Background="{DynamicResource RsDesk}">
   <Window.Styles>
     <Style Selector="ListBox#ModeStrip">
-      <Setter Property="Width" Value="208" />
+      <Setter Property="Width" Value="192" />
     </Style>
     <Style Selector="Window.narrow ListBox#ModeStrip">
-      <Setter Property="Width" Value="188" />
+      <Setter Property="Width" Value="168" />
     </Style>
     <Style Selector="views|ViewCube">
       <Setter Property="Margin" Value="6" />
@@ -35,18 +35,51 @@
   </Window.Styles>
   <Grid x:Name="Workspace" RowDefinitions="Auto,*">
     <Border x:Name="Toolbar" Height="23" Classes="sheet" BorderThickness="0,0,0,1">
-      <Grid ColumnDefinitions="28,Auto,*,Auto">
+      <Grid ColumnDefinitions="28,Auto,Auto,*,Auto">
         <PathIcon Width="14" Height="14" Foreground="{DynamicResource RsAccent}" ToolTip.Tip="Rhinoscape"
                   Data="M0,6 L11,0 22,6 22,18 11,24 0,18 Z M2,7.7 L2,16.8 10,21.2 10,12 Z M12,12 L12,21.2 20,16.8 20,7.7 Z M3,6 L11,10.3 19,6 11,1.8 Z M5,9.3 L7,10.4 7,19.8 5,18.7 Z" />
-        <ListBox Grid.Column="1" x:Name="ModeStrip" Classes="modes" AutomationProperties.Name="Render mode" ItemsSource="{Binding Modes}"
-                 SelectedItem="{Binding SelectedMode}" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+        <!-- The four common modes are one click away; More lists all eight with what each is for,
+             and takes the name of the current mode when it is one of the others. -->
+        <ListBox Grid.Column="1" x:Name="ModeStrip" Classes="modes" AutomationProperties.Name="Render mode" ItemsSource="{Binding PinnedModeItems}"
+                 SelectedItem="{Binding SelectedPinnedMode}" ScrollViewer.VerticalScrollBarVisibility="Disabled">
           <ListBox.ItemsPanel>
             <ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate>
           </ListBox.ItemsPanel>
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:ModeItem">
+              <TextBlock Text="{Binding Label}" ToolTip.Tip="{Binding Description}" />
+            </DataTemplate>
+          </ListBox.ItemTemplate>
         </ListBox>
+        <Button Grid.Column="2" x:Name="MoreModes" Classes="tool mode" Classes.current="{Binding IsMoreMode}"
+                AutomationProperties.Name="All render modes" ToolTip.Tip="All render modes">
+          <StackPanel Orientation="Horizontal" Spacing="5">
+            <TextBlock Classes="strong" Text="{Binding MoreLabel}" />
+            <PathIcon Width="7" Height="4" Data="M0,0 H10 L5,5 Z" />
+          </StackPanel>
+          <Button.Flyout>
+            <Flyout Placement="BottomEdgeAlignedLeft">
+              <StackPanel Width="252">
+                <TextBlock Classes="label" Text="RENDER MODE" Margin="6,0,0,4" />
+                <ItemsControl ItemsSource="{Binding ModeItems}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ModeItem">
+                      <Button Classes="menu modeChoice" Classes.current="{Binding IsCurrent}" Tag="{Binding Mode}" Click="ChooseMode" AutomationProperties.Name="{Binding Label}">
+                        <StackPanel Spacing="0">
+                          <TextBlock Classes="modeName" Text="{Binding Label}" />
+                          <TextBlock Classes="modeHint" Text="{Binding Description}" TextWrapping="Wrap" />
+                        </StackPanel>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
 
         <!-- The whole readout opens the full details, including truncated notices. -->
-        <Button Grid.Column="2" x:Name="StatusButton" Classes="quiet" Padding="14,0" Height="22"
+        <Button Grid.Column="3" x:Name="StatusButton" Classes="quiet" Padding="14,0" Height="22"
                 AutomationProperties.Name="Connection and render details" ToolTip.Tip="Connection and render details"
                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
           <Grid ColumnDefinitions="Auto,*">
@@ -77,7 +110,7 @@
           </Button.Flyout>
         </Button>
 
-        <StackPanel Grid.Column="3" Orientation="Horizontal">
+        <StackPanel Grid.Column="4" Orientation="Horizontal">
           <Border Classes="divider" />
           <ToggleButton x:Name="PanelToggle" Classes="tool" IsChecked="{Binding IsLookOpen}"
                         AutomationProperties.Name="Look" ToolTip.Tip="Lighting, exposure and scene">
@@ -255,17 +288,12 @@
           <Panel>
             <ScrollViewer x:Name="LookPanel" IsVisible="{Binding IsLookOpen}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <StackPanel>
-                <StackPanel IsVisible="{Binding !IsMuted}">
-                  <TextBlock Classes="section" Text="LIGHTING" IsVisible="{Binding UsesLighting}" />
-                  <TextBlock Classes="section" Text="LINE" IsVisible="{Binding IsLine}"
-                             ToolTip.Tip="Line uses Rhino layer colours and projected mesh outlines." />
+                <StackPanel IsVisible="{Binding UsesLighting}">
+                  <TextBlock Classes="section" Text="LIGHTING" />
                   <StackPanel Classes="rows">
                     <ComboBox ItemsSource="{Binding LightingSources}" AutomationProperties.Name="Lighting" SelectedItem="{Binding Lighting}"
                               IsVisible="{Binding ShowLightingPicker}"
                               ToolTip.Tip="Rhino sun follows the document. Preset lighting offers five looks." />
-                    <views:SliderField Label="Weight" ValueText="{Binding LineWeightText}" IsVisible="{Binding IsLine}"
-                                       Minimum="0.25" Maximum="4" TickFrequency="0.25" IsSnapToTickEnabled="True"
-                                       SmallChange="0.25" LargeChange="0.5" Value="{Binding LineWeight}" AutomationProperties.Name="Line weight" />
                     <ListBox AutomationProperties.Name="Preset" ItemsSource="{Binding PresetItems}"
                              SelectedItem="{Binding SelectedPresetItem}" IsVisible="{Binding ShowPresets}">
                       <ListBox.ItemTemplate>
@@ -279,17 +307,117 @@
                     </ListBox>
                   </StackPanel>
                 </StackPanel>
+                <!-- The current mode's own controls. Each appears only where the mode uses it. -->
+                <StackPanel x:Name="StyleSection" IsVisible="{Binding ShowStyleSection}">
+                  <TextBlock Classes="section" Text="{Binding StyleHeading}" ToolTip.Tip="{Binding ModeDescription}" />
+                  <StackPanel Classes="rows">
+                    <Grid ColumnDefinitions="58,*" IsVisible="{Binding ShowSurface}"
+                          ToolTip.Tip="Material uses each material’s colour and texture. Clay paints every surface one colour. Layer uses Rhino layer colours. Glass stays clear.">
+                      <TextBlock Text="Surface" VerticalAlignment="Center" />
+                      <ListBox Grid.Column="1" x:Name="SurfacePicker" Classes="segments" AutomationProperties.Name="Surface"
+                               ItemsSource="{Binding SurfaceKinds}" SelectedItem="{Binding Surface}">
+                        <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                      </ListBox>
+                    </Grid>
+                    <Grid ColumnDefinitions="58,*" IsVisible="{Binding ShowClayColours}">
+                      <TextBlock Text="Clay" VerticalAlignment="Center" />
+                      <ListBox Grid.Column="1" Classes="chips" AutomationProperties.Name="Clay colour"
+                               ItemsSource="{Binding ClaySwatches}" SelectedItem="{Binding SelectedClaySwatch}">
+                        <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="3" /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                        <ListBox.ItemTemplate>
+                          <DataTemplate x:DataType="vm:SwatchItem">
+                            <Border Classes="chip" Background="{Binding Brush}" ToolTip.Tip="{Binding ToolTip}" />
+                          </DataTemplate>
+                        </ListBox.ItemTemplate>
+                      </ListBox>
+                    </Grid>
+                    <views:SliderField Label="Distance" ValueText="{Binding AoDistanceText}" IsVisible="{Binding IsAo}"
+                                       Minimum="0.05" Maximum="5" SmallChange="0.05" LargeChange="0.5" TickFrequency="0.05" IsSnapToTickEnabled="True"
+                                       Value="{Binding AoDistance}" AutomationProperties.Name="Occlusion distance in metres"
+                                       ToolTip.Tip="How far away a surface still darkens its neighbours." />
+                    <views:SliderField Label="Strength" ValueText="{Binding AoStrengthText}" IsVisible="{Binding IsAo}"
+                                       Minimum="0.25" Maximum="4" SmallChange="0.05" LargeChange="0.25" TickFrequency="0.05" IsSnapToTickEnabled="True"
+                                       Value="{Binding AoStrength}" AutomationProperties.Name="Occlusion strength"
+                                       ToolTip.Tip="Higher values darken corners and contacts more." />
+                    <views:SliderField Label="Tone steps" ValueText="{Binding ToonBandsText}" IsVisible="{Binding ShowToonBands}"
+                                       Minimum="2" Maximum="5" SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True"
+                                       Value="{Binding ToonBands}" AutomationProperties.Name="Tone steps" />
+                    <Grid ColumnDefinitions="58,*" IsVisible="{Binding ShowKeyLight}"
+                          ToolTip.Tip="Sun follows the time of day. Camera lights the model from over your left shoulder.">
+                      <TextBlock Text="Key light" VerticalAlignment="Center" />
+                      <ListBox Grid.Column="1" x:Name="KeyLightPicker" Classes="segments" AutomationProperties.Name="Key light"
+                               ItemsSource="{Binding KeyLights}" SelectedItem="{Binding KeyLight}">
+                        <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                      </ListBox>
+                    </Grid>
+                    <CheckBox Content="Ink outlines" IsChecked="{Binding InkOutlines}" IsVisible="{Binding ShowInkSwitch}"
+                              ToolTip.Tip="Draw outlines from the model’s edges over the picture." />
+                    <views:SliderField Label="Line weight" ValueText="{Binding LineWeightText}" IsVisible="{Binding ShowLineWeight}"
+                                       Minimum="0.25" Maximum="4" TickFrequency="0.25" IsSnapToTickEnabled="True"
+                                       SmallChange="0.25" LargeChange="0.5" Value="{Binding LineWeight}" AutomationProperties.Name="Line weight" />
+                    <CheckBox Content="Soft edges" IsChecked="{Binding SoftEdges}" IsVisible="{Binding ShowSoftEdges}"
+                              ToolTip.Tip="Round hard edges by a few millimetres so they catch the light." />
+                  </StackPanel>
+                </StackPanel>
                 <TextBlock Classes="section" Text="ADJUST" />
                 <StackPanel Classes="rows">
                   <views:SliderField Label="Rotation" ValueText="{Binding RotationText}" IsVisible="{Binding ShowRotation}"
                                      Minimum="0" Maximum="360" Value="{Binding Rotation}" AutomationProperties.Name="Sky rotation"
                                      TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="15" />
-                  <views:SliderField Label="Time" ValueText="{Binding TimeOfDayText}" IsVisible="{Binding ShowPresets}"
+                  <views:SliderField Label="Time" ValueText="{Binding TimeOfDayText}" IsVisible="{Binding ShowTime}"
                                      Minimum="{Binding MinHour}" Maximum="{Binding MaxHour}" Value="{Binding TimeOfDay}"
                                      AutomationProperties.Name="Time of day" SmallChange="0.25" LargeChange="1" />
-                  <views:SliderField x:Name="ExposureSlider" Label="Exposure" ToolTip.Tip="Adjust automatic exposure in Photo and Muted. Line uses manual exposure." ValueText="{Binding ExposureText}"
+                  <views:SliderField x:Name="ExposureSlider" Label="Exposure" ValueText="{Binding ExposureText}"
+                                     ToolTip.Tip="Photo and Muted meter automatically and this adjusts the result. Other modes use it as a brightness offset."
                                      Minimum="-3" Maximum="3" Value="{Binding ExposureEv}" AutomationProperties.Name="Exposure in EV"
                                      TickFrequency="0.1" IsSnapToTickEnabled="True" SmallChange="0.1" LargeChange="0.5" />
+                </StackPanel>
+                <TextBlock Classes="section" Text="SCENE" />
+                <StackPanel Classes="rows">
+                  <CheckBox Content="Shadows" IsChecked="{Binding Shadows}" IsVisible="{Binding ShowShadows}" />
+                  <Grid ColumnDefinitions="*,112"
+                        ToolTip.Tip="Scene shows the mode’s own sky or paper. Colour and Gradient change only what is seen behind the model. The lighting stays as set.">
+                    <TextBlock Text="Background" VerticalAlignment="Center" />
+                    <ComboBox Grid.Column="1" x:Name="BackgroundPicker" ItemsSource="{Binding BackgroundKinds}" AutomationProperties.Name="Background"
+                              SelectedItem="{Binding Background}" />
+                  </Grid>
+                  <StackPanel Spacing="3" Margin="0,3,0,0" IsVisible="{Binding ShowSolidColours}">
+                    <ListBox Classes="chips" AutomationProperties.Name="Background colour"
+                             ItemsSource="{Binding SolidSwatches}" SelectedItem="{Binding SelectedSolidSwatch}">
+                      <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="3" /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                      <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:SwatchItem">
+                          <Border Classes="chip" Background="{Binding Brush}" ToolTip.Tip="{Binding ToolTip}" />
+                        </DataTemplate>
+                      </ListBox.ItemTemplate>
+                    </ListBox>
+                    <Grid ColumnDefinitions="Auto,*">
+                      <Border Classes="chip" Background="{Binding SolidColorBrush}" Margin="2,0,6,0" />
+                      <TextBox Grid.Column="1" Classes="hex" Text="{Binding SolidColorText}" LostFocus="ColourFieldLostFocus"
+                               AutomationProperties.Name="Background colour as hex" ToolTip.Tip="Any colour as #RRGGBB" />
+                    </Grid>
+                  </StackPanel>
+                  <StackPanel Spacing="3" Margin="0,3,0,0" IsVisible="{Binding ShowGradientColours}">
+                    <ListBox Classes="chips" AutomationProperties.Name="Background gradient"
+                             ItemsSource="{Binding GradientSwatches}" SelectedItem="{Binding SelectedGradientSwatch}">
+                      <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="3" /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                      <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:SwatchItem">
+                          <Border Classes="chip" Background="{Binding Brush}" ToolTip.Tip="{Binding ToolTip}" />
+                        </DataTemplate>
+                      </ListBox.ItemTemplate>
+                    </ListBox>
+                    <Grid ColumnDefinitions="Auto,*,Auto,*">
+                      <Border Classes="chip" Background="{Binding GradientTopBrush}" Margin="2,0,6,0" />
+                      <TextBox Grid.Column="1" Classes="hex" Text="{Binding GradientTopText}" LostFocus="ColourFieldLostFocus"
+                               AutomationProperties.Name="Top colour as hex" ToolTip.Tip="Top colour as #RRGGBB" />
+                      <Border Grid.Column="2" Classes="chip" Background="{Binding GradientBottomBrush}" Margin="8,0,6,0" />
+                      <TextBox Grid.Column="3" Classes="hex" Text="{Binding GradientBottomText}" LostFocus="ColourFieldLostFocus"
+                               AutomationProperties.Name="Bottom colour as hex" ToolTip.Tip="Bottom colour as #RRGGBB" />
+                    </Grid>
+                  </StackPanel>
+                  <TextBlock Classes="hint" Text="Shown behind the model only. Lighting is unchanged." Margin="0,3,0,0"
+                             IsVisible="{Binding ShowBackdropNote}" />
                 </StackPanel>
                 <Grid ColumnDefinitions="*,Auto">
                   <TextBlock Classes="section" Text="CAMERA" />
@@ -312,12 +440,6 @@
                                      Minimum="0.5" Maximum="12" SmallChange="0.5" Value="{Binding MoveSpeed}"
                                      AutomationProperties.Name="Movement speed in metres per second" />
                   <CheckBox Content="Walk at eye level (1.65 m)" IsChecked="{Binding WalkMode}" />
-                </StackPanel>
-                <TextBlock Classes="section" Text="SCENE" />
-                <StackPanel Classes="rows" Orientation="Horizontal" Spacing="12">
-                  <CheckBox Content="Shadows" IsChecked="{Binding Shadows}" />
-                  <CheckBox Content="Transparent sky" IsChecked="{Binding TransparentBackground}"
-                            ToolTip.Tip="Remove the sky behind the model. Ground geometry stays visible." />
                 </StackPanel>
               </StackPanel>
             </ScrollViewer>

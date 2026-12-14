@@ -110,21 +110,21 @@ public static class SmokeRunner
                     Console.WriteLine($"smoke: saved the demo scene to {Path.GetFullPath(save)}");
                 }
             }
-            session.SetLook(Presets.ComposeLook(preset, o.Mode, o.ExposureEv).ToNative());
+            // The same composition as the Look panel (MainViewModel.PushLook / PushRenderOptions).
+            session.SetLook(o.Style.ComposeLook(preset, o.Mode, o.ExposureEv).ToNativeLook());
             if (o.ScenePath != null) sink.Commit(revision);
             double sceneMs = tScene.Elapsed.TotalMilliseconds;
             Console.WriteLine(o.ScenePath != null
                 ? $"smoke: scene staged+committed in {Ms(sceneMs)} (mode {o.Mode}, lighting {o.Lighting.Id}, preset {preset.Id} at {o.PresetHour:0.##} h, exposure {o.ExposureEv:+0.##;-0.##;0} EV)"
-                : $"smoke: demo scene {DemoScene.InstanceCount} instances staged+committed in {Ms(sceneMs)}");
+                : $"smoke: demo scene {DemoScene.InstanceCount} instances staged+committed in {Ms(sceneMs)} (mode {o.Mode})");
+            if (o.Style.ToStyleString() is { Length: > 0 } style) Console.WriteLine($"smoke: style {style}");
 
             var settings = rs_render_settings.Create();
             settings.width = o.Width;
             settings.height = o.Height;
-            settings.mode = (RsMode)o.Mode;
-            settings.flags = o.Flags;
+            o.Style.ToRenderParams(o.Mode, o.Samples, 1, o.Flags).Fill(ref settings);
             settings.max_samples = o.Samples;
             settings.preview_scale = 1f;
-            settings.ao_distance = 1f;
             renderClock.Start();
             session.StartRender(settings);
 

@@ -161,7 +161,7 @@ public sealed class RenderController : IRenderHost, IDisposable
         var camera = SceneFile.StartCamera(scene, orbit.ToCameraData(), 16.0 / 9);
         c._sink.SetCamera(camera);
         c._demoCamera = camera;
-        session.SetLook(look.ToNative());
+        session.SetLook(look.ToNativeLook());
         c._sink.Commit(++c._revision);
         return c;
     }
@@ -175,7 +175,7 @@ public sealed class RenderController : IRenderHost, IDisposable
         var c = new RenderController(session, orbit, remote: false);
         c._environment = environment;
         DemoScene.Build(c._sink, orbit.ToCameraData(), environment);
-        session.SetLook(look.ToNative());
+        session.SetLook(look.ToNativeLook());
         c._sink.Commit(++c._revision);
         return c;
     }
@@ -405,7 +405,7 @@ public sealed class RenderController : IRenderHost, IDisposable
         if (_pendingLook is { } look)
         {
             Volatile.Write(ref _lookThread, Environment.CurrentManagedThreadId);
-            try { _session.SetLook(look.ToNative()); } // fires the frame callback (API 0.2), so the pump re-reads
+            try { _session.SetLook(look.ToNativeLook()); } // fires the frame callback (API 0.2), so the pump re-reads
             finally { Volatile.Write(ref _lookThread, 0); }
             _pendingLook = null;
         }
@@ -549,11 +549,10 @@ public sealed class RenderController : IRenderHost, IDisposable
         var s = rs_render_settings.Create();
         s.width = width;
         s.height = height;
-        s.mode = (RsMode)(int)_options.Mode;
+        _options.Fill(ref s);
         s.max_samples = maxSamples;
         s.preview_scale = 1f;
-        s.ao_distance = 1f;
-        s.flags = _options.Flags | extraFlags;
+        s.flags |= extraFlags;
         PauseRender();
         long before = _session.FrameCounter;
         _framesAtStart = Interlocked.Read(ref _renderFrames);

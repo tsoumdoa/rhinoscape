@@ -3,8 +3,6 @@ using Rhinoscape.App.Scene;
 
 namespace Rhinoscape.App.Look;
 
-public enum ViewMode { Photo = 0, Line = 2, Muted = 4 }
-
 /// <summary>
 /// Look stage parameters (mirrors rs_look_desc). Changing these never restarts rendering.
 /// Haze: 0..1 depth-based aerial haze (share of the haze colour at the horizon);
@@ -12,7 +10,7 @@ public enum ViewMode { Photo = 0, Line = 2, Muted = 4 }
 /// HazeColor is a tint whose brightness follows the visible sky, black = the sky's own colour.
 /// Glare: 0..1 soft glow around highlights. See docs/look.md.
 /// </summary>
-public sealed record LookData(
+public sealed partial record LookData(
     float ExposureEv,
     float WhiteBalanceK = 6500f,
     float Contrast = 1f,
@@ -150,6 +148,10 @@ public static class Presets
     /// </summary>
     public static LookData ComposeLook(Preset preset, ViewMode mode, double userExposureEv)
     {
+        // AO, Toon, Sketch, Blueprint and X-ray are display-ready pictures, like Line:
+        // plain sRGB with no metering or photographic effects. Exposure is a brightness offset.
+        if (mode.IsStylised())
+            return new LookData((float)userExposureEv, AutoExposure: false, View: RsViewTransform.Standard);
         // Line uses unlit layer colours. Framing more white paper should never
         // make the layer swatches darker or add a time-of-day colour cast.
         if (mode == ViewMode.Line)
