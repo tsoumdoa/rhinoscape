@@ -177,22 +177,23 @@ public class MainViewModelTests
         Assert.False(vm.SelectedExportSize.IsCurrentFrame);
         vm.SelectedMode = ViewMode.Muted;
         Assert.False(vm.UsesLighting);
-        Assert.Equal(0, host.Environments[^1].SunStrength);
+        // Muted takes its sunless sky from the core; the preset's environment stays as it was pushed.
+        Assert.Equal(Presets.Default.Environment(Presets.Default.DefaultHour).SunStrength, host.Environments[^1].SunStrength);
     }
 
     [Fact]
-    public void First_run_is_Photo_with_Overcast_soft_and_pushes_everything_once()
+    public void First_run_is_Photo_with_Morning_sun_and_pushes_everything_once()
     {
         var (vm, host) = Create();
         Assert.Equal(ViewMode.Photo, vm.SelectedMode);
-        Assert.Same(Presets.OvercastSoft, vm.SelectedPreset);
-        Assert.Equal(Presets.OvercastSoft.DefaultHour, vm.TimeOfDay);
+        Assert.Same(Presets.MorningSun, vm.SelectedPreset);
+        Assert.Equal(Presets.MorningSun.DefaultHour, vm.TimeOfDay);
         Assert.Equal(0, vm.ExposureEv);
         Assert.Single(host.Environments);
         Assert.Single(host.Looks);
         Assert.Single(host.Options);
         Assert.Equal(EnvironmentKind.SunSky, host.Environments[0].Kind);
-        Assert.Equal(0, host.Environments[0].SunStrength);
+        Assert.True(host.Environments[0].SunStrength > 0, "the first picture is sunlit");
         Assert.Equal(ViewMode.Photo, host.Options[0].Mode);
         Assert.False(vm.IsAdvancedOpen);
         Assert.Equal("Test CPU (Cpu, Reference)", vm.RenderDevice);
@@ -229,7 +230,7 @@ public class MainViewModelTests
         vm.ExposureEv = -1;
         Assert.Empty(host.Environments);
         Assert.Empty(host.Options);
-        Assert.Equal(-1f + Presets.OvercastSoft.Look.ExposureEv, Assert.Single(host.Looks).ExposureEv);
+        Assert.Equal(-1f + Presets.Default.Look.ExposureEv, Assert.Single(host.Looks).ExposureEv);
         Assert.Equal("−1.0 EV", vm.ExposureText);
     }
 
@@ -366,7 +367,7 @@ public class MainViewModelTests
             Assert.True(env.Strength > 0);
         }
         Assert.Equal(5, Presets.All.Count);
-        Assert.Equal(["Overcast soft", "Morning sun", "Golden hour", "Gallery white", "Dusk interior"], Presets.All.Select(p => p.Name));
+        Assert.Equal(["Morning sun", "Overcast soft", "Golden hour", "Gallery white", "Dusk interior"], Presets.All.Select(p => p.Name));
     }
 
     [Fact]

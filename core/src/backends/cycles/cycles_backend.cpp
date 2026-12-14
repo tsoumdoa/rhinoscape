@@ -96,6 +96,42 @@ const char* const kAovAlbedo = "rs_albedo";
 // The sun lamp needs no scale: both backends treat sun_strength as irradiance.
 constexpr float kSkyScale = 0.0375f;
 
+// ---- what lies below the horizon, and the sky without a sun (docs/lighting.md) ----
+//
+// A model without a site sits on level ground that reflects the light falling
+// on it: its radiance is albedo * (sun + sky irradiance) / pi, so it stays in
+// step with the sunlit and shaded surfaces of the model in every preset and
+// lights soffits from below as real ground does. It is part of the world, so
+// it receives no shadows; the generated ground plane (RS_RENDER_GROUND) adds
+// them. Towards the horizon it fades into the sky's horizon colour.
+constexpr float kGroundAlbedo[3] = {0.27f, 0.26f, 0.245f}; // gravel or weathered concrete
+constexpr float kHorizonFade = 0.07f; // sine of the angle below the horizon where 63% is ground (4 degrees)
+
+// Irradiance of the physical sky alone on level ground at strength 1 (kSkyScale
+// included), by sun elevation in degrees. Measured with a grey card facing up,
+// 256 spp, altitude 100 m. Cycles cannot light a background, so the ground
+// colour is computed from this.
+struct SkyIrradiance {
+    float elevation_deg;
+    float rgb[3];
+};
+constexpr SkyIrradiance kSkyIrradiance[] = {
+    {-10.0f, {0.0000f, 0.0003f, 0.0014f}}, {-6.0f, {0.0002f, 0.0011f, 0.0048f}}, {-3.0f, {0.0056f, 0.0068f, 0.0171f}},
+    {-1.0f, {0.0277f, 0.0284f, 0.0468f}},  {0.0f, {0.0459f, 0.0487f, 0.0717f}},  {1.0f, {0.0646f, 0.0737f, 0.1031f}},
+    {3.0f, {0.0975f, 0.1283f, 0.1806f}},   {6.0f, {0.1354f, 0.2019f, 0.3075f}},  {10.0f, {0.1713f, 0.2752f, 0.4498f}},
+    {15.0f, {0.2025f, 0.3364f, 0.5702f}},  {25.0f, {0.2436f, 0.4135f, 0.7166f}}, {40.0f, {0.2836f, 0.4882f, 0.8586f}},
+    {60.0f, {0.3180f, 0.5528f, 0.9821f}},  {90.0f, {0.3374f, 0.5896f, 1.0514f}},
+};
+
+// An overcast sky is the CIE standard one: neutral, three times brighter at the
+// zenith than at the horizon, L(z) = Lz * (1 + 2 z) / 3. At strength 1 it gives
+// level ground the irradiance of the clear sky under a sun at 40 degrees, so a
+// preset's strength means the same amount of skylight with or without a sun.
+constexpr float kOvercastIrradiance = 0.47f;
+// A sun weaker than this is a sun behind cloud: the sky blends from clear to
+// overcast as sun_strength falls from kClearSunStrength to 0.
+constexpr float kClearSunStrength = 1.0f;
+
 // ---- one-time process setup ------------------------------------------------
 
 std::string module_dir() {
@@ -1503,36 +1539,109 @@ void CyclesBackend::sync_environment(const Environment& e, ModeClass mode) {
     } else if (e.kind == RS_ENV_SUN_SKY) {
         sun_dir = ccl::normalize(f3(e.sun_direction));
         const float elev = std::asin(std::clamp(sun_dir.z, -1.0f, 1.0f));
-        auto* sky = g->create_node<ccl::SkyTextureNode>();
-        sky->set_sky_type(ccl::NODE_SKY_MULTIPLE_SCATTERING);
-        sky->set_sun_disc(false); // the sun is a separate light (sharp shadows, angle)
-        sky->set_sun_elevation(elev);
-        // Cycles sky azimuth: measured from +Y towards +X.
-        sky->set_sun_rotation(std::atan2(sun_dir.x, sun_dir.y));
-        sky->set_altitude(100.0f);
-        // Below the horizon the physical sky is near black; blend to a ground
-        // colour like the reference backend's (fades in over ~3 degrees).
-        auto* geo = g->create_node<ccl::GeometryNode>(); // background: Position = view direction
-        auto* xyz = g->create_node<ccl::SeparateXYZNode>();
-        auto* fac = g->create_node<ccl::MathNode>();
-        fac->set_math_type(ccl::NODE_MATH_MULTIPLY);
-        fac->set_value2(-20.0f);
-        fac->set_use_clamp(true);
-        auto* mix = g->create_node<ccl::MixColorNode>();
-        const float daylight = 0.04f + 0.96f * smoothstep(-0.1f, 0.25f, sun_dir.z);
-        mix->set_b(ccl::make_float3(0.32f, 0.30f, 0.27f) * (0.35f * daylight / kSkyScale));
-        g->connect(geo->output("Position"), xyz->input("Vector"));
-        g->connect(xyz->output("Z"), fac->input("Value1"));
-        g->connect(fac->output("Value"), mix->input("Factor"));
-        g->connect(sky->output("Color"), mix->input("A"));
-        g->connect(mix->output("Result"), bgn->input("Color"));
-        bgn->set_strength(e.strength * kSkyScale);
         // Sun colour: warm near the horizon, off below it (same curve as the
         // reference backend, so presets look alike across backends).
         const float z = sun_dir.z;
         const float t = smoothstep(0.0f, 0.4f, z), vis = smoothstep(-0.03f, 0.03f, z);
         const ccl::float3 lo = ccl::make_float3(1.0f, 0.45f, 0.2f), hi = ccl::make_float3(1.0f, 0.96f, 0.9f);
-        sun_rgb = (lo + (hi - lo) * t) * (vis * std::max(0.0f, e.sun_strength));
+        const float sun_strength = std::max(0.0f, e.sun_strength);
+        sun_rgb = (lo + (hi - lo) * t) * (vis * sun_strength);
+        // No sun, or a weak one: overcast (see kClearSunStrength).
+        const float cloud = 1.0f - smoothstep(0.0f, kClearSunStrength, sun_strength);
+        const float sky_gain = std::max(0.0f, e.strength);
+
+        auto math = [&](ccl::NodeMathType type, ccl::ShaderOutput* a, float b) {
+            auto* n = g->create_node<ccl::MathNode>();
+            n->set_math_type(type);
+            n->set_use_clamp(false);
+            g->connect(a, n->input("Value1"));
+            n->set_value2(b);
+            return n->output("Value");
+        };
+        auto mix = [&](ccl::ShaderOutput* fac, float constant_fac, ccl::ShaderOutput* a, ccl::ShaderOutput* b) {
+            auto* n = g->create_node<ccl::MixColorNode>();
+            n->set_blend_type(ccl::NODE_MIX_BLEND);
+            if (fac) g->connect(fac, n->input("Factor"));
+            else n->set_fac(constant_fac);
+            g->connect(a, n->input("A"));
+            g->connect(b, n->input("B"));
+            return n;
+        };
+        auto* geo = g->create_node<ccl::GeometryNode>(); // background: Position = view direction
+        auto* xyz = g->create_node<ccl::SeparateXYZNode>();
+        g->connect(geo->output("Position"), xyz->input("Vector"));
+        // Below the horizon the sky keeps its horizon colour; the physical sky
+        // is near black there and would draw a dark band along the horizon.
+        ccl::ShaderOutput* up = math(ccl::NODE_MATH_MAXIMUM, xyz->output("Z"), 0.0f);
+
+        ccl::ShaderOutput* clear = nullptr;
+        ccl::float3 irradiance = ccl::zero_float3(); // sky on level ground, for the ground colour
+        if (cloud < 1.0f) {
+            auto* sky = g->create_node<ccl::SkyTextureNode>();
+            sky->set_sky_type(ccl::NODE_SKY_MULTIPLE_SCATTERING);
+            sky->set_sun_disc(false); // the sun is a separate light (sharp shadows, angle)
+            sky->set_sun_elevation(elev);
+            // Cycles sky azimuth: measured from +Y towards +X.
+            sky->set_sun_rotation(std::atan2(sun_dir.x, sun_dir.y));
+            sky->set_altitude(100.0f);
+            auto* dir = g->create_node<ccl::CombineXYZNode>();
+            g->connect(xyz->output("X"), dir->input("X"));
+            g->connect(xyz->output("Y"), dir->input("Y"));
+            g->connect(up, dir->input("Z"));
+            g->connect(dir->output("Vector"), sky->input("Vector"));
+            auto* scale = g->create_node<ccl::VectorMathNode>();
+            scale->set_math_type(ccl::NODE_VECTOR_MATH_SCALE);
+            scale->set_scale(sky_gain * kSkyScale);
+            g->connect(sky->output("Color"), scale->input("Vector1"));
+            clear = scale->output("Vector");
+
+            const float deg = elev * 180.0f / kPi;
+            const size_t n = std::size(kSkyIrradiance);
+            size_t i = 1;
+            while (i + 1 < n && kSkyIrradiance[i].elevation_deg < deg) ++i;
+            const SkyIrradiance& a = kSkyIrradiance[i - 1];
+            const SkyIrradiance& b = kSkyIrradiance[i];
+            const float f = std::clamp((deg - a.elevation_deg) / (b.elevation_deg - a.elevation_deg), 0.0f, 1.0f);
+            for (int k = 0; k < 3; ++k)
+                irradiance[k] = (a.rgb[k] + (b.rgb[k] - a.rgb[k]) * f) * sky_gain * (1.0f - cloud);
+        }
+        ccl::ShaderOutput* overcast = nullptr;
+        if (cloud > 0.0f) {
+            // Irradiance of L(z) = Lz (1 + 2 z) / 3 on level ground is Lz * 7 pi / 9.
+            // Daylight fades with the sun as it does for the clear sky.
+            const float daylight = 0.04f + 0.96f * smoothstep(-0.1f, 0.25f, sun_dir.z);
+            const float e_level = kOvercastIrradiance * sky_gain * daylight;
+            const float zenith = e_level * 9.0f / (7.0f * kPi);
+            auto* grey = g->create_node<ccl::MathNode>();
+            grey->set_math_type(ccl::NODE_MATH_MULTIPLY_ADD);
+            grey->set_use_clamp(false);
+            g->connect(up, grey->input("Value1"));
+            grey->set_value2(zenith * 2.0f / 3.0f);
+            grey->set_value3(zenith / 3.0f);
+            auto* white = g->create_node<ccl::CombineColorNode>();
+            for (const char* channel : {"Red", "Green", "Blue"}) g->connect(grey->output("Value"), white->input(channel));
+            overcast = white->output("Color");
+            irradiance += ccl::make_float3(1, 1, 1) * (e_level * cloud);
+        }
+        ccl::ShaderOutput* sky_rgb = clear && overcast ? mix(nullptr, cloud, clear, overcast)->output("Result")
+                                                       : (clear ? clear : overcast);
+
+        const ccl::float3 lit = irradiance + sun_rgb * std::max(0.0f, sun_dir.z);
+        auto* ground = g->create_node<ccl::CombineColorNode>();
+        ground->set_r(kGroundAlbedo[0] * lit.x / kPi);
+        ground->set_g(kGroundAlbedo[1] * lit.y / kPi);
+        ground->set_b(kGroundAlbedo[2] * lit.z / kPi);
+        // 1 - exp(z / fade) below the horizon, 0 above it.
+        ccl::ShaderOutput* down = math(ccl::NODE_MATH_MINIMUM, xyz->output("Z"), 0.0f);
+        ccl::ShaderOutput* fade = math(ccl::NODE_MATH_EXPONENT, math(ccl::NODE_MATH_MULTIPLY, down, 1.0f / kHorizonFade), 0.0f);
+        auto* one_minus = g->create_node<ccl::MathNode>();
+        one_minus->set_math_type(ccl::NODE_MATH_SUBTRACT);
+        one_minus->set_use_clamp(true);
+        one_minus->set_value1(1.0f);
+        g->connect(fade, one_minus->input("Value2"));
+        g->connect(mix(one_minus->output("Value"), 0, sky_rgb, ground->output("Color"))->output("Result"),
+                   bgn->input("Color"));
+        bgn->set_strength(1.0f);
     } else { // RS_ENV_HDRI
         auto* geo = g->create_node<ccl::GeometryNode>();
         auto* map = g->create_node<ccl::MappingNode>();

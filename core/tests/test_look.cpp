@@ -47,6 +47,98 @@ TEST_CASE("auto exposure meters log-average luminance to middle grey") {
     CHECK(s == doctest::Approx(std::exp2(kAutoExposureMaxEv)));
 }
 
+TEST_CASE("auto exposure favours the model over its backdrop and lifts dull highlights") {
+    // Left half: a dark model (depth 5). Right half: a bright backdrop (no depth).
+    const uint32_t w = 64, h = 32;
+    auto img = flat_image(w, h, 0.05f, 0.05f, 0.05f);
+    std::vector<float> depth(size_t(w) * h, 5.0f);
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = w / 2; x < w; ++x) {
+            for (int k = 0; k < 3; ++k) img[(size_t(y) * w + x) * 4 + k] = 1.4f;
+            depth[size_t(y) * w + x] = INFINITY;
+        }
+    // Without depth every pixel counts alike; the darkest 5% and brightest 20% are trimmed.
+    const Metering plain = meter_frame(img.data(), nullptr, w, h);
+    CHECK(plain.average == doctest::Approx(std::exp2((0.45 * std::log2(0.05) + 0.3 * std::log2(1.4)) / 0.75)).epsilon(5e-3));
+    CHECK(plain.average == doctest::Approx(log_average_luminance(img.data(), w, h, size_t(w) * 4)));
+    CHECK(plain.highlight == doctest::Approx(1.4f).epsilon(1e-4));
+    // With depth a pixel of the model weighs kMeterGeometryWeight backdrop pixels,
+    // so less of the backdrop is left after the trim and the model is exposed higher.
+    const Metering m = meter_frame(img.data(), depth.data(), w, h);
+    const double model = 0.5 * kMeterGeometryWeight, all = model + 0.5;
+    const double dark = model - 0.05 * all, bright = 0.8 * all - model;
+    REQUIRE(bright > 0);
+    CHECK(m.average == doctest::Approx(std::exp2((dark * std::log2(0.05) + bright * std::log2(1.4)) / (dark + bright))).epsilon(5e-3));
+    CHECK(m.average < plain.average);
+    CHECK(m.highlight == doctest::Approx(1.4f).epsilon(1e-4));
+    // A frame that is all background is metered as before.
+    std::fill(depth.begin(), depth.end(), INFINITY);
+    CHECK(meter_frame(img.data(), depth.data(), w, h).average == doctest::Approx(plain.average));
+
+    rs_look_desc look = rs::default_look();
+    // Highlights already above white: the middle-grey meter stands.
+    CHECK(exposure_scale(look, Metering{0.02f, 0.5f}) == doctest::Approx(9.0f).epsilon(1e-4));
+    // A pale, even frame: lifted until its highlights reach kAnchorWhite, never with auto exposure off.
+    CHECK(exposure_scale(look, Metering{0.3f, 0.5f}) == doctest::Approx(kAnchorWhite / 0.5f).epsilon(1e-4));
+    CHECK(exposure_scale(look, Metering{0.3f, 0.3f}) == doctest::Approx(kAnchorWhite / 0.3f).epsilon(1e-4));
+    look.exposure_ev = -1;
+    CHECK(exposure_scale(look, Metering{0.3f, 0.5f}) == doctest::Approx(0.5f * kAnchorWhite / 0.5f).epsilon(1e-4));
+    look.auto_exposure = 0;
+    CHECK(exposure_scale(look, Metering{0.3f, 0.5f}) == doctest::Approx(0.5f).epsilon(1e-6));
+}
+
+TEST_CASE("tone contrast pivots on middle grey and moves highlights more than shadows") {
+    CHECK_FALSE(tone_contrast(1.0f).active);
+    CHECK(tone_contrast(1.0f).gain(0.7f) == 1.0f);
+    const ToneContrast t = tone_contrast(1.3f);
+    REQUIRE(t.active);
+    CHECK(t.gain(kMiddleGrey) == doctest::Approx(1.0f).epsilon(1e-4));
+    CHECK(t.gain(0.0f) == 1.0f); // black stays black
+    // Output luminance rises monotonically over 20 stops.
+    float last = 0;
+    for (int i = -80; i <= 80; ++i) {
+        const float l = kMiddleGrey * std::exp2(i * 0.125f);
+        const float o = l * t.gain(l);
+        CHECK(o > last);
+        last = o;
+    }
+    // Two stops either side of middle grey: the highlight moves further in stops.
+    const float up = std::log2(t.gain(kMiddleGrey * 4.0f)), down = -std::log2(t.gain(kMiddleGrey / 4.0f));
+    CHECK(up > 0.5f);
+    CHECK(down > 0.1f);
+    CHECK(up > 1.5f * down);
+    // Far from middle grey the slopes are 1 + k * (contrast - 1).
+    CHECK(std::log2(t.gain(kMiddleGrey * 256.0f)) == doctest::Approx(8 * kContrastHighlights * 0.3f).epsilon(0.01));
+    CHECK(std::log2(t.gain(kMiddleGrey / 256.0f)) == doctest::Approx(-8 * kContrastShadows * 0.3f).epsilon(0.01));
+    // Below 1 it flattens instead.
+    const ToneContrast soft = tone_contrast(0.8f);
+    CHECK(soft.gain(kMiddleGrey * 4.0f) < 1.0f);
+    CHECK(soft.gain(kMiddleGrey / 4.0f) > 1.0f);
+
+    // In the full look: middle grey is untouched, whites are brighter, hue is kept.
+    rs_look_desc look = rs::default_look();
+    look.auto_exposure = 0;
+    std::vector<uint8_t> plain(4 * 4 * 4), punchy(4 * 4 * 4);
+    auto run = [&](float r, float g, float b, float contrast, std::vector<uint8_t>& out) {
+        look.contrast = contrast;
+        auto img = flat_image(4, 4, r, g, b);
+        apply(img.data(), 4, 4, look, out.data(), 4 * 4);
+    };
+    run(0.18f, 0.18f, 0.18f, 1.0f, plain);
+    run(0.18f, 0.18f, 0.18f, 1.3f, punchy);
+    CHECK(std::abs(int(punchy[0]) - int(plain[0])) <= 1);
+    run(0.8f, 0.8f, 0.8f, 1.0f, plain);
+    run(0.8f, 0.8f, 0.8f, 1.3f, punchy);
+    CHECK(int(punchy[0]) > int(plain[0]) + 15);
+    run(0.02f, 0.02f, 0.02f, 1.0f, plain);
+    run(0.02f, 0.02f, 0.02f, 1.3f, punchy);
+    CHECK(int(punchy[0]) < int(plain[0]));
+    CHECK(int(punchy[0]) > int(plain[0]) - 20);
+    run(0.6f, 0.3f, 0.1f, 1.3f, punchy);
+    CHECK(punchy[0] > punchy[1]);
+    CHECK(punchy[1] > punchy[2]);
+}
+
 TEST_CASE("white balance is identity at 6500 K and shifts the right way") {
     const Mat3 m = white_balance_matrix(6500.0f);
     for (int i = 0; i < 9; ++i) CHECK(m[i] == doctest::Approx(i % 4 == 0 ? 1.0f : 0.0f).epsilon(1e-6));
@@ -103,16 +195,13 @@ TEST_CASE("AgX curve is monotonic, bounded and hits its end points") {
     CHECK(hot[1] > 0.05f);
 }
 
-TEST_CASE("sRGB encode, contrast curve, full look application") {
+TEST_CASE("sRGB encode, full look application") {
     CHECK(srgb_encode(0.0f) == 0.0f);
     CHECK(srgb_encode(1.0f) == 1.0f);
     CHECK(srgb_encode(0.18f) == doctest::Approx(0.4614f).epsilon(1e-3));
-    CHECK(contrast_curve(0.3f, 1.0f) == doctest::Approx(0.3f));
-    CHECK(contrast_curve(0.5f, 1.7f) == doctest::Approx(0.5f));
-    CHECK(contrast_curve(0.3f, 1.7f) < 0.3f);
-    CHECK(contrast_curve(0.7f, 1.7f) > 0.7f);
 
-    // A flat grey of any level auto-exposes to about the same display value.
+    // A flat grey of any level auto-exposes to the same display value: a frame
+    // with nothing brighter in it is taken for a light surface, at kAnchorWhite.
     rs_look_desc look = rs::default_look();
     std::vector<uint8_t> out(16 * 16 * 4);
     auto img = flat_image(16, 16, 3.0f, 3.0f, 3.0f);
@@ -121,8 +210,8 @@ TEST_CASE("sRGB encode, contrast curve, full look application") {
     img = flat_image(16, 16, 0.01f, 0.01f, 0.01f);
     apply(img.data(), 16, 16, look, out.data(), 16 * 4);
     CHECK(std::abs(int(out[0]) - v1) <= 1);
-    CHECK(v1 > 90);
-    CHECK(v1 < 140);
+    CHECK(v1 == doctest::Approx(srgb_encode(agx({kAnchorWhite, kAnchorWhite, kAnchorWhite})[1]) * 255).epsilon(0.01));
+    CHECK(v1 > 150); // well above middle grey (118)
     CHECK(out[3] == 255);
 
     // Standard view, no auto exposure: plain sRGB of 0.18.
@@ -293,9 +382,21 @@ TEST_CASE("glare spreads only highlights, keeps alpha and is deterministic") {
     look.glare = 1;
     apply(img.data(), w, h, look, glow.data(), w * 4);
     CHECK(glow == base);
-    // One very bright pixel lights up its surroundings, falling off with distance.
+    // A surface just above white does not glow: the threshold is kGlareThreshold.
+    for (int k = 0; k < 3; ++k) img[(24 * w + 32) * 4 + k] = 0.9f * kGlareThreshold;
+    look.glare = 0;
+    apply(img.data(), w, h, look, base.data(), w * 4);
+    look.glare = 1;
+    apply(img.data(), w, h, look, glow.data(), w * 4);
+    CHECK(glow == base);
+    // A small, very bright window lights up its surroundings, falling off with distance.
     const uint32_t cx = 32, cy = 24;
-    for (int k = 0; k < 3; ++k) img[(cy * w + cx) * 4 + k] = 2000.0f;
+    auto window = [&](float level) {
+        for (uint32_t y = cy - 2; y <= cy + 2; ++y)
+            for (uint32_t x = cx - 2; x <= cx + 2; ++x)
+                for (int k = 0; k < 3; ++k) img[(y * w + x) * 4 + k] = level;
+    };
+    window(2000.0f);
     look.glare = 0;
     apply(img.data(), w, h, look, base.data(), w * 4);
     look.glare = 1;
@@ -303,9 +404,15 @@ TEST_CASE("glare spreads only highlights, keeps alpha and is deterministic") {
     apply(img.data(), w, h, look, again.data(), w * 4);
     CHECK(glow == again);
     auto g = [&](const std::vector<uint8_t>& im, uint32_t x, uint32_t y) { return int(im[(y * w + x) * 4 + 1]); };
-    CHECK(g(glow, cx + 3, cy) > g(base, cx + 3, cy) + 5);
-    CHECK(g(glow, cx + 3, cy) >= g(glow, cx + 12, cy));
-    CHECK(g(glow, cx + 12, cy) >= g(glow, 2, 2));
+    CHECK(g(glow, cx + 5, cy) > g(base, cx + 5, cy) + 5);
+    CHECK(g(glow, cx + 5, cy) >= g(glow, cx + 14, cy));
+    CHECK(g(glow, cx + 14, cy) >= g(glow, 2, 2));
+    // The glow saturates: a window a hundred times brighter adds little more.
+    const int at_2000 = g(glow, cx + 5, cy);
+    window(200000.0f);
+    apply(img.data(), w, h, look, again.data(), w * 4);
+    CHECK(g(again, cx + 5, cy) <= at_2000 + 2);
+    window(2000.0f);
     for (size_t i = 3; i < glow.size(); i += 4) CHECK(glow[i] == 255);
     // Glare never adds light to transparent pixels.
     for (size_t i = 0; i < img.size(); i += 4)
