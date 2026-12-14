@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <map>
@@ -360,6 +361,17 @@ std::unique_ptr<ccl::ShaderGraph> build_material_graph(const Material& m, const 
         if (t.slot == RS_TEX_NORMAL || (t.slot == RS_TEX_BUMP && (t.flags & RS_TEXF_NORMAL_MAP)))
             normal = b.perturb(t, true, nullptr);
     }
+    // Soft edges: the bevel node rounds the normal-mapped normal (it adds its
+    // own deflection to its Normal input); height maps then perturb the result.
+    // The coat follows the rounded base unless it has its own bump.
+    if (opt.bevel_radius > 0) {
+        auto* bevel = g->create_node<ccl::BevelNode>();
+        bevel->set_samples(kBevelSamples);
+        bevel->input("Radius")->set(opt.bevel_radius);
+        if (normal) g->connect(normal, bevel->input("Normal"));
+        normal = bevel->output("Normal");
+        coat_normal = normal;
+    }
     for (const Texture& t : m.textures) {
         if (!Builder::usable(t)) continue;
         if (t.slot == RS_TEX_BUMP && !(t.flags & RS_TEXF_NORMAL_MAP)) normal = b.perturb(t, false, normal);
@@ -386,6 +398,281 @@ std::unique_ptr<ccl::ShaderGraph> build_material_graph(const Material& m, const 
         auto* aov = g->create_node<ccl::OutputAOVNode>();
         aov->set_name(ccl::ustring(opt.albedo_aov));
         b.set_or_link(aov->input("Color"), base);
+    }
+    return g;
+}
+
+// ---- API 0.7 render modes ---------------------------------------------------
+
+bool keeps_own_shader(const Material& m) {
+    return m.transmission > 0.0f || m.alpha < 1.0f || (m.emission_strength > 0.0f && m.emission_color != std::array<float, 3>{0, 0, 0}) ||
+           has_texture(m, RS_TEX_ALPHA) || has_texture(m, RS_TEX_TRANSMISSION) ||
+           (m.emission_strength > 0.0f && has_texture(m, RS_TEX_EMISSION));
+}
+
+bool glass_like(const Material& m) { return m.transmission >= 0.4f; }
+
+std::vector<float> toon_levels(uint32_t bands) {
+    bands = std::clamp(bands, 2u, 5u);
+    // Darkest band: 42% of the surface colour (68% in display space), so the
+    // shadow side stays a readable shade of the colour, never black.
+    constexpr float kDarkest = 0.42f;
+    const float lo = std::pow(kDarkest, 1.0f / 2.2f);
+    std::vector<float> out(bands);
+    for (uint32_t k = 0; k < bands; ++k) out[k] = std::pow(lo + (1.0f - lo) * float(k) / float(bands - 1), 2.2f);
+    out[bands - 1] = 1.0f;
+    return out;
+}
+
+float toon_threshold(uint32_t bands, uint32_t k) {
+    bands = std::clamp(bands, 2u, 5u);
+    // Band 1 starts at the terminator, the others split the lit side evenly in N.L.
+    return float(k - 1) / float(bands - 1);
+}
+
+namespace {
+
+// Small graph helpers for the mode graphs.
+struct ModeBuilder {
+    ccl::ShaderGraph* g;
+    Builder& b;
+
+    ccl::MathNode* math(ccl::NodeMathType type, bool clamp = false) {
+        auto* n = g->create_node<ccl::MathNode>();
+        n->set_math_type(type);
+        n->set_use_clamp(clamp);
+        return n;
+    }
+    // Colour times a scalar (either may be constant).
+    Colour scale(const Colour& c, const Value& v) {
+        if (!c.out && !v.out) return {c.constant * v.constant, nullptr};
+        auto* vm = g->create_node<ccl::VectorMathNode>();
+        vm->set_math_type(ccl::NODE_VECTOR_MATH_SCALE);
+        b.set_or_link(vm->input("Vector1"), c);
+        b.set_or_link(vm->input("Scale"), v);
+        return {ccl::zero_float3(), vm->output("Vector")};
+    }
+    Colour lerp_white(const Colour& c, float t) { // c + (1 - c) * t
+        const Colour white{ccl::make_float3(1, 1, 1), nullptr};
+        if (!c.out) return {c.constant + (white.constant - c.constant) * t, nullptr};
+        return {ccl::zero_float3(), b.mix({t, nullptr}, c, white)};
+    }
+    ccl::ShaderOutput* emission(const Colour& c) {
+        auto* em = g->create_node<ccl::EmissionNode>();
+        em->set_strength(1.0f);
+        b.set_or_link(em->input("Color"), c);
+        return em->output("Emission");
+    }
+    ccl::ShaderOutput* transparent(const Value& v) {
+        auto* tr = g->create_node<ccl::TransparentBsdfNode>();
+        if (v.out) g->connect(v.out, tr->input("Color"));
+        else tr->set_color(ccl::make_float3(v.constant, v.constant, v.constant));
+        return tr->output("BSDF");
+    }
+    ccl::ShaderOutput* add(ccl::ShaderOutput* a, ccl::ShaderOutput* c) {
+        if (!a) return c;
+        if (!c) return a;
+        auto* n = g->create_node<ccl::AddClosureNode>();
+        g->connect(a, n->input("Closure1"));
+        g->connect(c, n->input("Closure2"));
+        return n->output("Closure");
+    }
+    // a * (1 - f) + c * f; constant f of 0 or 1 skips the mix.
+    ccl::ShaderOutput* mix(ccl::ShaderOutput* a, ccl::ShaderOutput* c, const Value& f) {
+        if (!f.out && f.constant <= 0.0f) return a;
+        if (!f.out && f.constant >= 1.0f) return c;
+        auto* n = g->create_node<ccl::MixClosureNode>();
+        b.set_or_link(n->input("Fac"), f);
+        g->connect(a, n->input("Closure1"));
+        g->connect(c, n->input("Closure2"));
+        return n->output("Closure");
+    }
+    // Hue and saturation of `c` at full brightness (x-ray glow tints).
+    Colour bright_hue(const Colour& c) {
+        auto* sep = g->create_node<ccl::SeparateColorNode>();
+        sep->set_color_type(ccl::NODE_COMBSEP_COLOR_HSV);
+        b.set_or_link(sep->input("Color"), c);
+        auto* sat = math(ccl::NODE_MATH_MULTIPLY, true);
+        g->connect(sep->output("Green"), sat->input("Value1"));
+        sat->set_value2(0.8f);
+        auto* comb = g->create_node<ccl::CombineColorNode>();
+        comb->set_color_type(ccl::NODE_COMBSEP_COLOR_HSV);
+        g->connect(sep->output("Red"), comb->input("Red"));
+        g->connect(sat->output("Value"), comb->input("Green"));
+        comb->set_b(1.0f);
+        return {ccl::zero_float3(), comb->output("Color")};
+    }
+};
+
+} // namespace
+
+std::unique_ptr<ccl::ShaderGraph> build_mode_graph(const Material& m, VariantKind kind, const ModeGraphParams& p,
+                                                   const char* albedo_aov) {
+    auto g = std::make_unique<ccl::ShaderGraph>();
+    Builder b(g.get());
+    ModeBuilder mb{g.get(), b};
+    const bool ground = kind == VariantKind::Ground;
+    const Colour white{ccl::make_float3(1, 1, 1), nullptr};
+
+    // Surface colour.
+    Colour colour;
+    if (ground) {
+        colour = {f3(p.ground), nullptr};
+    } else if (p.surface == RS_SURFACE_CLAY) {
+        colour = {f3(p.clay), nullptr};
+    } else if (p.surface == RS_SURFACE_LAYER) {
+        auto* info = g->create_node<ccl::ObjectInfoNode>();
+        colour = {ccl::zero_float3(), info->output("Color")};
+    } else if (kind == VariantKind::Ghost) {
+        colour = {f3(m.base_color), nullptr};
+    } else {
+        colour = b.blend_colour(f3(m.base_color), m, RS_TEX_BASE_COLOR);
+    }
+
+    // Cut-outs (alpha, alpha textures) and glass. Photo overrides only see
+    // opaque materials (keeps_own_shader() keeps the rest on their own shader).
+    Value alpha{1.0f, nullptr}, glass{0.0f, nullptr};
+    if (!ground && p.shading != ModeShading::PhotoOverride) {
+        alpha = b.blend_value(std::clamp(m.alpha, 0.0f, 1.0f), m, RS_TEX_ALPHA);
+        if (kind == VariantKind::Glass || kind == VariantKind::Ghost) {
+            glass = {1.0f, nullptr};
+        } else {
+            const Value t = b.blend_value(std::clamp(m.transmission, 0.0f, 1.0f), m, RS_TEX_TRANSMISSION);
+            // Clear glass from transmission 0.4 (glass_like); translucent paper and
+            // frosted panels below 0.25 stay solid surfaces.
+            if (!t.out) {
+                glass = {std::clamp((t.constant - 0.25f) / 0.15f, 0.0f, 1.0f), nullptr};
+            } else {
+                auto* ramp = mb.math(ccl::NODE_MATH_MULTIPLY_ADD, true);
+                g->connect(t.out, ramp->input("Value1"));
+                ramp->set_value2(1.0f / 0.15f);
+                ramp->set_value3(-0.25f / 0.15f);
+                glass = {0.0f, ramp->output("Value")};
+            }
+        }
+    }
+    // Pane tint: the glass colour lifted towards white; pale blue for clay.
+    const Colour tint = p.surface == RS_SURFACE_CLAY && kind != VariantKind::Ghost
+                            ? Colour{ccl::make_float3(0.80f, 0.88f, 0.94f), nullptr}
+                            : mb.lerp_white(colour, 0.5f);
+
+    ccl::ShaderOutput* surface = nullptr;
+    switch (p.shading) {
+    case ModeShading::PhotoOverride: {
+        auto* d = g->create_node<ccl::DiffuseBsdfNode>();
+        d->set_roughness(0.0f);
+        b.set_or_link(d->input("Color"), colour);
+        if (p.bevel_radius > 0) {
+            auto* bevel = g->create_node<ccl::BevelNode>();
+            bevel->set_samples(kBevelSamples);
+            bevel->input("Radius")->set(p.bevel_radius);
+            g->connect(bevel->output("Normal"), d->input("Normal"));
+        }
+        surface = d->output("BSDF");
+        break;
+    }
+    case ModeShading::Ao: {
+        auto* ao = g->create_node<ccl::AmbientOcclusionNode>();
+        ao->set_samples(std::max(1, p.ao_samples));
+        ao->set_distance(p.ao_distance);
+        auto* pw = mb.math(ccl::NODE_MATH_POWER, true);
+        g->connect(ao->output("AO"), pw->input("Value1"));
+        pw->set_value2(p.ao_strength);
+        const Value occ{0.0f, pw->output("Value")};
+        if (ground && p.ground_cutout) {
+            // Transparent film: only the occlusion darkens what is behind.
+            auto* inv = mb.math(ccl::NODE_MATH_SUBTRACT, true);
+            inv->set_value1(1.0f);
+            g->connect(occ.out, inv->input("Value2"));
+            surface = mb.mix(mb.transparent({1.0f, nullptr}), mb.emission({ccl::zero_float3(), nullptr}),
+                             {0.0f, inv->output("Value")});
+            break;
+        }
+        // Unlit: emission only. The diffuse closure receives no light (no lamps,
+        // no sun, no bounces, the background lights nothing) but gives the
+        // denoiser meaningful albedo and normal guides; with emission alone
+        // they are empty and OIDN smears the occlusion across edges.
+        auto* guide = g->create_node<ccl::DiffuseBsdfNode>();
+        b.set_or_link(guide->input("Color"), colour);
+        ccl::ShaderOutput* opaque = mb.add(mb.emission(mb.scale(colour, occ)), guide->output("BSDF"));
+        // Glass: mostly see-through with a faint tint, excluded from occlusion
+        // (object visibility, see the backend).
+        ccl::ShaderOutput* pane = mb.mix(mb.transparent({1.0f, nullptr}), mb.emission(tint), {0.15f, nullptr});
+        surface = mb.mix(opaque, pane, glass);
+        break;
+    }
+    case ModeShading::Toon: {
+        // Flat fill at the darkest level plus one toon closure per lighter band.
+        // A diffuse toon closure with smooth 0 lit by a sun of irradiance 1 adds
+        // weight / (2 pi (1 - cos(angle))) inside its cone and nothing outside,
+        // so each closure is one crisp, noise-free step; the sun's shadow ray
+        // removes all steps at once (cast shadows).
+        const uint32_t n = ground ? 2u : std::clamp(p.bands, 2u, 5u);
+        const std::vector<float> lv = toon_levels(n);
+        ccl::ShaderOutput* toon = mb.emission(mb.scale(colour, {lv[0], nullptr}));
+        for (uint32_t k = 1; k < n; ++k) {
+            const float t = ground ? 0.0f : toon_threshold(n, k);
+            const float angle = std::acos(std::clamp(t, 0.0f, 1.0f));
+            const float w = (lv[k] - lv[k - 1]) * 2.0f * 3.14159265f * (1.0f - std::cos(angle));
+            auto* tb = g->create_node<ccl::ToonBsdfNode>();
+            tb->set_component(ccl::CLOSURE_BSDF_DIFFUSE_TOON_ID);
+            tb->input("Size")->set(angle / (0.5f * 3.14159265f));
+            tb->input("Smooth")->set(0.0f);
+            b.set_or_link(tb->input("Color"), mb.scale(colour, {w, nullptr}));
+            toon = mb.add(toon, tb->output("BSDF"));
+        }
+        // Glass: a flat, light, partly see-through tint.
+        ccl::ShaderOutput* pane = mb.mix(mb.transparent({1.0f, nullptr}), mb.emission(mb.lerp_white(tint, 0.3f)),
+                                         {0.3f, nullptr});
+        surface = mb.mix(toon, pane, glass);
+        break;
+    }
+    case ModeShading::Xray: {
+        // Facing: 0 where the surface faces the camera, 1 at grazing angles and
+        // silhouettes. Shells glow there and stay nearly clear elsewhere, so
+        // overlapping walls read as stacked outlines.
+        const Colour glow_colour = p.surface == RS_SURFACE_CLAY ? Colour{f3(p.clay), nullptr} : mb.bright_hue(colour);
+        auto* lw = g->create_node<ccl::LayerWeightNode>();
+        lw->input("Blend")->set(0.5f);
+        auto* f3n = mb.math(ccl::NODE_MATH_POWER, true);
+        g->connect(lw->output("Facing"), f3n->input("Value1"));
+        f3n->set_value2(6.0f);
+        auto* glow = mb.math(ccl::NODE_MATH_MULTIPLY_ADD);
+        g->connect(f3n->output("Value"), glow->input("Value1"));
+        glow->set_value2(0.85f);
+        glow->set_value3(0.014f);
+        // Glass glows at half strength.
+        ccl::ShaderOutput* glow_v = glow->output("Value");
+        if (glass.out || glass.constant > 0.0f) {
+            auto* half = mb.math(ccl::NODE_MATH_MULTIPLY_ADD);
+            b.set_or_link(half->input("Value1"), glass);
+            half->set_value2(-0.5f);
+            half->set_value3(1.0f);
+            auto* mul = mb.math(ccl::NODE_MATH_MULTIPLY);
+            g->connect(glow_v, mul->input("Value1"));
+            g->connect(half->output("Value"), mul->input("Value2"));
+            glow_v = mul->output("Value");
+        }
+        auto* f2 = mb.math(ccl::NODE_MATH_POWER, true);
+        g->connect(lw->output("Facing"), f2->input("Value1"));
+        f2->set_value2(2.0f);
+        auto* clear = mb.math(ccl::NODE_MATH_MULTIPLY_ADD, true);
+        g->connect(f2->output("Value"), clear->input("Value1"));
+        clear->set_value2(-0.35f);
+        clear->set_value3(0.96f);
+        surface = mb.add(mb.transparent({0.0f, clear->output("Value")}),
+                         mb.emission(mb.scale(glow_colour, {0.0f, glow_v})));
+        break;
+    }
+    }
+    // Cut-outs pass straight through.
+    surface = mb.mix(mb.transparent({1.0f, nullptr}), surface, alpha);
+    g->connect(surface, g->output()->input("Surface"));
+
+    if (albedo_aov && !ground) {
+        auto* aov = g->create_node<ccl::OutputAOVNode>();
+        aov->set_name(ccl::ustring(albedo_aov));
+        b.set_or_link(aov->input("Color"), colour);
     }
     return g;
 }
