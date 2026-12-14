@@ -73,15 +73,49 @@ public static class SmokeRunner
             };
 
             var tScene = Stopwatch.StartNew();
-            var preset = Presets.Default;
+            var preset = o.Preset;
             var sink = new CoreSceneSink(session);
             if (o.Lighting.Asset != null && info.Backend != RsBackendKind.Cycles)
                 throw new InvalidOperationException("Panoramas require Cycles.");
-            DemoScene.Build(sink, new OrbitCamera().ToCameraData(), o.Lighting.Resolve(preset, preset.DefaultHour, o.Rotation));
-            session.SetLook(Presets.ComposeLook(preset, o.Mode, 0).ToNative());
-            sink.Commit(revision);
+            if (o.ScenePath is { } scenePath)
+            {
+                var tRead = Stopwatch.StartNew();
+                var scene = SceneFile.Read(scenePath);
+                Console.WriteLine($"smoke: read {Path.GetFullPath(scenePath)} in {Ms(tRead.Elapsed.TotalMilliseconds)}: " +
+                    $"{scene.Instances.Count} instances, {scene.Meshes.Count} meshes, {scene.TriangleCount} mesh triangles " +
+                    $"({scene.InstancedTriangleCount} instanced), {scene.Materials.Count} materials, {scene.Layers.Count} layers, " +
+                    $"{scene.Environment?.Lights?.Length ?? 0} lamps");
+                var sky = o.Lighting == LightingSource.Scene
+                    ? scene.Environment ?? throw new InvalidOperationException("The scene file has no lighting.")
+                    : o.Lighting.Resolve(preset, o.PresetHour, o.Rotation);
+                SceneFile.Replay(scene, sink, camera: false);
+                sink.SetEnvironment(SceneFile.WithDocumentLighting(sky, scene.Environment));
+                // As in the app's preview: widen the view until the source viewport's frame fits the image.
+                var camera = SceneFile.StartCamera(scene, new OrbitCamera().ToCameraData(), (double)o.Width / o.Height);
+                double overscan = ViewCamera.Overscan(scene.Aspect, (double)o.Width / o.Height);
+                if (scene.Camera is null) Console.WriteLine("smoke: the scene has no camera; framing the whole model");
+                if (overscan != 1)
+                    Console.WriteLine($"smoke: viewport aspect {scene.FrustumAspect:F3} is wider than the image; widening the view {overscan:F3}x");
+                sink.SetCamera(ViewCamera.Widen(camera, overscan));
+                if (o.SaveScenePath is { } copy) SceneFile.WriteAtomic(copy, scene);
+            }
+            else
+            {
+                var recorder = new SceneRecorder(sink);
+                DemoScene.Build(recorder, new OrbitCamera().ToCameraData(), o.Lighting.Resolve(preset, o.PresetHour, o.Rotation));
+                recorder.Commit(revision);
+                if (o.SaveScenePath is { } save)
+                {
+                    SceneFile.WriteAtomic(save, recorder.Snapshot());
+                    Console.WriteLine($"smoke: saved the demo scene to {Path.GetFullPath(save)}");
+                }
+            }
+            session.SetLook(Presets.ComposeLook(preset, o.Mode, o.ExposureEv).ToNative());
+            if (o.ScenePath != null) sink.Commit(revision);
             double sceneMs = tScene.Elapsed.TotalMilliseconds;
-            Console.WriteLine($"smoke: demo scene {DemoScene.InstanceCount} instances staged+committed in {Ms(sceneMs)}");
+            Console.WriteLine(o.ScenePath != null
+                ? $"smoke: scene staged+committed in {Ms(sceneMs)} (mode {o.Mode}, lighting {o.Lighting.Id}, preset {preset.Id} at {o.PresetHour:0.##} h, exposure {o.ExposureEv:+0.##;-0.##;0} EV)"
+                : $"smoke: demo scene {DemoScene.InstanceCount} instances staged+committed in {Ms(sceneMs)}");
 
             var settings = rs_render_settings.Create();
             settings.width = o.Width;

@@ -85,11 +85,12 @@ public sealed class RenderController : IRenderHost, IDisposable
     /// <summary>The protocol sink when connected to Rhino (null in demo mode).</summary>
     public ProtocolSceneSink? Remote => _remote;
 
-    private RenderController(CoreSession session, OrbitCamera? orbit, bool remote)
+    private RenderController(CoreSession session, OrbitCamera? orbit, bool remote,
+                             Func<ISceneSink, ISceneSink>? wrapRemoteTarget = null, bool demoBackdrop = true)
     {
         _session = session;
         _info = session.GetInfo();
-        _navigation = new NavigationCache(remote ? null : DemoScene.GroundMeshId);
+        _navigation = new NavigationCache(remote || !demoBackdrop ? null : DemoScene.GroundMeshId);
         _sink = new CoreSceneSink(session) { Navigation = _navigation };
         // Commits happen on the UI thread (demo, presets) or the pipe thread (protocol).
         _sink.Committed += rev =>
@@ -104,7 +105,7 @@ public sealed class RenderController : IRenderHost, IDisposable
         _demoCamera = orbit?.ToCameraData();
         if (remote)
         {
-            _remote = new ProtocolSceneSink(_sink, _sceneLock)
+            _remote = new ProtocolSceneSink(wrapRemoteTarget?.Invoke(_sink) ?? _sink, _sceneLock)
             {
                 EnvironmentProvider = () => _environment ?? Look.Presets.Default.Environment(Look.Presets.Default.DefaultHour),
             };
@@ -139,7 +140,33 @@ public sealed class RenderController : IRenderHost, IDisposable
     }
 
     /// <summary>A controller fed by the protocol: hand <see cref="Remote"/> to a SceneClient.</summary>
-    public static RenderController CreateConnected(CoreSession session) => new(session, null, remote: true);
+    /// <param name="wrapRemoteTarget">Optional decorator between the protocol sink and the core (e.g. a <see cref="SceneRecorder"/>).</param>
+    public static RenderController CreateConnected(CoreSession session, Func<ISceneSink, ISceneSink>? wrapRemoteTarget = null) =>
+        new(session, null, remote: true, wrapRemoteTarget);
+
+    /// <summary>
+    /// A controller on a saved scene, navigated freely like the demo. The file's camera is the
+    /// starting camera and its viewport aspect frames the view as Rhino's would. Lamps and
+    /// ground from the file's environment are kept under whichever sky the user picks.
+    /// </summary>
+    public static RenderController CreateFromScene(CoreSession session, SceneSnapshot scene, EnvironmentData environment, LookData look)
+    {
+        var orbit = new OrbitCamera();
+        var c = new RenderController(session, orbit, remote: false, demoBackdrop: false);
+        c._documentEnvironment = scene.Environment;
+        c._environment = environment;
+        c._aspect = scene.Aspect;
+        SceneFile.Replay(scene, c._sink, camera: false);
+        c._sink.SetEnvironment(SceneFile.WithDocumentLighting(environment, scene.Environment));
+        var camera = SceneFile.StartCamera(scene, orbit.ToCameraData(), 16.0 / 9);
+        c._sink.SetCamera(camera);
+        c._demoCamera = camera;
+        session.SetLook(look.ToNative());
+        c._sink.Commit(++c._revision);
+        return c;
+    }
+
+    private EnvironmentData? _documentEnvironment;
 
     /// <summary>A controller with the built-in demo scene and an orbit camera.</summary>
     public static RenderController CreateDemo(CoreSession session, EnvironmentData environment, LookData look)
@@ -436,7 +463,7 @@ public sealed class RenderController : IRenderHost, IDisposable
             if (_pendingEnvironment is { } env)
             {
                 _environment = env.Light;
-                if (_remote == null) _sink.SetEnvironment(env.Light);
+                if (_remote == null) _sink.SetEnvironment(SceneFile.WithDocumentLighting(env.Light, _documentEnvironment));
                 else
                 {
                     _remote.FollowRhinoSun = env.FollowSun;

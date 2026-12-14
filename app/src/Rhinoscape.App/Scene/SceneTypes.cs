@@ -68,7 +68,9 @@ public sealed record TextureData(
     float[]? Transform = null,
     float BoxBlend = 0f);
 
-public sealed record LayerData(Rgb Color, bool Visible = true, string? FullPath = null, bool Ghost = false);
+/// <summary><paramref name="Flags"/>: rs_layer_desc.flags as read from a scene file. When null the
+/// flags follow <paramref name="FullPath"/> (glass) and <paramref name="Ghost"/>.</summary>
+public sealed record LayerData(Rgb Color, bool Visible = true, string? FullPath = null, bool Ghost = false, uint? Flags = null);
 
 public enum Projection { Perspective, Parallel, TwoPoint }
 

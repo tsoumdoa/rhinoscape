@@ -95,7 +95,8 @@ if(RS_BUILD_TESTS)
     tests/test_reference.cpp
     tests/test_materials.cpp
     tests/test_device_select.cpp
-    tests/test_parallel.cpp)
+    tests/test_parallel.cpp
+    tests/test_scene_file.cpp)
   if(TARGET rs_backend_cycles)
     target_sources(rs_core_tests PRIVATE tests/test_cycles.cpp tests/test_cycles_materials.cpp)
   endif()

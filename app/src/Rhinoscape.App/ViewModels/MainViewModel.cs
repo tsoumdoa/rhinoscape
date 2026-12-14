@@ -40,7 +40,8 @@ public partial class MainViewModel : ObservableObject
     private readonly IRenderHost? _host;
     private bool _suppressPush;
 
-    public MainViewModel(IRenderHost? host, SyncStatus syncStatus, string? startupMessage = null)
+    /// <param name="sceneLighting">The saved lighting of a loaded scene file, offered as a lighting source.</param>
+    public MainViewModel(IRenderHost? host, SyncStatus syncStatus, string? startupMessage = null, LightingSource? sceneLighting = null)
     {
         _host = host;
         _syncStatus = syncStatus;
@@ -52,7 +53,7 @@ public partial class MainViewModel : ObservableObject
 
         var info = host?.SessionInfo;
         LightingSources = LightingSource.Available(syncStatus is SyncStatus.Connecting or SyncStatus.Connected,
-            info?.Backend == RsBackendKind.Cycles).ToArray();
+            info?.Backend == RsBackendKind.Cycles).Concat(sceneLighting is null ? [] : [sceneLighting]).ToArray();
         _deviceInfo = info;
 
         if (host is not null) host.FrameUpdated += OnFrameUpdated;

@@ -222,6 +222,14 @@ struct RenderSettings {
     bool shadows = true;
     bool lamps = true, portals = true, ground = false;
     bool preview = false, motion = false;
+    // API 0.7 (rs_render_settings), validated and defaulted by the API layer.
+    rs_surface surface = RS_SURFACE_MATERIAL;
+    std::array<float, 3> clay_color{0, 0, 0}; // all zero = the mode's default
+    float ao_strength = 1.0f;                 // 0.25..4
+    uint32_t toon_bands = 3;                  // 2..5
+    rs_toon_light toon_light = RS_TOON_LIGHT_SUN;
+    bool soft_edges = false;
+    float edge_radius = 0.004f;               // metres, (0, 0.1]
 };
 
 // Linear output of one progressive step. Buffers are width*height*channels,

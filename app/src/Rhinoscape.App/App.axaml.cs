@@ -5,6 +5,8 @@ using Avalonia.Threading;
 using Rhinoscape.App.Interop;
 using Rhinoscape.App.Look;
 using Rhinoscape.App.Rendering;
+using Rhinoscape.App.Scene;
+using ISceneSink = Rhinoscape.Protocol.ISceneSink;
 using Rhinoscape.App.ViewModels;
 using Rhinoscape.App.Views;
 using Rhinoscape.Protocol;
@@ -18,6 +20,7 @@ public partial class App : Application
 
     private RenderController? _renderer;
     private SceneClient? _client;
+    private SceneFileSaver? _saver;
 
     public override void Initialize()
     {
@@ -59,6 +62,8 @@ public partial class App : Application
         }
         _renderer?.Dispose();
         _renderer = null;
+        _saver?.Flush(TimeSpan.FromSeconds(30)); // the last committed scene reaches the file
+        _saver = null;
     }
 
     private MainViewModel CreateViewModel()
@@ -76,26 +81,56 @@ public partial class App : Application
                 Environment.GetEnvironmentVariable("RS_M0_DEVICE") is "cpu")
                 device = RsDeviceKind.Cpu;
             session = CoreSession.Create(new SessionOptions(o.Backend, device));
-            var preset = Presets.Default;
+            var preset = o.Preset;
             bool connected = o.Pipe is not null;
+            bool fromScene = !connected && o.ScenePath is not null;
+            LightingSource? sceneLighting = null;
             if (connected)
             {
-                _renderer = RenderController.CreateConnected(session);
-                session.SetLook(Presets.ComposeLook(preset, o.Mode, 0).ToNative());
+                SceneRecorder? recorder = null;
+                _renderer = RenderController.CreateConnected(session,
+                    o.SaveScenePath is null ? null : target => recorder = new SceneRecorder(target));
+                session.SetLook(Presets.ComposeLook(preset, o.Mode, o.ExposureEv).ToNative());
+                if (recorder is not null)
+                    _saver = Sync.SceneCapture.Attach(_renderer.Remote!, recorder, o.SaveScenePath!,
+                        s => System.Diagnostics.Trace.WriteLine("scene: " + s));
+            }
+            else if (fromScene)
+            {
+                SceneSnapshot scene;
+                try { scene = SceneFile.Read(o.ScenePath!); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    session.Dispose();
+                    return new MainViewModel(null, SyncStatus.Disconnected, $"Could not open {o.ScenePath}: {ex.Message}");
+                }
+                if (scene.Environment is { } saved) sceneLighting = LightingSource.ForScene(saved);
+                var sky = o.Lighting.IsScene && scene.Environment is { } own ? own : o.Lighting.Resolve(preset, o.PresetHour, o.Rotation);
+                _renderer = RenderController.CreateFromScene(session, scene, sky, Presets.ComposeLook(preset, o.Mode, o.ExposureEv));
+                if (o.SaveScenePath is { } copy) SceneFile.WriteAtomic(copy, scene);
             }
             else if (o.Demo)
             {
-                _renderer = RenderController.CreateDemo(session, preset.Environment(preset.DefaultHour),
-                    Presets.ComposeLook(preset, o.Mode, 0));
+                _renderer = RenderController.CreateDemo(session, preset.Environment(o.PresetHour),
+                    Presets.ComposeLook(preset, o.Mode, o.ExposureEv));
+                if (o.SaveScenePath is { } save)
+                {
+                    var recorder = new SceneRecorder();
+                    DemoScene.Build(recorder, new OrbitCamera().ToCameraData(), preset.Environment(o.PresetHour));
+                    recorder.Commit(0);
+                    SceneFile.WriteAtomic(save, recorder.Snapshot());
+                }
             }
             else
             {
                 _renderer = RenderController.CreateConnected(session); // idle until a pipe exists
             }
 
+            bool local = o.Demo || fromScene;
             var vm = new MainViewModel(_renderer,
-                connected ? SyncStatus.Connecting : o.Demo ? SyncStatus.Demo : SyncStatus.Disconnected,
-                connected ? "Connecting to Rhino…" : o.Demo ? null : "Not connected to Rhino. Run RhinoscapeOpen in Rhino, or start with --demo.");
+                connected ? SyncStatus.Connecting : local ? SyncStatus.Demo : SyncStatus.Disconnected,
+                connected ? "Connecting to Rhino…" : local ? null : "Not connected to Rhino. Run RhinoscapeOpen in Rhino, or start with --demo.",
+                sceneLighting);
             _renderer.Error += msg => vm.StatusMessage = msg;
             string? lastRenderError = null;
             _renderer.RenderErrorChanged += error =>
@@ -104,7 +139,11 @@ public partial class App : Application
                 else if (vm.StatusMessage == lastRenderError) vm.StatusMessage = null;
             };
             vm.SelectedMode = o.Mode;
-            if (vm.LightingSources.Contains(o.Lighting)) vm.Lighting = o.Lighting;
+            if (o.Preset != vm.SelectedPreset) vm.SelectedPresetItem = vm.PresetItems.Single(item => item.Preset == o.Preset);
+            vm.TimeOfDay = o.PresetHour;
+            vm.ExposureEv = o.ExposureEv;
+            var lighting = o.Lighting.IsScene ? sceneLighting : o.Lighting;
+            if (lighting != null && vm.LightingSources.Contains(lighting)) vm.Lighting = lighting;
             else vm.StatusMessage = "Requested lighting is unavailable. Using preset lighting.";
             vm.Rotation = o.Rotation;
             vm.Shadows = !o.Flags.HasFlag(RenderFlags.NoShadows);

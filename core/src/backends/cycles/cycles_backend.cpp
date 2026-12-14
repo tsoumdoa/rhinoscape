@@ -217,7 +217,9 @@ enum class ModeClass { Photo, Clay, Line };
 ModeClass mode_class(rs_mode m) {
     switch (m) {
     case RS_MODE_CLAY: return ModeClass::Clay;
-    case RS_MODE_LINE: return ModeClass::Line;
+    case RS_MODE_LINE:
+    case RS_MODE_SKETCH:    // API 0.7: both draw over the unlit pass, like Line
+    case RS_MODE_BLUEPRINT: return ModeClass::Line;
     default: return ModeClass::Photo; // PHOTO, MUTED (muting is a look-stage operation)
     }
 }

@@ -40,13 +40,17 @@ public static class PipeSmokeRunner
 
             if (o.Lighting.Asset != null && info.Backend != RsBackendKind.Cycles)
                 throw new InvalidOperationException("Panoramas require Cycles.");
-            var preset = Presets.Default;
-            var remote = new ProtocolSceneSink(new CoreSceneSink(session))
+            var preset = o.Preset;
+            var recorder = new SceneRecorder(new CoreSceneSink(session));
+            var remote = new ProtocolSceneSink(recorder)
             {
-                EnvironmentProvider = () => o.Lighting.Resolve(preset, preset.DefaultHour, o.Rotation),
+                EnvironmentProvider = () => o.Lighting.Resolve(preset, o.PresetHour, o.Rotation),
                 FollowRhinoSun = o.Lighting == LightingSource.Rhino,
             };
-            session.SetLook(Presets.ComposeLook(preset, o.Mode, 0).ToNative());
+            var saver = o.SaveScenePath is { } savePath
+                ? SceneCapture.Attach(remote, recorder, savePath, s => Console.WriteLine("smoke: " + s))
+                : null;
+            session.SetLook(Presets.ComposeLook(preset, o.Mode, o.ExposureEv).ToNative());
 
             // ---- measurement state (written from pipe and render threads) ----
             var pending = new ConcurrentDictionary<ulong, Pending>();
@@ -134,6 +138,11 @@ public static class PipeSmokeRunner
             }
             var stats = FrameStats.Compute(buffer, (int)shown.width, (int)shown.height, stride);
             SmokeRunner.WriteOutput(o.SmokeOutput!, session, shown, buffer!, stride);
+            if (saver != null && !saver.Flush(TimeSpan.FromSeconds(o.TimeoutSeconds)))
+            {
+                Console.Error.WriteLine($"smoke: TIMEOUT saving {saver.Path}");
+                return SmokeRunner.ExitTimeout;
+            }
 
             // ---- report ----
             Console.WriteLine($"smoke: connect (Welcome) -> first frame of Rhino's scene {(firstSceneFrameAt > 0 && connectedAt > 0 ? Ms(ToMs(firstSceneFrameAt - connectedAt)) : "n/a")}");

@@ -56,7 +56,7 @@ extern "C" {
 
 /* Bumped on any breaking ABI change. Minor = additive. */
 #define RS_API_VERSION_MAJOR 0
-#define RS_API_VERSION_MINOR 6
+#define RS_API_VERSION_MINOR 7
 
 typedef struct rs_session rs_session;
 
@@ -100,8 +100,39 @@ typedef enum rs_mode {
     RS_MODE_PHOTO = 0,
     RS_MODE_CLAY = 1,  /* material override: matte white, sky light, AO */
     RS_MODE_LINE = 2,  /* layer colour, AO and projected mesh edges */
-    RS_MODE_MUTED = 4
+    RS_MODE_MUTED = 4,
+    /* API 0.7. See docs/modes.md. */
+    RS_MODE_AO = 5,        /* ambient occlusion only: the surface colour (rs_surface) times
+                            * occlusion, unlit, on white. ao_distance and ao_strength apply */
+    RS_MODE_TOON = 6,      /* cel shading: flat tone steps from one key light with cast
+                            * shadows, the surface colour (rs_surface), ink outlines */
+    RS_MODE_SKETCH = 7,    /* pencil on paper: hatching from tone, hand-drawn outlines */
+    RS_MODE_BLUEPRINT = 8, /* white linework on blueprint blue with a faint grid */
+    RS_MODE_XRAY = 9       /* see-through shells whose edges glow, on a dark ground */
 } rs_mode;
+
+/* API 0.7: what colours the surfaces in RS_MODE_PHOTO, RS_MODE_AO and RS_MODE_TOON
+ * (other modes ignore it). Glass and cut-outs stay see-through in every case. */
+typedef enum rs_surface {
+    RS_SURFACE_MATERIAL = 0, /* the assigned material's base colour and texture */
+    RS_SURFACE_CLAY = 1,     /* one matte colour, rs_render_settings.clay_color */
+    RS_SURFACE_LAYER = 2     /* the layer colour, rs_layer_desc.color */
+} rs_surface;
+
+/* API 0.7: the key light of RS_MODE_TOON and RS_MODE_SKETCH. */
+typedef enum rs_toon_light {
+    RS_TOON_LIGHT_SUN = 0,   /* rs_environment_desc.sun_direction (a fixed three-quarter
+                              * light when the sun is below the horizon) */
+    RS_TOON_LIGHT_CAMERA = 1 /* over the camera's left shoulder, follows the view */
+} rs_toon_light;
+
+/* API 0.7: what the camera sees behind the model in the display image. The
+ * lighting never changes with it: sky and panorama still light the scene. */
+typedef enum rs_backdrop {
+    RS_BACKDROP_NONE = 0,    /* the render's own background (sky, paper, transparent) */
+    RS_BACKDROP_SOLID = 1,   /* rs_look_desc.backdrop_color */
+    RS_BACKDROP_GRADIENT = 2 /* backdrop_color at the top to backdrop_color2 at the bottom */
+} rs_backdrop;
 
 typedef enum rs_projection {
     RS_PROJ_PERSPECTIVE = 0,
@@ -339,11 +370,24 @@ typedef struct rs_look_desc {
                                    * 0,0,0 = the colour of the visible sky */
     float glare;                  /* 0..1 soft glow around highlights. 0 = off */
     float line_weight;            /* API 0.6: stroke multiplier 0.25..4, 0 = default 1 */
+    /* API 0.7 (appended; a caller passing the 0.6 struct_size, 64, gets 0 for all
+     * of them: the mode's own outlines and the render's own background). */
+    float outline;                /* ink outlines from the mesh edges, in any mode. 0 = the
+                                   * mode's default (drawn in LINE, TOON, SKETCH and BLUEPRINT,
+                                   * none elsewhere); > 0 = opacity, clamped to 1; < 0 = none */
+    uint32_t backdrop;            /* rs_backdrop. The display image is composited over the
+                                   * backdrop wherever the render is not opaque and comes out
+                                   * opaque, so render with RS_RENDER_TRANSPARENT. The linear
+                                   * readback and the passes are unchanged */
+    float backdrop_color[3];      /* linear Rec.709; shown exactly (sRGB-encoded, no view
+                                   * transform, exposure, haze or grain) */
+    float backdrop_color2[3];     /* RS_BACKDROP_GRADIENT: the colour at the bottom */
 } rs_look_desc;
 
 enum { RS_RENDER_TRANSPARENT = 1u, RS_RENDER_NO_SHADOWS = 2u, RS_RENDER_NO_LAMPS = 4u,
        RS_RENDER_NO_PORTALS = 8u, RS_RENDER_GROUND = 16u, RS_RENDER_PREVIEW = 32u,
-       RS_RENDER_MOTION = 64u };
+       RS_RENDER_MOTION = 64u,
+       RS_RENDER_SOFT_EDGES = 128u /* API 0.7: round hard edges in shading (edge_radius) */ };
 
 typedef struct rs_render_settings {
     uint32_t struct_size;
@@ -354,6 +398,17 @@ typedef struct rs_render_settings {
     float preview_scale;          /* <1 renders reduced resolution while navigating */
     float ao_distance;            /* world units, for clay/line AO */
     uint32_t flags;               /* API 0.4, zero for opaque sky and shadows */
+    /* API 0.7. Read only when struct_size covers them; older callers (struct_size
+     * 32) get the defaults in brackets. */
+    uint32_t surface;             /* rs_surface [RS_SURFACE_MATERIAL] */
+    float clay_color[3];          /* RS_SURFACE_CLAY: linear Rec.709, each 0..1; all zero = the
+                                   * mode's default (a warm white) [0] */
+    float ao_strength;            /* RS_MODE_AO: 0.25..4 exponent on the occlusion, so higher
+                                   * is darker; 0 = default 1 [0] */
+    uint32_t toon_bands;          /* RS_MODE_TOON: 2..5 tone steps; 0 = default 3 [0] */
+    uint32_t toon_light;          /* rs_toon_light [RS_TOON_LIGHT_SUN] */
+    float edge_radius;            /* RS_RENDER_SOFT_EDGES: rounding radius in world units
+                                   * (metres), at most 0.1; 0 = default 0.004 [0] */
 } rs_render_settings;
 
 typedef struct rs_frame_info {

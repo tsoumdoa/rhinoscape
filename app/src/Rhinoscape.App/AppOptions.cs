@@ -22,14 +22,32 @@ public sealed class AppOptions
     public RsBackendKind Backend { get; set; } = RsBackendKind.Auto;
     public RsDeviceKind Device { get; set; } = RsDeviceKind.Auto;
     public bool Help { get; set; }
+    /// <summary>A saved scene to open instead of the demo.</summary>
+    public string? ScenePath { get; set; }
+    /// <summary>Where to save the current scene (also <c>RHINOSCAPE_SAVE_SCENE</c>, applied by Program).</summary>
+    public string? SaveScenePath { get; set; }
+    public Preset Preset { get; set; } = Presets.Default;
+    /// <summary>Time of day for the preset; null uses the preset's default hour.</summary>
+    public double? Hour { get; set; }
+    public double ExposureEv { get; set; }
 
     public bool IsSmoke => SmokeOutput is not null;
+    public double PresetHour => Hour ?? Preset.DefaultHour;
 
     public const string Usage = """
         Rhinoscape.App [options]
           --demo                 open the built-in demo scene (no Rhino needed)
+          --scene <file>         open a saved .rsscene instead of the demo (no Rhino needed);
+                                 its camera and viewport shape start the view
+          --save-scene <file>    save the current scene as .rsscene; with --pipe after every
+                                 Rhino update (env RHINOSCAPE_SAVE_SCENE does the same)
           --mode <mode>          photo | line | muted (default photo)
-          --lighting <source>    preset | rhino (pipe only) | cloudy | midday | sunset | dusk | studio | warehouse
+          --lighting <source>    preset | rhino (pipe only) | scene (--scene only: the file's
+                                 own lighting) | cloudy | midday | sunset | dusk | studio | warehouse
+          --preset <id>          overcast-soft | morning-sun | golden-hour | gallery-white |
+                                 dusk-interior (default overcast-soft)
+          --hour <h>             time of day for the preset, 5 to 21 (default: the preset's)
+          --exposure <ev>        exposure offset in EV, -5 to 5 (default 0)
           --rotation <degrees>   panorama rotation, 0 to 360
           --pipe <name>          connect to the Rhino plugin
           --core <dir>           folder containing rhinoscape_core.dll
@@ -37,8 +55,8 @@ public sealed class AppOptions
           --device <d>           auto | cpu | hip | hiprt | cuda | optix | oneapi | metal
           --transparent          render with a transparent sky
           --no-shadows           disable cast shadows and ambient occlusion
-          --smoke <path>         render the demo or connected scene to .png or .exr,
-                                 print timings and exit
+          --smoke <path>         render the demo, --scene file or connected scene to .png
+                                 or .exr, print timings and exit
           --samples <n>          smoke: samples to render (default 64)
           --size <w>x<h>         smoke: image size (default 1280x720)
           --deltas <k>           pipe smoke: edits to wait for (0 = initial snapshot, default 5)
@@ -57,10 +75,19 @@ public sealed class AppOptions
                 case "--demo": o.Demo = true; break;
                 case "--lighting":
                     var id = Next();
-                    o.Lighting = LightingSource.Available(true, true).FirstOrDefault(x =>
+                    o.Lighting = LightingSource.Available(true, true).Append(LightingSource.Scene).FirstOrDefault(x =>
                         x.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
                         ?? throw new ArgumentException($"Unknown or unavailable lighting source '{id}'");
                     break;
+                case "--scene": o.ScenePath = Next(); break;
+                case "--save-scene": o.SaveScenePath = Next(); break;
+                case "--preset":
+                    var presetId = Next();
+                    o.Preset = Presets.All.FirstOrDefault(p => p.Id.Equals(presetId, StringComparison.OrdinalIgnoreCase))
+                        ?? throw new ArgumentException($"Unknown preset '{presetId}' ({string.Join(" | ", Presets.All.Select(p => p.Id))})");
+                    break;
+                case "--hour": o.Hour = double.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
+                case "--exposure": o.ExposureEv = double.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
                 case "--rotation":
                     o.Rotation = double.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture);
                     break;
@@ -100,6 +127,18 @@ public sealed class AppOptions
             throw new ArgumentException("--smoke expects a .png or .exr path");
         if (o.Lighting == LightingSource.Rhino && o.Pipe == null)
             throw new ArgumentException("Rhino sun requires --pipe");
+        if (o.Lighting == LightingSource.Scene && o.ScenePath == null)
+            throw new ArgumentException("Scene lighting requires --scene");
+        if (o.ScenePath != null && (o.Pipe != null || o.Demo))
+            throw new ArgumentException("--scene cannot be combined with --pipe or --demo");
+        if (o.ScenePath is { } scene && !Path.GetExtension(scene).Equals(Rhinoscape.App.Scene.SceneFile.Extension, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("--scene expects a .rsscene file");
+        if (o.SaveScenePath is { } save && !Path.GetExtension(save).Equals(Rhinoscape.App.Scene.SceneFile.Extension, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("--save-scene expects a .rsscene path");
+        if (o.Hour is { } hour && (!double.IsFinite(hour) || hour < Presets.MinHour || hour > Presets.MaxHour))
+            throw new ArgumentException($"--hour must be between {Presets.MinHour} and {Presets.MaxHour}");
+        if (!double.IsFinite(o.ExposureEv) || Math.Abs(o.ExposureEv) > 5)
+            throw new ArgumentException("--exposure must be between -5 and 5");
         if (o.Lighting.Asset != null && o.Backend == RsBackendKind.Reference)
             throw new ArgumentException("Panoramas require Cycles");
         if (!double.IsFinite(o.Rotation) || o.Rotation is < 0 or > 360 || (o.Rotation != 0 && o.Lighting.Asset == null))
