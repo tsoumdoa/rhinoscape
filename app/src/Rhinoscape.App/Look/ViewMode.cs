@@ -60,8 +60,11 @@ public static class ViewModes
     public static bool IsStylised(this ViewMode mode) =>
         mode is ViewMode.Ao or ViewMode.Toon or ViewMode.Sketch or ViewMode.Blueprint or ViewMode.XRay;
 
-    /// <summary>Material, clay or layer colour (rs_surface).</summary>
-    public static bool UsesSurface(this ViewMode mode) => mode is ViewMode.Photo or ViewMode.Ao or ViewMode.Toon;
+    /// <summary>Material, clay or layer colour (rs_surface). X-ray tints its glowing edges with it.</summary>
+    public static bool UsesSurface(this ViewMode mode) => mode is ViewMode.Photo or ViewMode.Ao or ViewMode.Toon or ViewMode.XRay;
+
+    /// <summary>A generated ground under the model takes its occlusion (AO) or cast shadow (Toon).</summary>
+    public static bool UsesStyleGround(this ViewMode mode) => mode is ViewMode.Ao or ViewMode.Toon;
 
     /// <summary>One key light, from the sun or over the camera's shoulder (rs_toon_light).</summary>
     public static bool UsesKeyLight(this ViewMode mode) => mode is ViewMode.Toon or ViewMode.Sketch;

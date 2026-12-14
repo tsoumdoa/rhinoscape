@@ -1,6 +1,7 @@
 #include "reference_backend.h"
 
 #include "../../parallel.h"
+#include "../../key_light.h"
 
 #include <algorithm>
 #include <barrier>
@@ -376,17 +377,17 @@ Vec3 clamp_contrib(Vec3 c, float m) {
 Vec3 mode_background(rs_mode m) {
     if (m == RS_MODE_TOON) return {0.80f, 0.85f, 0.90f};
     if (m == RS_MODE_XRAY) return {0.006f, 0.010f, 0.022f};
+    if (m == RS_MODE_AO) return {0.78f, 0.80f, 0.83f};
     return {1, 1, 1};
 }
 
 Vec3 default_clay(rs_mode m) { return m == RS_MODE_XRAY ? Vec3{0.62f, 0.80f, 1.0f} : Vec3{0.80f, 0.77f, 0.71f}; }
 
-// Toon tone levels (darkest 0.42, even in gamma 2.2) and N.L thresholds.
-float toon_level(uint32_t bands, uint32_t k) {
-    const float lo = std::pow(0.42f, 1.0f / 2.2f);
-    return k + 1 >= bands ? 1.0f : std::pow(lo + (1.0f - lo) * float(k) / float(bands - 1), 2.2f);
+// Toon tone of band k per channel (key_light.h, as the Cycles backend).
+Vec3 toon_level(uint32_t bands, uint32_t k) {
+    const auto l = toon::level(bands, k);
+    return {l[0], l[1], l[2]};
 }
-float toon_threshold(uint32_t bands, uint32_t k) { return float(k - 1) / float(bands - 1); }
 
 // Hue and saturation (x 0.8) at full brightness: the x-ray glow tint.
 Vec3 bright_hue(Vec3 c) {
@@ -398,26 +399,6 @@ Vec3 bright_hue(Vec3 c) {
     const float s0 = (mx - mn) / mx;
     const float k = s0 > 1e-6f ? s / s0 : 0.0f;
     return Vec3{1, 1, 1} + (n - Vec3{1, 1, 1}) * k;
-}
-
-// The toon key light: the sun above ~10 degrees, else over the camera's
-// left shoulder (as the Cycles backend).
-Vec3 key_light(const Environment& e, const Camera& c, rs_toon_light mode) {
-    if (mode == RS_TOON_LIGHT_SUN && e.kind == RS_ENV_SUN_SKY) {
-        const Vec3 d = v3(e.sun_direction);
-        const float l = length(d);
-        if (std::isfinite(l) && l > 1e-6f && d.z / l > 0.17f) return d / l;
-    }
-    const Vec3 f = v3(c.target) - v3(c.eye);
-    Vec3 fh{f.x, f.y, 0};
-    if (length(fh) < 1e-4f * std::max(length(f), 1e-20f)) {
-        const Vec3 u = v3(c.up);
-        fh = Vec3{u.x, u.y, 0} * (f.z < 0 ? 1.0f : -1.0f);
-    }
-    if (!(length(fh) > 1e-12f)) fh = {0, 1, 0};
-    fh = normalize(fh);
-    const Vec3 rh{fh.y, -fh.x, 0};
-    return normalize(fh * -0.45f + rh * -0.55f + Vec3{0, 0, 0.45f});
 }
 
 } // namespace
@@ -476,7 +457,20 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
     const float ao_strength = std::clamp(st.ao_strength > 0 ? st.ao_strength : 1.0f, 0.25f, 4.0f);
     const uint32_t bands = std::clamp(st.toon_bands ? st.toon_bands : 3u, 2u, 5u);
     const Vec3 clay = st.clay_color == std::array<float, 3>{0, 0, 0} ? default_clay(mode) : v3(st.clay_color);
-    const Vec3 key = key_light(world.env, scene ? scene->camera : Camera{}, st.toon_light);
+    // The toon key light (key_light.h): a direction, or a point near the camera.
+    const keylight::KeyLight kl = toon && scene ? keylight::key_light(*scene, st.toon_light) : keylight::KeyLight{};
+    const Vec3 key_dir = normalize(Vec3{float(kl.direction[0]), float(kl.direction[1]), float(kl.direction[2])});
+    const Vec3 key_pos{float(kl.position[0]), float(kl.position[1]), float(kl.position[2])};
+    // Direction to the key light and how far shadow rays go.
+    auto key_at = [&](Vec3 p, float& tmax) {
+        if (!kl.point) {
+            tmax = kInf;
+            return key_dir;
+        }
+        const Vec3 d = key_pos - p;
+        tmax = length(d);
+        return tmax > 0 ? d / tmax : key_dir;
+    };
     const Vec3 bg_colour = mode_background(mode);
     // AO and Toon ground (RS_RENDER_GROUND): a plane under the model.
     const bool ground = (ao_mode || toon) && st.ground && !world.inst.empty();
@@ -533,10 +527,13 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
                         for (int k = 0; k < 4; ++k)
                             open += !world.occluded(po, cosine_hemisphere(n, rng.uniform(), rng.uniform()), 0.0f, ao_dist, true, true);
                         shade = std::pow(float(open) / 4.0f, ao_strength);
-                    } else if (dot(n, key) <= 0 || world.occluded(po, key, 0.0f, kInf, true, true)) {
-                        shade = toon_level(2, 0);
+                        out.color += T * bg_colour * shade;
+                    } else {
+                        float kt;
+                        const Vec3 key = key_at(po, kt);
+                        const bool dark = dot(n, key) <= 0 || world.occluded(po, key, 0.0f, kt, true, true);
+                        out.color += T * bg_colour * (dark ? toon_level(2, 0) : Vec3{1, 1, 1});
                     }
-                    out.color += T * bg_colour * shade;
                     break;
                 }
             }
@@ -609,11 +606,13 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
                         open += !world.occluded(p_out, cosine_hemisphere(ns, rng.uniform(), rng.uniform()), 0.0f, ao_dist, true, true);
                     out.color += T * c * std::pow(float(open) / 4.0f, ao_strength);
                 } else { // toon: flat bands from the key light, hard cast shadows
+                    float kt;
+                    const Vec3 key = key_at(p_out, kt);
                     const float nl = dot(ns, key);
                     uint32_t band = 0;
-                    if (dot(ng, key) > 0 && !world.occluded(p_out, key, 0.0f, kInf, true, true))
+                    if (dot(ng, key) > 0 && !world.occluded(p_out, key, 0.0f, kt, true, true))
                         for (uint32_t k = 1; k < bands; ++k)
-                            if (nl > toon_threshold(bands, k)) band = k;
+                            if (nl > toon::threshold(bands, k)) band = k;
                     out.color += T * c * toon_level(bands, band);
                 }
                 break;

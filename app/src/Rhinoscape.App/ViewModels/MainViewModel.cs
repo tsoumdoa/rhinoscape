@@ -295,6 +295,7 @@ public partial class MainViewModel : ObservableObject
         _hasSnapshot = true;
         StatusMessage = WaitingForPreview;
         NotifySession();
+        RefreshAutoAoDistance();
     }
 
     private void NotifySession()
@@ -493,7 +494,7 @@ public partial class MainViewModel : ObservableObject
     public RenderParams CurrentRenderOptions => CurrentStyle.ToRenderParams(SelectedMode,
         (uint)Math.Clamp(Math.Round(MaxSamples ?? 0), 0, 1_000_000), Math.Clamp(ResolutionScale, 0.1, 4),
         (Shadows ? 0 : RenderFlags.NoShadows) | (DocumentLights ? 0 : RenderFlags.NoLamps) |
-        (WindowPortals ? 0 : RenderFlags.NoPortals) | (DocumentGround ? RenderFlags.Ground : 0));
+        (WindowPortals ? 0 : RenderFlags.NoPortals) | (DocumentGround ? RenderFlags.Ground : 0), _host?.Extents);
 
     /// <summary>
     /// The sky and sun for the current mode. Photo uses the chosen lighting. Toon and Sketch

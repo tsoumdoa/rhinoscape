@@ -8,6 +8,7 @@
 // and sampling) share one node, e.g. a base colour texture whose alpha also
 // cuts out the surface.
 #include "cycles_materials.h"
+#include "key_light.h"
 
 // shader.h must come before the other scene headers (see cycles_backend.cpp).
 #include "scene/shader.h"
@@ -412,24 +413,6 @@ bool keeps_own_shader(const Material& m) {
 
 bool glass_like(const Material& m) { return m.transmission >= 0.4f; }
 
-std::vector<float> toon_levels(uint32_t bands) {
-    bands = std::clamp(bands, 2u, 5u);
-    // Darkest band: 42% of the surface colour (68% in display space), so the
-    // shadow side stays a readable shade of the colour, never black.
-    constexpr float kDarkest = 0.42f;
-    const float lo = std::pow(kDarkest, 1.0f / 2.2f);
-    std::vector<float> out(bands);
-    for (uint32_t k = 0; k < bands; ++k) out[k] = std::pow(lo + (1.0f - lo) * float(k) / float(bands - 1), 2.2f);
-    out[bands - 1] = 1.0f;
-    return out;
-}
-
-float toon_threshold(uint32_t bands, uint32_t k) {
-    bands = std::clamp(bands, 2u, 5u);
-    // Band 1 starts at the terminator, the others split the lit side evenly in N.L.
-    return float(k - 1) / float(bands - 1);
-}
-
 namespace {
 
 // Small graph helpers for the mode graphs.
@@ -450,6 +433,16 @@ struct ModeBuilder {
         vm->set_math_type(ccl::NODE_VECTOR_MATH_SCALE);
         b.set_or_link(vm->input("Vector1"), c);
         b.set_or_link(vm->input("Scale"), v);
+        return {ccl::zero_float3(), vm->output("Vector")};
+    }
+    // Colour times a constant per-channel factor.
+    Colour tint(const Colour& c, const std::array<float, 3>& f) {
+        const ccl::float3 k = ccl::make_float3(f[0], f[1], f[2]);
+        if (!c.out) return {c.constant * k, nullptr};
+        auto* vm = g->create_node<ccl::VectorMathNode>();
+        vm->set_math_type(ccl::NODE_VECTOR_MATH_MULTIPLY);
+        b.set_or_link(vm->input("Vector1"), c);
+        vm->set_vector2(k);
         return {ccl::zero_float3(), vm->output("Vector")};
     }
     Colour lerp_white(const Colour& c, float t) { // c + (1 - c) * t
@@ -608,17 +601,20 @@ std::unique_ptr<ccl::ShaderGraph> build_mode_graph(const Material& m, VariantKin
         // so each closure is one crisp, noise-free step; the sun's shadow ray
         // removes all steps at once (cast shadows).
         const uint32_t n = ground ? 2u : std::clamp(p.bands, 2u, 5u);
-        const std::vector<float> lv = toon_levels(n);
-        ccl::ShaderOutput* toon = mb.emission(mb.scale(colour, {lv[0], nullptr}));
+        std::array<float, 3> prev = toon::level(n, 0); // shade, slightly cool (key_light.h)
+        ccl::ShaderOutput* toon = mb.emission(mb.tint(colour, prev));
         for (uint32_t k = 1; k < n; ++k) {
-            const float t = ground ? 0.0f : toon_threshold(n, k);
+            const float t = ground ? 0.0f : toon::threshold(n, k);
             const float angle = std::acos(std::clamp(t, 0.0f, 1.0f));
-            const float w = (lv[k] - lv[k - 1]) * 2.0f * 3.14159265f * (1.0f - std::cos(angle));
+            const float cone = 2.0f * 3.14159265f * (1.0f - std::cos(angle));
+            const std::array<float, 3> lv = toon::level(n, k);
+            const std::array<float, 3> w{(lv[0] - prev[0]) * cone, (lv[1] - prev[1]) * cone, (lv[2] - prev[2]) * cone};
+            prev = lv;
             auto* tb = g->create_node<ccl::ToonBsdfNode>();
             tb->set_component(ccl::CLOSURE_BSDF_DIFFUSE_TOON_ID);
             tb->input("Size")->set(angle / (0.5f * 3.14159265f));
             tb->input("Smooth")->set(0.0f);
-            b.set_or_link(tb->input("Color"), mb.scale(colour, {w, nullptr}));
+            b.set_or_link(tb->input("Color"), mb.tint(colour, w));
             toon = mb.add(toon, tb->output("BSDF"));
         }
         // Glass: a flat, light, partly see-through tint.

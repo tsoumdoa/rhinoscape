@@ -1,6 +1,7 @@
 #include "stylize.h"
 
 #include "../parallel.h"
+#include "../key_light.h"
 
 #include <algorithm>
 #include <atomic>
@@ -461,7 +462,9 @@ struct OutlineStyle {
 };
 OutlineStyle outline_style(rs_mode mode) {
     switch (mode) {
-    case RS_MODE_TOON: return {{14, 14, 18}, 1.3f, 0.5f};      // comic: heavy contour, light creases
+    // Toon: a soft black, a firm contour and fine creases, so roof tiles,
+    // lattices and fences read as texture rather than black masses.
+    case RS_MODE_TOON: return {{34, 34, 38}, 0.7f, 0.28f};
     case RS_MODE_XRAY: return {{214, 236, 255}, 0.62f, 0.4f};  // light on the dark ground
     case RS_MODE_AO: return {{40, 40, 44}, 0.62f, 0.4f};       // graphite on white clay
     case RS_MODE_CLAY: return {{48, 46, 44}, 0.62f, 0.4f};
@@ -492,16 +495,9 @@ float outline_opacity(rs_mode mode, float outline) {
 }
 
 std::array<double, 3> key_light(const SceneSnapshot& scene, rs_toon_light light) {
-    if (light == RS_TOON_LIGHT_CAMERA) {
-        const CameraRays cam(scene.camera, 2, 2);
-        // Over the camera's left shoulder: behind, left of and above the viewer.
-        const Vec3 l = (cam.forward * -0.55 + cam.right * -0.55 + cam.up * 0.63).unit();
-        return {l.x, l.y, l.z};
-    }
-    const auto& s = scene.environment.sun_direction;
-    Vec3 l = Vec3{s[0], s[1], s[2]}.unit();
-    if (!(l.z > 0.05)) l = Vec3{-0.45, -0.6, 0.66}.unit(); // fixed three-quarter light
-    return {l.x, l.y, l.z};
+    // The direction Toon's backends use (key_light.h), so Sketch's hatching
+    // and Toon's tones follow the same light.
+    return keylight::key_light(scene, light, false).direction;
 }
 
 void repair_fringe(const FrameBuffers& f, std::vector<uint8_t>& out) {

@@ -22,6 +22,7 @@
 #include "cycles_materials.h"
 #include "cycles_devices.h"
 #include "parallel.h"
+#include "key_light.h"
 
 #include "device/device.h"
 // Include order matters: scene/background.h declares NODE_SOCKET_API(Shader *, shader)
@@ -180,9 +181,9 @@ uint32_t desired_pass_mask(const RenderSettings& st) {
     case RS_MODE_CLAY:
         return kPassBitPosition | kPassBitNormal | kPassBitObjectId | kPassBitAo;
     case RS_MODE_LINE:
-    case RS_MODE_BLUEPRINT:
         return kPassBitPosition | kPassBitObjectId | kPassBitAo | kPassBitAlbedo;
-    case RS_MODE_SKETCH: // hatching follows the normal
+    case RS_MODE_SKETCH:    // hatching follows the normal, the tone and the occlusion
+    case RS_MODE_BLUEPRINT: // surfaces are shaded by facing (normal) and occlusion
         return kPassBitPosition | kPassBitNormal | kPassBitObjectId | kPassBitAo | kPassBitAlbedo;
     case RS_MODE_AO:
     case RS_MODE_TOON:
@@ -242,11 +243,12 @@ bool stylised(ModeClass m) { return m == ModeClass::Ao || m == ModeClass::Toon |
 // soften band edges and glow lines, so they skip it.
 bool mode_denoises(ModeClass m) { return m != ModeClass::Toon && m != ModeClass::Xray; }
 
-// Backgrounds of the stylised modes (linear). AO: white paper. Toon: a pale,
+// Backgrounds of the stylised modes (linear). AO: a light cool grey, so a
+// white clay model (and its sunlit roof) stands out from it. Toon: a pale,
 // slightly cool sky. X-ray: deep navy so the glow reads.
 ccl::float3 mode_background(ModeClass m) {
     switch (m) {
-    case ModeClass::Ao: return ccl::make_float3(1.0f, 1.0f, 1.0f);
+    case ModeClass::Ao: return ccl::make_float3(0.78f, 0.80f, 0.83f);
     case ModeClass::Toon: return ccl::make_float3(0.80f, 0.85f, 0.90f);
     case ModeClass::Xray: return ccl::make_float3(0.006f, 0.010f, 0.022f);
     default: return ccl::make_float3(1.0f, 1.0f, 1.0f);
@@ -503,6 +505,11 @@ private:
     ccl::Shader* sun_shader_ = nullptr;
     ccl::SunLight* sun_ = nullptr;
     ccl::Object* sun_object_ = nullptr;
+    // Toon's camera key light when it is a point (key_light.h): constant
+    // falloff, so it lights like the sun at any distance.
+    ccl::Shader* key_point_shader_ = nullptr;
+    ccl::PointLight* key_point_ = nullptr;
+    ccl::Object* key_point_object_ = nullptr;
     struct MatShader {
         Material mat;
         ccl::Shader* shader;
@@ -620,6 +627,9 @@ bool CyclesBackend::create_session(std::string* error) {
     default_material_ = clay_shader_ = line_shader_ = background_shader_ = sun_shader_ = nullptr;
     sun_ = nullptr;
     sun_object_ = nullptr;
+    key_point_shader_ = nullptr;
+    key_point_ = nullptr;
+    key_point_object_ = nullptr;
     synced_room_.reset();
     ground_object_ = nullptr;
     room_objects_.clear();
@@ -1264,6 +1274,32 @@ void CyclesBackend::create_static_nodes() {
         sun_object_->set_geometry(sun_);
         sun_object_->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
         sun_object_->set_tfm(frame_z(ccl::make_float3(0, 0, 1)));
+    }
+    // Toon key point light: emission times the squared distance (Light Falloff
+    // "Constant"), so its irradiance does not fall off. Off until Toon uses it.
+    {
+        auto g = std::make_unique<ccl::ShaderGraph>();
+        auto* fo = g->create_node<ccl::LightFalloffNode>();
+        fo->set_strength(1.0f);
+        fo->set_smooth(0.0f);
+        auto* em = g->create_node<ccl::EmissionNode>();
+        em->set_color(ccl::make_float3(1, 1, 1));
+        g->connect(fo->output("Constant"), em->input("Strength"));
+        g->connect(em->output("Emission"), g->output()->input("Surface"));
+        key_point_shader_ = new_shader("rs_key_point", std::move(g));
+        key_point_ = scene->create_node<ccl::PointLight>();
+        ccl::array<ccl::Node*> used;
+        used.push_back_slow(key_point_shader_);
+        key_point_->set_used_shaders(used);
+        key_point_->set_strength(ccl::zero_float3());
+        key_point_->set_radius(0.0f);
+        key_point_->set_normalize(false);
+        key_point_->set_use_mis(false); // a point: never hit by BSDF rays
+        key_point_->set_cast_shadow(true);
+        key_point_object_ = scene->create_node<ccl::Object>();
+        key_point_object_->set_geometry(key_point_);
+        key_point_object_->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
+        key_point_object_->set_tfm(ccl::transform_identity());
     }
     // Background light: importance sampling of sky / HDRI (Cycles enables it
     // only when the background varies spatially).
@@ -2080,46 +2116,34 @@ int env_class(ModeClass m) {
     }
 }
 
-// Toon key light (and Sketch's, for the display stage): the sun when it is
-// meaningfully above the horizon, else over the camera's left shoulder.
-ccl::float3 key_light_direction(const SceneSnapshot& scene, const RenderSettings& st) {
-    const Environment& e = scene.environment;
-    if (st.toon_light == RS_TOON_LIGHT_SUN && e.kind == RS_ENV_SUN_SKY) {
-        const ccl::float3 d = f3(e.sun_direction);
-        const float l = ccl::len(d);
-        // Above ~10 degrees; lower suns rake everything into the darkest band.
-        if (std::isfinite(l) && l > 1e-6f && d.z / l > 0.17f) return d / l;
-    }
-    // Over the left shoulder: behind the camera, to its left, about 32 degrees
-    // up (higher lights put facades under deep eaves wholly in shadow),
-    // using the horizontal view direction so aerial views light the same way.
-    const Camera& c = scene.camera;
-    ccl::float3 f = f3(c.target) - f3(c.eye);
-    ccl::float3 fh = ccl::make_float3(f.x, f.y, 0.0f);
-    if (ccl::len(fh) < 1e-4f * std::max(ccl::len(f), 1e-20f)) { // looking straight down/up
-        const ccl::float3 u = f3(c.up);
-        fh = ccl::make_float3(u.x, u.y, 0.0f) * (f.z < 0 ? 1.0f : -1.0f);
-    }
-    if (!(ccl::len(fh) > 1e-12f)) fh = ccl::make_float3(0, 1, 0);
-    fh = ccl::normalize(fh);
-    const ccl::float3 rh = ccl::make_float3(fh.y, -fh.x, 0.0f); // right of the view
-    return ccl::normalize(fh * -0.45f + rh * -0.55f + ccl::make_float3(0, 0, 0.45f));
-}
-
 void CyclesBackend::sync_key_light(const SceneSnapshot& scene, const RenderSettings& st, ModeClass mode) {
     ccl::Scene* cs = session_->scene.get();
+    bool point = false;
     if (mode == ModeClass::Toon) {
-        // A white sun of irradiance 1 with a sharp disc: the toon closures are
+        // A white light of irradiance 1 with a sharp disc: the toon closures are
         // scaled for exactly this (cycles_materials.cpp build_mode_graph).
-        sun_->set_strength(ccl::make_float3(1, 1, 1));
+        const keylight::KeyLight k = keylight::key_light(scene, st.toon_light);
+        point = k.point;
+        sun_->set_strength(point ? ccl::zero_float3() : ccl::make_float3(1, 1, 1));
         sun_->set_angle(0.0f);
         sun_->set_cast_shadow(st.shadows);
-        sun_object_->set_tfm(frame_z(key_light_direction(scene, st)));
+        sun_object_->set_tfm(frame_z(ccl::make_float3(float(k.direction[0]), float(k.direction[1]), float(k.direction[2]))));
+        if (point) {
+            // Point lights of radius 0 without normalisation: eval 1/pi over
+            // the squared distance, which the falloff node cancels.
+            key_point_->set_strength(ccl::make_float3(kPi, kPi, kPi));
+            key_point_->set_cast_shadow(st.shadows);
+            key_point_object_->set_tfm(ccl::transform_translate(
+                ccl::make_float3(float(k.position[0]), float(k.position[1]), float(k.position[2]))));
+        }
     } else {
         sun_->set_cast_shadow(true); // the other modes control shadows per object
     }
+    if (!point) key_point_->set_strength(ccl::zero_float3());
     if (sun_->is_modified()) sun_->tag_update(cs);
     if (sun_object_->is_modified()) sun_object_->tag_update(cs);
+    if (key_point_->is_modified()) key_point_->tag_update(cs);
+    if (key_point_object_->is_modified()) key_point_object_->tag_update(cs);
 }
 
 void CyclesBackend::sync(const SceneSnapshot& scene, const RenderSettings& st, bool geo, bool mat, bool env) {

@@ -58,15 +58,18 @@ public sealed class AppOptions
           --device <d>           auto | cpu | hip | hiprt | cuda | optix | oneapi | metal
           --surface <s>          photo, ao and toon: material | clay | layer (default material)
           --clay-color <hex>     clay colour, e.g. #EFEBE4 (implies --surface clay)
-          --ao-distance <m>      ao: occlusion distance in metres, 0.05 to 20 (default 1)
-          --ao-strength <x>      ao: 0.25 to 4, higher is darker (default 1)
+          --ao-distance <m>      ao: occlusion distance in metres, 0.05 to 20, or auto
+                                 (default auto: follows the model's size)
+          --ao-strength <x>      ao: 0.25 to 4, higher is darker (default 1.2)
           --toon-bands <n>       toon: tone steps, 2 to 5 (default 3)
           --toon-light <l>       toon and sketch key light: sun (follows --hour) | camera
+                                 (default camera)
           --outline              ink outlines in photo, muted and ao (always on in line, toon,
                                  sketch and blueprint)
           --line-weight <x>      outline weight, 0.25 to 4 (default 1)
           --soft-edges           photo: round hard edges so they catch the light
           --ground               photo: use the Rhino ground plane of the scene
+          --no-ground            ao and toon: no ground under the model (default on)
           --background <b>       scene | transparent | <hex> | <hex>,<hex> (top, bottom);
                                  a colour or gradient is shown behind the model only and
                                  does not change the lighting
@@ -135,7 +138,12 @@ public sealed class AppOptions
                     };
                     break;
                 case "--ao-distance":
-                    o.Style = o.Style with { AoDistance = Number(Next(), a, RenderStyle.MinAoDistance, RenderStyle.MaxAoDistance) };
+                    var aoDistance = Next();
+                    o.Style = o.Style with
+                    {
+                        AoDistance = aoDistance.Equals("auto", StringComparison.OrdinalIgnoreCase) ? 0
+                            : Number(aoDistance, a, RenderStyle.MinAoDistance, RenderStyle.MaxAoDistance),
+                    };
                     break;
                 case "--ao-strength":
                     o.Style = o.Style with { AoStrength = Number(Next(), a, RenderStyle.MinAoStrength, RenderStyle.MaxAoStrength) };
@@ -159,6 +167,7 @@ public sealed class AppOptions
                     break;
                 case "--soft-edges": o.Style = o.Style with { SoftEdges = true }; break;
                 case "--ground": o.Flags |= RenderFlags.Ground; break;
+                case "--no-ground": o.Style = o.Style with { Ground = false }; break;
                 case "--no-shadows": o.Flags |= RenderFlags.NoShadows; break;
                 case "--mode":
                     var modeName = Next();

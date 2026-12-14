@@ -333,8 +333,10 @@
                     </Grid>
                     <views:SliderField Label="Distance" ValueText="{Binding AoDistanceText}" IsVisible="{Binding IsAo}"
                                        Minimum="0.05" Maximum="5" SmallChange="0.05" LargeChange="0.5" TickFrequency="0.05" IsSnapToTickEnabled="True"
-                                       Value="{Binding AoDistance}" AutomationProperties.Name="Occlusion distance in metres"
+                                       Value="{Binding AoDistanceSlider}" AutomationProperties.Name="Occlusion distance in metres"
                                        ToolTip.Tip="How far away a surface still darkens its neighbours." />
+                    <CheckBox Content="Distance from model size" IsChecked="{Binding AoDistanceAuto}" IsVisible="{Binding IsAo}"
+                              ToolTip.Tip="Set the distance from the size of the model. Moving the slider sets your own." />
                     <views:SliderField Label="Strength" ValueText="{Binding AoStrengthText}" IsVisible="{Binding IsAo}"
                                        Minimum="0.25" Maximum="4" SmallChange="0.05" LargeChange="0.25" TickFrequency="0.05" IsSnapToTickEnabled="True"
                                        Value="{Binding AoStrength}" AutomationProperties.Name="Occlusion strength"
@@ -350,6 +352,8 @@
                         <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ListBox.ItemsPanel>
                       </ListBox>
                     </Grid>
+                    <CheckBox Content="Ground" IsChecked="{Binding StyleGround}" IsVisible="{Binding ShowStyleGround}"
+                              ToolTip.Tip="A ground under the model that takes its occlusion or shadow." />
                     <CheckBox Content="Ink outlines" IsChecked="{Binding InkOutlines}" IsVisible="{Binding ShowInkSwitch}"
                               ToolTip.Tip="Draw outlines from the model’s edges over the picture." />
                     <views:SliderField Label="Line weight" ValueText="{Binding LineWeightText}" IsVisible="{Binding ShowLineWeight}"

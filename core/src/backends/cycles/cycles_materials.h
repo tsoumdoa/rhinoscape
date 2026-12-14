@@ -80,11 +80,7 @@ struct ModeGraphParams {
 std::unique_ptr<ccl::ShaderGraph> build_mode_graph(const Material& m, VariantKind kind, const ModeGraphParams& p,
                                                    const char* albedo_aov);
 
-// Tone levels of the toon bands, darkest first (relative to the surface colour;
-// the brightest is 1). Spaced evenly in display (gamma 2.2) space.
-std::vector<float> toon_levels(uint32_t bands);
-// N.L threshold above which band k (1..bands-1) is lit.
-float toon_threshold(uint32_t bands, uint32_t k);
+// Toon tone levels and thresholds: rs::toon in key_light.h.
 
 // Materials that keep their own shader under a surface override in Photo:
 // transmission, alpha below 1, alpha or transmission textures, emission.

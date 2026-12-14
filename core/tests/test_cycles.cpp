@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include "backends/cycles/cycles_backend.h"
+#include "key_light.h"
 #include "test_util.h"
 
 #include <chrono>
@@ -913,10 +914,14 @@ void sphere_scene(rs_session* s) {
     rs_environment_set(s, &env);
 }
 
-std::vector<double> expected_toon_levels(uint32_t n, double colour) {
-    const double lo = std::pow(0.42, 1 / 2.2);
+// Luminance of each toon band on a surface of this colour (rs::toon in
+// key_light.h: shade 0.6 of the colour, slightly cool, up to the colour).
+std::vector<double> expected_toon_levels(uint32_t n, std::array<double, 3> colour) {
     std::vector<double> out;
-    for (uint32_t k = 0; k < n; ++k) out.push_back(colour * std::pow(lo + (1 - lo) * k / (n - 1), 2.2));
+    for (uint32_t k = 0; k < n; ++k) {
+        const auto l = rs::toon::level(n, k);
+        out.push_back(lum({colour[0] * l[0], colour[1] * l[1], colour[2] * l[2]}));
+    }
     return out;
 }
 
@@ -937,7 +942,7 @@ TEST_CASE("cycles modes: toon gives the requested tone levels and a cast shadow 
         rset.surface = RS_SURFACE_CLAY;
         rset.toon_bands = bands;
         const Frame f = render_with(s, w, 1, rset);
-        const auto levels = expected_toon_levels(bands, clay);
+        const auto levels = expected_toon_levels(bands, {0.80, 0.77, 0.71});
         std::vector<int> hits(bands, 0);
         int total = 0, matched = 0;
         for (size_t i = 0; i < f.id.size(); ++i) {
@@ -964,7 +969,7 @@ TEST_CASE("cycles modes: toon gives the requested tone levels and a cast shadow 
     Frame f = render_with(s, w, 1, rset);
     const double shadow = lum(mean_rgb(f, W, shadow_px)), lit = lum(mean_rgb(f, W, lit_px));
     CHECK(lit == doctest::Approx(clay).epsilon(0.01));
-    CHECK(shadow == doctest::Approx(0.42 * clay).epsilon(0.02));
+    CHECK(shadow == doctest::Approx(expected_toon_levels(3, {0.80, 0.77, 0.71})[0]).epsilon(0.02));
     rset.flags = RS_RENDER_NO_SHADOWS;
     f = render_with(s, w, 1, rset);
     CHECK(lum(mean_rgb(f, W, shadow_px)) == doctest::Approx(clay).epsilon(0.01));

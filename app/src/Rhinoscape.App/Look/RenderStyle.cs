@@ -137,15 +137,44 @@ public sealed record RenderStyle
     public const double MinAoDistance = 0.05, MaxAoDistance = 20, MinAoStrength = 0.25, MaxAoStrength = 4;
     public const int MinToonBands = 2, MaxToonBands = 5;
     public const double MinLineWeight = 0.25, MaxLineWeight = 4;
+    public const double DefaultAoStrength = 1.2;
+    /// <summary>Automatic AO distance: this share of the model's diagonal, within the limits below.</summary>
+    public const double AutoAoShare = 0.125, MinAutoAoDistance = 0.1, MaxAutoAoDistance = 5;
+
+    /// <summary>True when <see cref="AoDistance"/> follows the model's size.</summary>
+    public bool AoDistanceIsAuto => AoDistance <= 0;
+
+    /// <summary>
+    /// The AO distance that suits a model of this size: about 3 m for a house on its plot,
+    /// a few centimetres for a chair. 1 m without a model.
+    /// </summary>
+    public static double AutoAoDistance(Bounds3? extents)
+    {
+        if (extents is not { } b) return 1;
+        double diagonal = (b.Max - b.Min).Length;
+        if (!double.IsFinite(diagonal) || diagonal <= 0) return 1;
+        // Whole slider steps (0.05 m), so the slider shows it exactly.
+        return Math.Clamp(Math.Round(AutoAoShare * diagonal * 20) / 20, MinAutoAoDistance, MaxAutoAoDistance);
+    }
+
+    /// <summary>The AO distance in metres for a model with these extents.</summary>
+    public double EffectiveAoDistance(Bounds3? extents) =>
+        AoDistanceIsAuto ? AutoAoDistance(extents) : Math.Clamp(AoDistance, MinAoDistance, MaxAoDistance);
 
     public SurfaceKind Surface { get; init; } = SurfaceKind.Material;
     public Srgb8 ClayColor { get; init; } = Swatches.Clay[0].Top;
-    /// <summary>AO: how far occlusion reaches, in metres.</summary>
-    public double AoDistance { get; init; } = 1;
+    /// <summary>
+    /// AO: how far occlusion reaches, in metres. 0 (the default) follows the model's size,
+    /// see <see cref="AutoAoDistance"/>.
+    /// </summary>
+    public double AoDistance { get; init; }
     /// <summary>AO: exponent on the occlusion, higher is darker.</summary>
-    public double AoStrength { get; init; } = 1;
+    public double AoStrength { get; init; } = DefaultAoStrength;
     public int ToonBands { get; init; } = 3;
-    public KeyLight KeyLight { get; init; } = KeyLight.Sun;
+    /// <summary>Toon and Sketch: the camera light works outside and inside; the sun only outside.</summary>
+    public KeyLight KeyLight { get; init; } = KeyLight.Camera;
+    /// <summary>AO and Toon: a ground under the model that takes its occlusion or cast shadow.</summary>
+    public bool Ground { get; init; } = true;
     /// <summary>Ink outlines over Photo, Muted and AO. Line, Toon, Sketch and Blueprint always draw them.</summary>
     public bool InkOutlines { get; init; }
     public double LineWeight { get; init; } = 1;
@@ -160,21 +189,28 @@ public sealed record RenderStyle
     /// <summary>
     /// The render settings for a mode. Values a mode does not use are left at their defaults, so
     /// changing them never restarts the render. <paramref name="flags"/> carries the scene
-    /// switches (shadows, lamps, portals, ground); transparency and soft edges come from the style.
+    /// switches (shadows, lamps, portals, Photo's document ground); transparency, soft edges and
+    /// the AO and Toon ground come from the style. <paramref name="extents"/> (the model's world
+    /// bounds) sets the automatic AO distance.
     /// </summary>
-    public RenderParams ToRenderParams(ViewMode mode, uint maxSamples, double resolutionScale, RenderFlags flags)
+    public RenderParams ToRenderParams(ViewMode mode, uint maxSamples, double resolutionScale, RenderFlags flags,
+                                       Bounds3? extents = null)
     {
         flags &= ~(RenderFlags.Transparent | RenderFlags.SoftEdges | RenderFlags.Preview | RenderFlags.Motion);
         if (Background.Kind != BackgroundKind.Scene) flags |= RenderFlags.Transparent;
         if (mode == ViewMode.Photo && SoftEdges) flags |= RenderFlags.SoftEdges;
         if (!mode.UsesShadows()) flags &= ~RenderFlags.NoShadows;
-        if (mode != ViewMode.Photo) flags &= ~RenderFlags.Ground; // offered with Photo's lighting only
+        // Photo: the document's ground. AO and Toon: the style's own ground. Elsewhere none.
+        if (mode is ViewMode.Ao or ViewMode.Toon) flags = Ground ? flags | RenderFlags.Ground : flags & ~RenderFlags.Ground;
+        else if (mode != ViewMode.Photo) flags &= ~RenderFlags.Ground;
         bool surface = mode.UsesSurface();
         return new RenderParams(mode, maxSamples, resolutionScale, flags)
         {
             Surface = surface ? Surface : SurfaceKind.Material,
-            ClayColor = surface && Surface == SurfaceKind.Clay ? ClayColor.ToLinear() : default,
-            AoDistance = mode == ViewMode.Ao ? (float)Math.Clamp(AoDistance, MinAoDistance, MaxAoDistance) : 1f,
+            // X-ray's default clay is its own cool glow (zero asks the core for it).
+            ClayColor = surface && Surface == SurfaceKind.Clay && !(mode == ViewMode.XRay && ClayColor == Default.ClayColor)
+                ? ClayColor.ToLinear() : default,
+            AoDistance = mode == ViewMode.Ao ? (float)EffectiveAoDistance(extents) : 1f,
             AoStrength = mode == ViewMode.Ao ? (float)Math.Clamp(AoStrength, MinAoStrength, MaxAoStrength) : 1f,
             ToonBands = mode == ViewMode.Toon ? (uint)Math.Clamp(ToonBands, MinToonBands, MaxToonBands) : 3u,
             KeyLight = mode.UsesKeyLight() ? KeyLight : KeyLight.Sun,
@@ -219,7 +255,7 @@ public sealed record RenderStyle
         static string N(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
         if (Surface != d.Surface) Add("surface", Surface.ToString().ToLowerInvariant());
         if (ClayColor != d.ClayColor) Add("clay", ClayColor.Hex);
-        if (AoDistance != d.AoDistance) Add("ao", N(AoDistance));
+        if (AoDistance != d.AoDistance) Add("ao", AoDistanceIsAuto ? "auto" : N(AoDistance));
         if (AoStrength != d.AoStrength) Add("aos", N(AoStrength));
         if (ToonBands != d.ToonBands) Add("bands", ToonBands.ToString(CultureInfo.InvariantCulture));
         if (KeyLight != d.KeyLight) Add("key", KeyLight.ToString().ToLowerInvariant());
@@ -227,6 +263,7 @@ public sealed record RenderStyle
         if (LineWeight != d.LineWeight) Add("weight", N(LineWeight));
         if (SoftEdges) Add("soft", "1");
         if (Background != d.Background) Add("bg", Background.Id);
+        if (Ground != d.Ground) Add("ground", Ground ? "1" : "0");
         return b.ToString();
     }
 
@@ -248,13 +285,18 @@ public sealed record RenderStyle
             {
                 case "surface": ok = TryEnum(value, out SurfaceKind surface); if (ok) s = s with { Surface = surface }; break;
                 case "clay": ok = Srgb8.TryParse(value, out var clay); if (ok) s = s with { ClayColor = clay }; break;
-                case "ao": ok = TryNumber(value, MinAoDistance, MaxAoDistance, out var ao); if (ok) s = s with { AoDistance = ao }; break;
+                case "ao":
+                    if (value == "auto") { s = s with { AoDistance = 0 }; break; }
+                    ok = TryNumber(value, MinAoDistance, MaxAoDistance, out var ao);
+                    if (ok) s = s with { AoDistance = ao };
+                    break;
                 case "aos": ok = TryNumber(value, MinAoStrength, MaxAoStrength, out var aos); if (ok) s = s with { AoStrength = aos }; break;
                 case "bands": ok = TryNumber(value, MinToonBands, MaxToonBands, out var bands); if (ok) s = s with { ToonBands = (int)Math.Round(bands) }; break;
                 case "key": ok = TryEnum(value, out KeyLight light); if (ok) s = s with { KeyLight = light }; break;
                 case "ink": ok = value is "0" or "1"; if (ok) s = s with { InkOutlines = value == "1" }; break;
                 case "weight": ok = TryNumber(value, MinLineWeight, MaxLineWeight, out var weight); if (ok) s = s with { LineWeight = weight }; break;
                 case "soft": ok = value is "0" or "1"; if (ok) s = s with { SoftEdges = value == "1" }; break;
+                case "ground": ok = value is "0" or "1"; if (ok) s = s with { Ground = value == "1" }; break;
                 case "bg": ok = Background.TryParse(value, out var background); if (ok) s = s with { Background = background }; break;
             }
             if (!ok) skipped?.Add($"{key} '{value}'");

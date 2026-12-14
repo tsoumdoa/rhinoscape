@@ -75,12 +75,14 @@ public static class SmokeRunner
             var tScene = Stopwatch.StartNew();
             var preset = o.Preset;
             var sink = new CoreSceneSink(session);
+            Bounds3? extents = null; // the automatic AO distance follows the model's size
             if (o.Lighting.Asset != null && info.Backend != RsBackendKind.Cycles)
                 throw new InvalidOperationException("Panoramas require Cycles.");
             if (o.ScenePath is { } scenePath)
             {
                 var tRead = Stopwatch.StartNew();
                 var scene = SceneFile.Read(scenePath);
+                extents = scene.Bounds();
                 Console.WriteLine($"smoke: read {Path.GetFullPath(scenePath)} in {Ms(tRead.Elapsed.TotalMilliseconds)}: " +
                     $"{scene.Instances.Count} instances, {scene.Meshes.Count} meshes, {scene.TriangleCount} mesh triangles " +
                     $"({scene.InstancedTriangleCount} instanced), {scene.Materials.Count} materials, {scene.Layers.Count} layers, " +
@@ -122,7 +124,8 @@ public static class SmokeRunner
             var settings = rs_render_settings.Create();
             settings.width = o.Width;
             settings.height = o.Height;
-            o.Style.ToRenderParams(o.Mode, o.Samples, 1, o.Flags).Fill(ref settings);
+            o.Style.ToRenderParams(o.Mode, o.Samples, 1, o.Flags, extents).Fill(ref settings);
+            if (o.Mode == ViewMode.Ao) Console.WriteLine($"smoke: ao distance {settings.ao_distance:0.###} m");
             settings.max_samples = o.Samples;
             settings.preview_scale = 1f;
             renderClock.Start();

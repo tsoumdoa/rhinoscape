@@ -51,7 +51,7 @@ public class RenderModesTests
     [InlineData(ViewMode.Toon, false, true, true, true, true, false, true, true)]
     [InlineData(ViewMode.Sketch, false, true, false, true, true, false, true, false)]
     [InlineData(ViewMode.Blueprint, false, true, false, false, true, false, false, false)]
-    [InlineData(ViewMode.XRay, false, true, false, false, false, false, false, false)]
+    [InlineData(ViewMode.XRay, false, true, true, false, false, false, false, false)]
     public void Mode_capabilities(ViewMode mode, bool lighting, bool stylised, bool surface, bool keyLight,
                                   bool outlines, bool ink, bool shadows, bool ghost)
     {
@@ -76,7 +76,11 @@ public class RenderModesTests
         Assert.Equal(outlines, vm.ShowLineWeight);
         Assert.Equal(mode == ViewMode.Photo, vm.ShowSoftEdges);
         Assert.Equal(shadows, vm.ShowShadows);
-        Assert.Equal(mode != ViewMode.XRay, vm.ShowStyleSection);
+        Assert.True(vm.ShowStyleSection);
+        Assert.Equal(mode is ViewMode.Ao or ViewMode.Toon, vm.ShowStyleGround);
+        // The default key light is the camera, so only Photo's lighting shows the time.
+        Assert.Equal(lighting, vm.ShowTime);
+        vm.KeyLight = KeyLight.Sun;
         Assert.Equal(lighting || keyLight, vm.ShowTime);
         Assert.False(vm.ShowRotation);
     }
@@ -117,8 +121,12 @@ public class RenderModesTests
         var ao = style.ToRenderParams(ViewMode.Ao, 64, 1, flags);
         Assert.Equal((2.5f, 2f), (ao.AoDistance, ao.AoStrength));
         Assert.Equal(SurfaceKind.Clay, ao.Surface);
-        // AO is all occlusion, and the ground and soft edges belong to Photo.
-        Assert.Equal(RenderFlags.NoLamps, ao.Flags);
+        // AO is all occlusion and soft edges belong to Photo. The ground is the style's own.
+        Assert.Equal(RenderFlags.NoLamps | RenderFlags.Ground, ao.Flags);
+        Assert.Equal(RenderFlags.NoLamps, (style with { Ground = false }).ToRenderParams(ViewMode.Ao, 64, 1, flags).Flags);
+        Assert.True(style.ToRenderParams(ViewMode.Toon, 64, 1, 0).Flags.HasFlag(RenderFlags.Ground));
+        Assert.False((style with { Ground = false }).ToRenderParams(ViewMode.Toon, 64, 1, flags).Flags.HasFlag(RenderFlags.Ground));
+        Assert.False(style.ToRenderParams(ViewMode.Line, 64, 1, flags).Flags.HasFlag(RenderFlags.Ground));
 
         var toon = style.ToRenderParams(ViewMode.Toon, 64, 1, flags);
         Assert.Equal((5u, KeyLight.Camera), (toon.ToonBands, toon.KeyLight));
@@ -150,7 +158,7 @@ public class RenderModesTests
         p.Fill(ref s);
         Assert.Equal(64u, s.struct_size);
         Assert.Equal(RsMode.Toon, s.mode);
-        Assert.Equal(RenderFlags.NoShadows | RenderFlags.Transparent, s.flags);
+        Assert.Equal(RenderFlags.NoShadows | RenderFlags.Transparent | RenderFlags.Ground, s.flags);
         Assert.Equal((uint)RsSurface.Layer, s.surface);
         Assert.Equal((4u, (uint)RsToonLight.Camera, 1f, 1f, 0f), (s.toon_bands, s.toon_light, s.ao_strength, s.ao_distance, s.edge_radius));
 
@@ -213,7 +221,7 @@ public class RenderModesTests
         vm.Background = BackgroundKind.Transparent;
         vm.Surface = SurfaceKind.Material; // unchanged: nothing at all is pushed
         vm.ToonBands = 5;                   // Toon only
-        vm.KeyLight = KeyLight.Camera;      // Toon and Sketch only
+        vm.KeyLight = KeyLight.Sun;         // Toon and Sketch only
         vm.SoftEdges = true;                // Photo only
 
         Assert.Empty(host.Options);
@@ -247,7 +255,8 @@ public class RenderModesTests
 
         vm.SelectedMode = ViewMode.Ao;
         host.Reset();
-        vm.AoDistance = 2;
+        vm.AoDistanceSlider = 2; // moving the slider leaves the automatic distance
+        Assert.False(vm.AoDistanceAuto);
         vm.AoStrength = 1.5;
         Assert.Equal((2f, 1.5f), (host.Options[^1].AoDistance, host.Options[^1].AoStrength));
         Assert.Equal("2.0 m", vm.AoDistanceText);
@@ -260,6 +269,7 @@ public class RenderModesTests
         var (vm, host) = Create(SyncStatus.Connected);
         vm.Lighting = LightingSource.Rhino;
         vm.TimeOfDay = 9;
+        vm.KeyLight = KeyLight.Sun;
         host.Reset();
 
         vm.SelectedMode = ViewMode.Toon;
@@ -346,14 +356,41 @@ public class RenderModesTests
         var style = new RenderStyle
         {
             Surface = SurfaceKind.Clay, ClayColor = Srgb8.Parse("#C47E62"), AoDistance = 1.25, AoStrength = 0.5, ToonBands = 4,
-            KeyLight = KeyLight.Camera, InkOutlines = true, LineWeight = 1.75, SoftEdges = true,
-            Background = Background.Gradient(Srgb8.Parse("#FFFFFF"), Srgb8.Parse("#D5DADE")),
+            KeyLight = KeyLight.Sun, InkOutlines = true, LineWeight = 1.75, SoftEdges = true,
+            Background = Background.Gradient(Srgb8.Parse("#FFFFFF"), Srgb8.Parse("#D5DADE")), Ground = false,
         };
         var text = style.ToStyleString();
-        Assert.Equal("surface=clay&clay=c47e62&ao=1.25&aos=0.5&bands=4&key=camera&ink=1&weight=1.75&soft=1&bg=ffffff,d5dade", text);
+        Assert.Equal("surface=clay&clay=c47e62&ao=1.25&aos=0.5&bands=4&key=sun&ink=1&weight=1.75&soft=1&bg=ffffff,d5dade&ground=0", text);
         // With the longest mode name it still fits an older plugin's 128-character mode field.
         Assert.True(("Blueprint?" + text).Length <= 128);
         Assert.Equal(style, RenderStyle.FromStyleString(text));
+        // The automatic AO distance is the default; "auto" reads back to it.
+        Assert.True(RenderStyle.Default.AoDistanceIsAuto);
+        Assert.Equal("aos=2", (RenderStyle.Default with { AoStrength = 2 }).ToStyleString());
+        Assert.Equal(RenderStyle.Default, RenderStyle.FromStyleString("ao=auto"));
+    }
+
+    [Fact]
+    public void Automatic_ao_distance_follows_the_model_size()
+    {
+        var house = new Bounds3(new(0, 0, 0), new(20, 12, 6)); // 24.1 m across
+        Assert.Equal(3.0, RenderStyle.AutoAoDistance(house), 9);
+        Assert.Equal(1, RenderStyle.AutoAoDistance(null));
+        Assert.Equal(RenderStyle.MinAutoAoDistance, RenderStyle.AutoAoDistance(new(new(0, 0, 0), new(0.3, 0.3, 0.3))));
+        Assert.Equal(RenderStyle.MaxAutoAoDistance, RenderStyle.AutoAoDistance(new(new(0, 0, 0), new(500, 500, 50))));
+        Assert.Equal(3f, RenderStyle.Default.ToRenderParams(ViewMode.Ao, 1, 1, 0, house).AoDistance, 5);
+        Assert.Equal(1.2f, RenderStyle.Default.ToRenderParams(ViewMode.Ao, 1, 1, 0, house).AoStrength, 5);
+        Assert.Equal(2f, (RenderStyle.Default with { AoDistance = 2 }).ToRenderParams(ViewMode.Ao, 1, 1, 0, house).AoDistance);
+    }
+
+    [Fact]
+    public void Xray_keeps_its_own_glow_for_the_default_clay()
+    {
+        var clay = new RenderStyle { Surface = SurfaceKind.Clay };
+        Assert.Equal(SurfaceKind.Clay, clay.ToRenderParams(ViewMode.XRay, 1, 1, 0).Surface);
+        Assert.Equal(default(Rgb), clay.ToRenderParams(ViewMode.XRay, 1, 1, 0).ClayColor);
+        var sage = clay with { ClayColor = Swatches.Clay[4].Top };
+        Assert.Equal(Swatches.Clay[4].Top.ToLinear(), sage.ToRenderParams(ViewMode.XRay, 1, 1, 0).ClayColor);
     }
 
     [Fact]
@@ -399,12 +436,12 @@ public class RenderModesTests
         vm.SelectedMode = ViewMode.Toon;
         vm.ApplyStyle(new RenderStyle
         {
-            Surface = SurfaceKind.Clay, ToonBands = 4, KeyLight = KeyLight.Camera, LineWeight = 1.5,
-            Background = Background.Solid(Srgb8.Parse("#F3EFE7")),
+            Surface = SurfaceKind.Clay, ToonBands = 4, KeyLight = KeyLight.Sun, LineWeight = 1.5,
+            Background = Background.Solid(Srgb8.Parse("#F3EFE7")), Ground = false,
         });
         var saved = vm.CaptureViewSettings();
         Assert.Equal("Toon", saved.Mode);
-        Assert.Equal("surface=clay&bands=4&key=camera&weight=1.5&bg=f3efe7", saved.Style);
+        Assert.Equal("surface=clay&bands=4&key=sun&weight=1.5&bg=f3efe7&ground=0", saved.Style);
         Assert.False(saved.TransparentBackground);
 
         // Through the wire, as an older plugin would see and store it, and back.
@@ -493,6 +530,8 @@ public class RenderModesTests
         Assert.Equal(BackgroundKind.Colour, AppOptions.Parse(["--background", "f3efe7"]).Style.Background.Kind);
         Assert.Equal(BackgroundKind.Scene, AppOptions.Parse(["--transparent", "--background", "scene"]).Style.Background.Kind);
         Assert.Equal(0u, (uint)(AppOptions.Parse(["--transparent"]).Flags & RenderFlags.Transparent));
+        Assert.False(AppOptions.Parse(["--no-ground"]).Style.Ground);
+        Assert.True(AppOptions.Parse(["--ao-distance", "2", "--ao-distance", "auto"]).Style.AoDistanceIsAuto);
     }
 
     [Theory]

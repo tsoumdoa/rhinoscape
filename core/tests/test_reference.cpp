@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "backends/reference/reference_backend.h"
+#include "key_light.h"
 #include "test_util.h"
 
 #include <vector>
@@ -379,7 +380,7 @@ TEST_CASE("reference modes: AO, toon and x-ray approximate the Cycles modes") {
         const double c1 = f.at(corner)[0], o1 = f.at(open)[0];
         CHECK(o1 == doctest::Approx(clay).epsilon(0.03));
         CHECK(c1 < o1 - 0.1);
-        CHECK(f.at({2, 2}, 0)[0] == doctest::Approx(1.0)); // sky corner of the frame
+        CHECK(f.at({2, 2}, 0)[0] == doctest::Approx(0.78)); // the light grey paper behind the model
         rset.ao_distance = 0.1f;
         CHECK(ref_render(s, w, 1, rset).at(corner)[0] > c1 + 0.05);
         rset.ao_distance = 1;
@@ -393,7 +394,7 @@ TEST_CASE("reference modes: AO, toon and x-ray approximate the Cycles modes") {
         const auto shade = box_px({-1.6, -0.9, 0.0}), lit = box_px({2.5, -2.5, 0.0});
         RefFrame f = ref_render(s, w, 1, rset);
         CHECK(f.at(lit, 0)[0] == doctest::Approx(clay).epsilon(0.01));
-        CHECK(f.at(shade, 0)[0] == doctest::Approx(0.42 * clay).epsilon(0.01));
+        CHECK(f.at(shade, 0)[0] == doctest::Approx(rs::toon::level(3, 0)[0] * clay).epsilon(0.01)); // key_light.h
         rset.flags |= RS_RENDER_NO_SHADOWS;
         CHECK(ref_render(s, w, 1, rset).at(shade, 0)[0] == doctest::Approx(clay).epsilon(0.01));
     }

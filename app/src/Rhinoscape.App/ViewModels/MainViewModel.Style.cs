@@ -70,10 +70,13 @@ public partial class MainViewModel
 
     [ObservableProperty] private SurfaceKind _surface;
     [ObservableProperty] private Srgb8 _clayColor = RenderStyle.Default.ClayColor;
-    [ObservableProperty] private double _aoDistance = RenderStyle.Default.AoDistance;
+    // AO distance: automatic (from the model's size) until the slider is moved.
+    [ObservableProperty] private bool _aoDistanceAuto = RenderStyle.Default.AoDistanceIsAuto;
+    [ObservableProperty] private double _aoDistance = 1;
     [ObservableProperty] private double _aoStrength = RenderStyle.Default.AoStrength;
     [ObservableProperty] private double _toonBands = RenderStyle.Default.ToonBands;
-    [ObservableProperty] private KeyLight _keyLight;
+    [ObservableProperty] private KeyLight _keyLight = RenderStyle.Default.KeyLight;
+    [ObservableProperty] private bool _styleGround = RenderStyle.Default.Ground;
     [ObservableProperty] private bool _inkOutlines;
     [ObservableProperty] private bool _softEdges;
     [ObservableProperty] private BackgroundKind _background;
@@ -81,7 +84,25 @@ public partial class MainViewModel
     [ObservableProperty] private Srgb8 _gradientTop = Swatches.Gradients[0].Top;
     [ObservableProperty] private Srgb8 _gradientBottom = Swatches.Gradients[0].Bottom;
 
-    public string AoDistanceText => AoDistance.ToString(AoDistance < 1 ? "0.00" : "0.0", CultureInfo.InvariantCulture) + " m";
+    /// <summary>The slider: the automatic distance while Auto is on; moving it fixes the distance.</summary>
+    public double AoDistanceSlider
+    {
+        get => AoDistanceAuto ? RenderStyle.AutoAoDistance(_host?.Extents) : AoDistance;
+        set
+        {
+            if (AoDistanceAuto && Math.Abs(value - RenderStyle.AutoAoDistance(_host?.Extents)) < 1e-9) return;
+            AoDistance = value;
+            AoDistanceAuto = false;
+        }
+    }
+    public string AoDistanceText
+    {
+        get
+        {
+            double d = AoDistanceSlider;
+            return d.ToString(d < 1 ? "0.00" : "0.0", CultureInfo.InvariantCulture) + " m";
+        }
+    }
     public string AoStrengthText => AoStrength.ToString("0.00", CultureInfo.InvariantCulture) + "×";
     public string ToonBandsText => ((int)Math.Round(ToonBands)).ToString(CultureInfo.InvariantCulture);
 
@@ -143,6 +164,7 @@ public partial class MainViewModel
     public bool ShowClayColours => ShowSurface && Surface == SurfaceKind.Clay;
     public bool IsAo => SelectedMode == ViewMode.Ao;
     public bool ShowToonBands => SelectedMode == ViewMode.Toon;
+    public bool ShowStyleGround => SelectedMode.UsesStyleGround();
     public bool ShowKeyLight => SelectedMode.UsesKeyLight();
     public bool ShowInkSwitch => SelectedMode.OffersInk();
     public bool ShowLineWeight => CurrentStyle.DrawsOutlines(SelectedMode);
@@ -167,13 +189,14 @@ public partial class MainViewModel
     {
         Surface = Surface,
         ClayColor = ClayColor,
-        AoDistance = AoDistance,
+        AoDistance = AoDistanceAuto ? 0 : AoDistance,
         AoStrength = AoStrength,
         ToonBands = (int)Math.Round(ToonBands),
         KeyLight = KeyLight,
         InkOutlines = InkOutlines,
         LineWeight = LineWeight,
         SoftEdges = SoftEdges,
+        Ground = StyleGround,
         Background = Background switch
         {
             BackgroundKind.Colour => Look.Background.Solid(SolidColor),
@@ -191,7 +214,9 @@ public partial class MainViewModel
         {
             Surface = style.Surface;
             ClayColor = style.ClayColor;
-            AoDistance = Math.Clamp(style.AoDistance, MinAoDistanceSlider, MaxAoDistanceSlider);
+            AoDistanceAuto = style.AoDistanceIsAuto;
+            if (!style.AoDistanceIsAuto) AoDistance = Math.Clamp(style.AoDistance, MinAoDistanceSlider, MaxAoDistanceSlider);
+            StyleGround = style.Ground;
             AoStrength = Math.Clamp(style.AoStrength, RenderStyle.MinAoStrength, RenderStyle.MaxAoStrength);
             ToonBands = Math.Clamp(style.ToonBands, RenderStyle.MinToonBands, RenderStyle.MaxToonBands);
             KeyLight = style.KeyLight;
@@ -222,8 +247,17 @@ public partial class MainViewModel
         nameof(ShowSurface), nameof(ShowClayColours), nameof(IsAo), nameof(ShowToonBands), nameof(ShowKeyLight),
         nameof(ShowInkSwitch), nameof(ShowLineWeight), nameof(ShowSoftEdges), nameof(ShowShadows), nameof(ShowStyleSection),
         nameof(StyleHeading), nameof(ShowTime), nameof(SelectedPinnedMode), nameof(IsMoreMode), nameof(MoreLabel),
-        nameof(ModeDescription),
+        nameof(ModeDescription), nameof(ShowStyleGround),
     ];
+
+    /// <summary>A new scene can change the automatic AO distance.</summary>
+    private void RefreshAutoAoDistance()
+    {
+        if (!AoDistanceAuto) return;
+        OnPropertyChanged(nameof(AoDistanceSlider));
+        OnPropertyChanged(nameof(AoDistanceText));
+        PushStyle();
+    }
 
     // Style changes push the look (instant) and restart only when the render settings change.
     private void PushStyle()
@@ -245,9 +279,17 @@ public partial class MainViewModel
     }
     partial void OnAoDistanceChanged(double value)
     {
+        OnPropertyChanged(nameof(AoDistanceSlider));
         OnPropertyChanged(nameof(AoDistanceText));
         PushStyle();
     }
+    partial void OnAoDistanceAutoChanged(bool value)
+    {
+        OnPropertyChanged(nameof(AoDistanceSlider));
+        OnPropertyChanged(nameof(AoDistanceText));
+        PushStyle();
+    }
+    partial void OnStyleGroundChanged(bool value) => PushStyle();
     partial void OnAoStrengthChanged(double value)
     {
         OnPropertyChanged(nameof(AoStrengthText));
