@@ -267,6 +267,72 @@ bool has_texture(const Material& m, uint32_t slot) {
                        [&](const Texture& t) { return t.slot == slot && Builder::usable(t); });
 }
 
+// ---- daylight through screens and glazing (docs/lighting.md) ----------------
+//
+// Caustics are off, so Cycles lets no light through a glass closure: a shadow
+// ray stops at it and a diffuse bounce ignores it. A room behind glazed or
+// papered openings is then lit only through gaps in the model, which is dark
+// and very noisy. Three small changes to the surface closure fix that without
+// changing how a transmissive material looks to the camera:
+//  - a matte sheet (paper, fabric: transmission with roughness >= kSheetRoughness)
+//    scatters the transmitted light instead of passing it straight on, so it
+//    glows from behind and cannot be seen through;
+//  - a pane that does not refract (IOR 1, Rhino's default for a custom material)
+//    is transparent to every ray but the camera's;
+//  - any other transmissive material is transparent to shadow rays, tinted by
+//    what it transmits (the usual architectural glass).
+// A closed mesh is a slab with two faces. Light should cross it once, so the
+// face it leaves through is fully transparent for the first two cases.
+constexpr float kSheetRoughness = 0.75f;
+constexpr float kNoRefractionIor = 1.01f;
+
+ccl::ShaderOutput* daylight_through(ccl::ShaderGraph* g, Builder& b, ccl::PrincipledBsdfNode* p, const Material& m,
+                                    const Colour& base, bool open_mesh) {
+    ccl::ShaderOutput* surface = p->output("BSDF");
+    const bool textured = has_texture(m, RS_TEX_TRANSMISSION) || has_texture(m, RS_TEX_ROUGHNESS);
+    const float t = std::clamp(m.transmission, 0.0f, 1.0f);
+    if (!(t > 0.0f) && !has_texture(m, RS_TEX_TRANSMISSION)) return surface;
+
+    auto mix_closure = [&](ccl::ShaderOutput* fac, ccl::ShaderOutput* a, ccl::ShaderOutput* c) {
+        auto* mx = g->create_node<ccl::MixClosureNode>();
+        g->connect(fac, mx->input("Fac"));
+        g->connect(a, mx->input("Closure1"));
+        g->connect(c, mx->input("Closure2"));
+        return mx->output("Closure");
+    };
+    const bool slab = !open_mesh && !m.thin_walled; // the closed-mesh variant of the shader
+    const bool sheet = !textured && m.roughness >= kSheetRoughness;
+    const bool no_refraction = !textured && (m.ior > 0 ? m.ior : 1.5f) <= kNoRefractionIor;
+    if (sheet || no_refraction) {
+        p->set_thin_wall(1);
+        if (sheet) {
+            // Thin-walled subsurface is a diffuse and a translucent lobe (OpenPBR);
+            // the anisotropy sets their shares: 1 - t reflected, t transmitted.
+            p->input("Transmission Weight")->set(0.0f);
+            p->input("Subsurface Weight")->set(1.0f);
+            p->input("Subsurface Anisotropy")->set(2.0f * t - 1.0f);
+        }
+        if (slab) {
+            auto* geo = g->create_node<ccl::GeometryNode>();
+            auto* clear = g->create_node<ccl::TransparentBsdfNode>();
+            clear->set_color(ccl::make_float3(1, 1, 1));
+            surface = mix_closure(geo->output("Backfacing"), surface, clear->output("BSDF"));
+        }
+        return surface; // a thin pane with no refraction is already transparent to shadow rays
+    }
+    // Shadow rays: what the material transmits, uncoloured where it is cut out.
+    const float a = has_texture(m, RS_TEX_ALPHA) ? 1.0f : std::clamp(m.alpha, 0.0f, 1.0f);
+    auto* through = g->create_node<ccl::TransparentBsdfNode>();
+    if (base.out || has_texture(m, RS_TEX_TRANSMISSION)) {
+        const Colour black{ccl::zero_float3(), nullptr};
+        g->connect(b.mix(b.blend_value(t, m, RS_TEX_TRANSMISSION), black, base), through->input("Color"));
+    } else {
+        through->set_color(base.constant * (t * a) + ccl::make_float3(1, 1, 1) * (1.0f - a));
+    }
+    auto* path = g->create_node<ccl::LightPathNode>();
+    return mix_closure(path->output("Is Shadow Ray"), surface, through->output("BSDF"));
+}
+
 } // namespace
 
 bool file_exists_utf8(const std::string& path) {
@@ -317,7 +383,13 @@ std::unique_ptr<ccl::ShaderGraph> build_material_graph(const Material& m, const 
     // 0.5 = the IOR's own reflectance; Disney "specular" maps 1:1 (1 doubles F0).
     b.set_or_link(p->input("Specular IOR Level"),
                   b.blend_value(std::clamp(m.specular, 0.0f, 1.0f), m, RS_TEX_SPECULAR));
-    p->set_ior(m.ior > 0 ? m.ior : 1.5f);
+    // Rhino writes IOR 1 for a material that never set one. On an opaque
+    // material that would mean no surface reflection at all (F0 = 0): no sheen
+    // on tiles, timber or stone. It gets the default dielectric instead; a
+    // transmissive material keeps its IOR (see daylight_through).
+    const float ior = m.ior > 0 ? m.ior : 1.5f;
+    const bool opaque = !(m.transmission > 0.0f) && !has_texture(m, RS_TEX_TRANSMISSION);
+    p->set_ior(opaque && ior <= kNoRefractionIor ? 1.5f : ior);
     b.set_or_link(p->input("Transmission Weight"),
                   b.blend_value(std::clamp(m.transmission, 0.0f, 1.0f), m, RS_TEX_TRANSMISSION));
     b.set_or_link(p->input("Alpha"), b.blend_value(std::clamp(m.alpha, 0.0f, 1.0f), m, RS_TEX_ALPHA));
@@ -369,7 +441,7 @@ std::unique_ptr<ccl::ShaderGraph> build_material_graph(const Material& m, const 
     if (normal) g->connect(normal, p->input("Normal"));
     if (coat_normal) g->connect(coat_normal, p->input("Coat Normal"));
 
-    g->connect(p->output("BSDF"), g->output()->input("Surface"));
+    g->connect(daylight_through(g.get(), b, p, m, base, opt.force_thin_walled), g->output()->input("Surface"));
 
     // Displacement in world units (metres), along the normal.
     if (has_displacement(m)) {

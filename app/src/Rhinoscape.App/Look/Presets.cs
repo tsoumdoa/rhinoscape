@@ -84,8 +84,8 @@ public static class Presets
         Kind = EnvironmentKind.SunSky,
         Environment = h => new EnvironmentData(EnvironmentKind.SunSky, new Rgb(0.82f, 0.85f, 0.9f),
             Strength: 0.35f + 0.75f * (float)Sun.Daylight(h), Sun.Direction(h), SunStrength: 0f),
-        Look = new LookData(0f, WhiteBalanceK: 6500f, Contrast: 0.9f, Saturation: 0.95f, Vignette: 0.08f,
-            Haze: 0.12f),
+        Look = new LookData(0f, WhiteBalanceK: 6500f, Contrast: 1.3f, Saturation: 1.1f, Vignette: 0.1f,
+            Haze: 0.05f),
         Swatch = ("#C9CED6", "#8E949C"),
     };
 
@@ -97,8 +97,8 @@ public static class Presets
         Kind = EnvironmentKind.SunSky,
         Environment = h => new EnvironmentData(EnvironmentKind.SunSky, new Rgb(0.6f, 0.75f, 1f),
             Strength: 1f, Sun.Direction(h), SunStrength: 3f, SunAngleDeg: 0.6f),
-        Look = new LookData(0f, WhiteBalanceK: 6900f, Contrast: 1.0f, Saturation: 1.0f, Vignette: 0.1f,
-            Haze: 0.1f, Glare: 0.15f),
+        Look = new LookData(0f, WhiteBalanceK: 7000f, Contrast: 1.5f, Saturation: 1.15f, Vignette: 0.12f,
+            Haze: 0.04f, Glare: 0.1f),
         Swatch = ("#9CC3EA", "#E9D9B8"),
     };
 
@@ -106,12 +106,12 @@ public static class Presets
     {
         Id = "golden-hour",
         Name = "Golden hour",
-        DefaultHour = 17.6,
+        DefaultHour = 6.9,
         Kind = EnvironmentKind.SunSky,
         Environment = h => new EnvironmentData(EnvironmentKind.SunSky, new Rgb(0.9f, 0.7f, 0.5f),
             Strength: 0.9f, Sun.Direction(h), SunStrength: 2.5f, SunAngleDeg: 1.2f),
-        Look = new LookData(0.2f, WhiteBalanceK: 7800f, Contrast: 1.1f, Saturation: 1.1f, Grain: 0.05f, Vignette: 0.2f,
-            Haze: 0.35f, HazeColor: new Rgb(1f, 0.78f, 0.55f), Glare: 0.45f),
+        Look = new LookData(-0.2f, WhiteBalanceK: 7000f, Contrast: 1.45f, Saturation: 1.2f, Grain: 0.04f, Vignette: 0.2f,
+            Haze: 0.22f, HazeColor: new Rgb(1f, 0.78f, 0.55f), Glare: 0.25f),
         Swatch = ("#F2B36B", "#7A4E3A"),
     };
 
@@ -123,7 +123,7 @@ public static class Presets
         Kind = EnvironmentKind.Uniform,
         Environment = h => new EnvironmentData(EnvironmentKind.Uniform, new Rgb(1f, 1f, 1f),
             Strength: 0.9f + 0.5f * (float)Sun.Daylight(h), Sun.Direction(h), SunStrength: 0f),
-        Look = new LookData(0.5f, WhiteBalanceK: 6500f, Contrast: 0.85f, Saturation: 0.9f),
+        Look = new LookData(0.7f, WhiteBalanceK: 6500f, Contrast: 1.3f, Saturation: 1.0f),
         Swatch = ("#FAFAFA", "#D8D8D8"),
     };
 
@@ -131,18 +131,18 @@ public static class Presets
     {
         Id = "dusk-interior",
         Name = "Dusk interior",
-        DefaultHour = 19.3,
+        DefaultHour = 18.25,
         Kind = EnvironmentKind.SunSky,
         Environment = h => new EnvironmentData(EnvironmentKind.SunSky, new Rgb(0.35f, 0.45f, 0.8f),
-            Strength: 0.6f, Sun.Direction(h), SunStrength: 0.4f, SunAngleDeg: 2f),
-        Look = new LookData(0.7f, WhiteBalanceK: 7200f, Contrast: 1.05f, Saturation: 1.05f, Vignette: 0.15f,
-            Glare: 0.35f),
+            Strength: 1f, Sun.Direction(h), SunStrength: 1f, SunAngleDeg: 2f),
+        Look = new LookData(-0.8f, WhiteBalanceK: 7500f, Contrast: 1.3f, Saturation: 1.0f, Vignette: 0.2f,
+            Glare: 0.2f),
         Swatch = ("#3D4E86", "#E0A35E"),
     };
 
-    public static IReadOnlyList<Preset> All { get; } = [OvercastSoft, MorningSun, GoldenHour, GalleryWhite, DuskInterior];
+    public static IReadOnlyList<Preset> All { get; } = [MorningSun, OvercastSoft, GoldenHour, GalleryWhite, DuskInterior];
 
-    public static Preset Default => OvercastSoft;
+    public static Preset Default => MorningSun;
 
     /// <summary>
     /// The look for a preset, mode and user exposure offset. Grain, vignette,
@@ -155,23 +155,36 @@ public static class Presets
         if (mode == ViewMode.Line)
             return new LookData((float)userExposureEv, AutoExposure: false, View: RsViewTransform.Standard);
         if (mode == ViewMode.Muted)
-            return new LookData((float)userExposureEv + 0.35f, Contrast: 0.9f);
+            return new LookData((float)userExposureEv + 0.35f, Contrast: 1.0f);
         return preset.Look with { ExposureEv = preset.Look.ExposureEv + (float)userExposureEv };
     }
 }
 
-/// <summary>A simple sun path (equinox, mid latitude): rises due east at 6, sets due west at 18.</summary>
+/// <summary>
+/// The sun path of the presets: the solar position at 36° N on the equinox, by local solar time.
+/// The sun rises due east at 6:00, stands 54° high in the south at noon and sets due west at 18:00.
+/// North is +Y, as in Rhino's world axes. A document's own sun (Rhino sun) does not use this.
+/// </summary>
 public static class Sun
 {
-    public const double MaxElevationDeg = 50;
+    public const double LatitudeDeg = 36;
+    public const double MaxElevationDeg = 90 - LatitudeDeg;
+
+    private static double HourAngle(double hour) => Math.PI * (hour - 12) / 12;
+    private static readonly double SinLat = Math.Sin(LatitudeDeg * Math.PI / 180), CosLat = Math.Cos(LatitudeDeg * Math.PI / 180);
 
     /// <summary>Sun elevation in degrees (negative below the horizon).</summary>
-    public static double ElevationDeg(double hour) => MaxElevationDeg * Math.Sin(Math.PI * (hour - 6) / 12);
+    public static double ElevationDeg(double hour) => Math.Asin(CosLat * Math.Cos(HourAngle(hour))) * 180 / Math.PI;
 
     /// <summary>Compass azimuth in degrees: 90 east at 6:00, 180 south at noon, 270 west at 18:00.</summary>
-    public static double AzimuthDeg(double hour) => 90 + 15 * (hour - 6);
+    public static double AzimuthDeg(double hour)
+    {
+        double h = HourAngle(hour);
+        double az = Math.Atan2(-Math.Sin(h), -SinLat * Math.Cos(h)) * 180 / Math.PI;
+        return az < 0 ? az + 360 : az;
+    }
 
-    /// <summary>Unit vector towards the sun; +Y north, +X east, +Z up.</summary>
+    /// <summary>Unit vector towards the sun; +Y north, +X east, +Z up. Never more than 10° below the horizon.</summary>
     public static Vec3 Direction(double hour)
     {
         double el = Math.Max(ElevationDeg(hour), -10) * Math.PI / 180;
