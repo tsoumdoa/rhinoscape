@@ -261,13 +261,7 @@ public partial class MainWindow : Window
 
     // The camera's own frame inside the pane. The render around it is the same
     // view continued, so pointer positions outside the frame stay valid.
-    private Rect FrameRect()
-    {
-        var pane = Viewport.Bounds.Size;
-        if (_vm?.FrameAspect is { } aspect) return RenderController.FrameIn(pane, aspect);
-        return _vm?.Frame?.Size is { Width: > 0, Height: > 0 } frame
-            ? RenderController.FrameIn(pane, frame.Width / frame.Height) : new Rect(pane);
-    }
+    private Rect FrameRect() => RenderController.FrameIn(Viewport.Bounds.Size, _vm?.Frame?.Size, _vm?.FrameAspect);
 
     private Point? FramePoint(Point pointer)
     {

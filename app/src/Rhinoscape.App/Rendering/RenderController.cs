@@ -36,6 +36,9 @@ public sealed class RenderController : IRenderHost, IDisposable
     private volatile bool _hasScene;
     private EnvironmentData? _environment;
     private double? _aspect;
+    // The frame shape each picture was rendered for: the render in progress,
+    // the path-traced bitmap, and whichever bitmap was published last.
+    private double? _startedAspect, _frontAspect, _shownAspect;
     private CameraData? _pendingCamera;
     private readonly NavigationCache _navigation;
     private readonly ShadedPreview _shading = new();
@@ -239,9 +242,14 @@ public sealed class RenderController : IRenderHost, IDisposable
     public Bounds3? Extents => _navigation.Current.Extents;
     public Bounds3? Pick(double x, double y) => Camera is { } c ? _navigation.Current.Pick(c, x, y) : null;
     public double Aspect => _aspect ?? (_viewport.Height > 0 ? _viewport.Width / _viewport.Height : 1);
-    public double? FrameAspect => _aspect;
+    /// <summary>The frame shape of the picture on screen. Rhino's newer shape
+    /// applies once a picture rendered for it is shown.</summary>
+    public double? FrameAspect => _shownAspect;
 
-    private double Overscan(Size pane) => ViewCamera.Overscan(_aspect, pane.Height > 0 ? pane.Width / pane.Height : 0);
+    // The core renders whole pixels, so the frame must fit the raster's shape,
+    // not the pane's: at a low preview scale the two differ by a visible row.
+    private static double Overscan(double? aspect, uint width, uint height) =>
+        ViewCamera.Overscan(aspect, (double)width / height);
 
     // Called under the scene lock. The preview fills its pane, so widen the core
     // camera until Rhino's frame fits. A scale of 1 renders that frame alone.
@@ -358,8 +366,9 @@ public sealed class RenderController : IRenderHost, IDisposable
                 if (version != _motionVersion) return;
                 _restartPending = false;
                 var viewport = BenchmarkViewport ?? _viewport;
-                SetOverscan(Overscan(viewport));
                 var (w, h) = RenderSize(viewport.Width, viewport.Height, _options.ResolutionScale);
+                _startedAspect = _aspect;
+                SetOverscan(Overscan(_aspect, w, h));
                 long before = Start(w, h, _options.MaxSamples, RenderFlags.Preview);
                 // Local poses reuse Rhino's revision. Drain the prior pose even in that case.
                 Interlocked.Exchange(ref _lastCounter, before);
@@ -436,6 +445,16 @@ public sealed class RenderController : IRenderHost, IDisposable
         return new Rect((pane.Width - w) / 2, (pane.Height - h) / 2, w, h);
     }
 
+    /// <summary>The camera's frame as displayed: the bitmap is fitted to the pane,
+    /// and the frame sits inside the bitmap. Until a resized pane has a new
+    /// render, the old bitmap is letterboxed and its frame moves with it.</summary>
+    public static Rect FrameIn(Size pane, Size? image, double? aspect)
+    {
+        var shown = image is { Width: > 0, Height: > 0 } i ? FrameIn(pane, i.Width / i.Height) : new Rect(pane);
+        var frame = FrameIn(shown.Size, aspect);
+        return new Rect(shown.X + frame.X, shown.Y + frame.Y, frame.Width, frame.Height);
+    }
+
     // Never queue a backlog of mouse positions. Render the latest pose once
     // the previous bitmap is on screen, even if there were many input events.
     private async void RequestShading(long version)
@@ -445,7 +464,8 @@ public sealed class RenderController : IRenderHost, IDisposable
         var scene = _navigation.Current;
         var viewport = BenchmarkViewport ?? _viewport;
         var (w, h) = RenderSize(viewport.Width, viewport.Height, 1);
-        camera = ViewCamera.Widen(camera, Overscan(viewport));
+        var aspect = _aspect;
+        camera = ViewCamera.Widen(camera, Overscan(aspect, w, h));
         var snapshot = Interlocked.Read(ref _snapshot);
         _drawingVersion = version;
         _drawing = true;
@@ -465,6 +485,7 @@ public sealed class RenderController : IRenderHost, IDisposable
                 for (int y = 0; y < h; y++)
                     System.Runtime.InteropServices.Marshal.Copy(pixels, y * (int)w, fb.Address + y * fb.RowBytes, (int)w);
             (_shadedFront, _shadedBack) = (_shadedBack, _shadedFront);
+            _shownAspect = aspect;
             FrameUpdated?.Invoke(_shadedFront, new rs_frame_info { width = w, height = h, scene_revision = Revision });
         }
         catch (Exception ex) { if (!_disposed) Error?.Invoke("Shaded preview unavailable. " + ex.Message); }
@@ -525,6 +546,7 @@ public sealed class RenderController : IRenderHost, IDisposable
             }
             finally { Monitor.Exit(_sceneLock); }
             (_front, _back) = (_back, _front);
+            _frontAspect = _shownAspect = _startedAspect;
             _displayedSnapshot = snapshot;
             _displayedVersion = _startedVersion;
             FrameUpdated?.Invoke(_front!, info);
@@ -554,8 +576,9 @@ public sealed class RenderController : IRenderHost, IDisposable
                 if (_front is null || _displayedVersion != Interlocked.Read(ref _motionVersion) ||
                     _displayedSnapshot != Interlocked.Read(ref _snapshot) || _remote is { NeedsSnapshot: true })
                     throw new InvalidOperationException("Waiting for a fresh preview.");
-                // The pane can show more than the camera's frame. Save the frame alone.
-                var frame = FrameIn(_front.PixelSize.ToSize(1), _aspect);
+                // The pane can show more than the camera's frame. Save the frame alone,
+                // in the shape this picture was rendered for.
+                var frame = FrameIn(_front.PixelSize.ToSize(1), _frontAspect);
                 int left = (int)Math.Round(frame.X), top = (int)Math.Round(frame.Y);
                 int width = Math.Max(1, (int)Math.Round(frame.Width)), height = Math.Max(1, (int)Math.Round(frame.Height));
                 int row = width * 4;

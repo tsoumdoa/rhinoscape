@@ -459,6 +459,12 @@ public class ProtocolSyncTests
         Assert.Equal(new Avalonia.Rect(0, 150, 1000, 500), Rendering.RenderController.FrameIn(pane, 2.0)); // wide: more above and below
         Assert.Equal(new Avalonia.Rect(300, 0, 400, 800), Rendering.RenderController.FrameIn(pane, 0.5));  // tall: more left and right
         Assert.Equal(new Avalonia.Rect(pane), Rendering.RenderController.FrameIn(pane, null));
+        // A resized pane shows the previous render letterboxed until the next one
+        // arrives. The frame, the guide and picking follow that picture.
+        Assert.Equal(new Avalonia.Rect(90, 120, 540, 360),
+            Rendering.RenderController.FrameIn(new(720, 600), new Avalonia.Size(1000, 500), 1.5));
+        Assert.Equal(new Avalonia.Rect(0, 150, 1000, 500), Rendering.RenderController.FrameIn(pane, pane, 2.0));
+        Assert.Equal(new Avalonia.Rect(0, 150, 1000, 500), Rendering.RenderController.FrameIn(pane, null, 2.0));
 
         // Only a pane narrower than the frame needs a taller frustum.
         Assert.Equal(1.6, ViewCamera.Overscan(2.0, 1.25), 12);
@@ -474,6 +480,8 @@ public class ProtocolSyncTests
         Assert.Equal(.125, wide.LensShiftX, 12);
         Assert.Equal(-.0625, wide.LensShiftY, 12);
         Assert.Equal((camera.Eye, camera.Target, camera.Up), (wide.Eye, wide.Target, wide.Up));
+        // The core refuses 179 degrees or more. A very wide lens stays below it.
+        Assert.InRange(ViewCamera.Widen(camera with { FovYDeg = 178 }, 3).FovYDeg, 178, 178.9);
     }
 
     [Fact]

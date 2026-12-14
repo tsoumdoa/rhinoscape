@@ -153,7 +153,7 @@
       <Border x:Name="Viewport" Focusable="True" AutomationProperties.Name="Render viewport" ClipToBounds="True" Background="{DynamicResource RsDesk}">
         <Panel>
           <Image Source="{Binding Frame}" Stretch="Uniform" />
-          <views:FrameGuide Aspect="{Binding FrameAspect}" IsHitTestVisible="False"
+          <views:FrameGuide Aspect="{Binding FrameAspect}" Source="{Binding Frame}" IsHitTestVisible="False"
                             IsVisible="{Binding Frame, Converter={x:Static ObjectConverters.IsNotNull}}" />
           <TextBlock Classes="hint" Text="{Binding StatusMessage}" IsVisible="{Binding Frame, Converter={x:Static ObjectConverters.IsNull}}"
                      Margin="18" MaxWidth="400" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" />

@@ -109,6 +109,17 @@ public class WorkspaceTests
             }
             string preview = Path.Combine(folder.FullName, "preview.png"), exact = Path.Combine(folder.FullName, "exact.png");
             await host.ExportPngAsync(preview, ExportSize.Standard[0]);
+            // Rhino reshapes its viewport. The picture on screen was rendered for the
+            // old shape, so saving it before the next render must not re-crop it.
+            view.FrustumAspect = 1.5;
+            remote.SetCamera(view);
+            remote.Commit(3);
+            string stale = Path.Combine(folder.FullName, "stale.png");
+            await host.ExportPngAsync(stale, ExportSize.Standard[0]);
+            Assert.Equal(Pixels(preview), Pixels(stale));
+            view.FrustumAspect = 2;
+            remote.SetCamera(view);
+            remote.Commit(4);
             await host.ExportPngAsync(exact, new ExportSize("exact", 360, 16));
             Assert.Equal(1, ((CoreSceneSink)host.Sink).Overscan);
             byte[] a = Pixels(preview), b = Pixels(exact);
