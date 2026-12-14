@@ -52,10 +52,11 @@ public sealed record LookData(
 /// <summary>
 /// A preset sets light and look together (design doc, "Look pipeline and
 /// presets"); the user then only adjusts time of day and exposure.
-/// Overcast uses the physical sky without direct sunlight so
-/// untextured faces have shading even in a model without a ground plane.
+/// A sun-and-sky environment without a sun is an overcast sky in the core,
+/// so untextured faces have shading even in a model without a ground plane.
 /// White balance: the K value of the light being neutralised, so values above
-/// 6500 warm the image (Lightroom convention) — to be confirmed with the core.
+/// 6500 warm the image (Lightroom convention). Values and reasons: docs/look.md
+/// and docs/lighting.md.
 /// </summary>
 public sealed class Preset
 {
@@ -97,7 +98,7 @@ public static class Presets
         Kind = EnvironmentKind.SunSky,
         Environment = h => new EnvironmentData(EnvironmentKind.SunSky, new Rgb(0.6f, 0.75f, 1f),
             Strength: 1f, Sun.Direction(h), SunStrength: 3f, SunAngleDeg: 0.6f),
-        Look = new LookData(0f, WhiteBalanceK: 7000f, Contrast: 1.5f, Saturation: 1.15f, Vignette: 0.12f,
+        Look = new LookData(-0.3f, WhiteBalanceK: 7000f, Contrast: 1.45f, Saturation: 1.15f, Vignette: 0.12f,
             Haze: 0.04f, Glare: 0.1f),
         Swatch = ("#9CC3EA", "#E9D9B8"),
     };
@@ -123,7 +124,7 @@ public static class Presets
         Kind = EnvironmentKind.Uniform,
         Environment = h => new EnvironmentData(EnvironmentKind.Uniform, new Rgb(1f, 1f, 1f),
             Strength: 0.9f + 0.5f * (float)Sun.Daylight(h), Sun.Direction(h), SunStrength: 0f),
-        Look = new LookData(0.7f, WhiteBalanceK: 6500f, Contrast: 1.3f, Saturation: 1.0f),
+        Look = new LookData(0.8f, WhiteBalanceK: 6500f, Contrast: 1.45f, Saturation: 1.0f),
         Swatch = ("#FAFAFA", "#D8D8D8"),
     };
 
