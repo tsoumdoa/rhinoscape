@@ -17,7 +17,7 @@
       <Setter Property="Margin" Value="6" />
     </Style>
     <Style Selector="views|ViewCube.aside">
-      <Setter Property="Margin" Value="6,6,238,6" />
+      <Setter Property="Margin" Value="6,6,254,6" />
     </Style>
     <Style Selector="Window.compact TextBlock.wide, Window.narrow TextBlock.document">
       <Setter Property="IsVisible" Value="False" />
@@ -25,11 +25,18 @@
     <Style Selector="Window.shortStats TextBlock.fullStats, Window:not(.shortStats) TextBlock.shortStats">
       <Setter Property="IsVisible" Value="False" />
     </Style>
+    <Style Selector="Window.short StackPanel.rows">
+      <Setter Property="Margin" Value="11,3,11,3" />
+      <Setter Property="Spacing" Value="1" />
+    </Style>
+    <Style Selector="Window.short TextBlock.section">
+      <Setter Property="Padding" Value="11,3,11,0" />
+    </Style>
   </Window.Styles>
   <Grid x:Name="Workspace" RowDefinitions="Auto,*">
     <Border x:Name="Toolbar" Height="23" Classes="sheet" BorderThickness="0,0,0,1">
-      <Grid ColumnDefinitions="24,Auto,*,Auto">
-        <PathIcon Width="13" Height="13" Foreground="{DynamicResource RsInk}" ToolTip.Tip="Rhinoscape"
+      <Grid ColumnDefinitions="28,Auto,*,Auto">
+        <PathIcon Width="14" Height="14" Foreground="{DynamicResource RsAccent}" ToolTip.Tip="Rhinoscape"
                   Data="M0,6 L11,0 22,6 22,18 11,24 0,18 Z M2,7.7 L2,16.8 10,21.2 10,12 Z M12,12 L12,21.2 20,16.8 20,7.7 Z M3,6 L11,10.3 19,6 11,1.8 Z M5,9.3 L7,10.4 7,19.8 5,18.7 Z" />
         <ListBox Grid.Column="1" x:Name="ModeStrip" Classes="modes" AutomationProperties.Name="Render mode" ItemsSource="{Binding Modes}"
                  SelectedItem="{Binding SelectedMode}" ScrollViewer.VerticalScrollBarVisibility="Disabled">
@@ -39,11 +46,11 @@
         </ListBox>
 
         <!-- The whole readout opens the full details, including truncated notices. -->
-        <Button Grid.Column="2" x:Name="StatusButton" Classes="quiet" Padding="10,0" Height="22"
+        <Button Grid.Column="2" x:Name="StatusButton" Classes="quiet" Padding="14,0" Height="22"
                 AutomationProperties.Name="Connection and render details" ToolTip.Tip="Connection and render details"
                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
           <Grid ColumnDefinitions="Auto,*">
-            <Rectangle x:Name="SyncDot" Width="6" Height="6" Margin="0,0,6,0" />
+            <Ellipse x:Name="SyncDot" Width="6" Height="6" Margin="0,0,6,0" />
             <Grid Grid.Column="1" ColumnDefinitions="*,Auto" IsVisible="{Binding !HasNotice}">
               <TextBlock Classes="document" Text="{Binding SyncText}" Foreground="{DynamicResource RsMuted}"
                          VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="Normal" Margin="0,0,8,0" />
@@ -57,9 +64,10 @@
           </Grid>
           <Button.Flyout>
             <Flyout Placement="Bottom">
-              <StackPanel Width="240" Spacing="4">
+              <StackPanel Width="240" Spacing="5">
+                <TextBlock Classes="label" Text="RENDER STATUS" />
                 <TextBlock Text="{Binding SyncText}" TextWrapping="Wrap" />
-                <TextBlock Classes="data" Text="{Binding SampleText}" TextWrapping="Wrap" />
+                <TextBlock Classes="data" Foreground="{DynamicResource RsMuted}" Text="{Binding SampleText}" TextWrapping="Wrap" />
                 <StackPanel Spacing="4" IsVisible="{Binding HasNotice}">
                   <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" />
                   <Button Content="Dismiss" Click="DismissNotice" IsVisible="{Binding !IsExporting}" />
@@ -70,10 +78,11 @@
         </Button>
 
         <StackPanel Grid.Column="3" Orientation="Horizontal">
+          <Border Classes="divider" />
           <ToggleButton x:Name="PanelToggle" Classes="tool" IsChecked="{Binding IsLookOpen}"
                         AutomationProperties.Name="Look" ToolTip.Tip="Lighting, exposure and scene">
             <StackPanel Orientation="Horizontal" Spacing="5">
-              <Border Width="14" Height="10" Background="{Binding SelectedPresetItem.Swatch}" IsVisible="{Binding ShowPresets}" />
+              <Border CornerRadius="2" Width="14" Height="10" Background="{Binding SelectedPresetItem.Swatch}" IsVisible="{Binding ShowPresets}" />
               <PathIcon IsVisible="{Binding !ShowPresets}" Data="M8,0 H10 V3 H8 Z M8,15 H10 V18 H8 Z M0,8 H3 V10 H0 Z M15,8 H18 V10 H15 Z M2,3 L3,2 5,4 4,5 Z M13,14 L14,13 16,15 15,16 Z M13,4 L15,2 16,3 14,5 Z M2,15 L4,13 5,14 3,16 Z M4,9 A5,5 0 1 0 14,9 A5,5 0 1 0 4,9 Z M6,9 A3,3 0 1 0 12,9 A3,3 0 1 0 6,9 Z" />
               <TextBlock Classes="strong" Text="Look" />
             </StackPanel>
@@ -92,6 +101,7 @@
               <TextBlock Classes="strong wide" Text="Advanced" />
             </StackPanel>
           </ToggleButton>
+          <Border Classes="divider" />
           <ToggleButton x:Name="FollowRhinoButton" Classes="tool" IsVisible="{Binding !IsDemo}"
                         Content="{Binding SyncLabel}" IsChecked="{Binding FollowRhino}" IsEnabled="{Binding CanChangeSync}"
                         AutomationProperties.Name="Follow Rhino camera" ToolTip.Tip="Sync follows Rhino. Moving here switches to Free." />
@@ -102,6 +112,7 @@
               <PathIcon IsVisible="{Binding CameraLocked}" Data="M2,7 H4 V5 A5,5 0 1 1 14,5 V7 H16 V18 H2 Z M6,7 H12 V5 A3,3 0 1 0 6,5 Z M8,11 V14 H10 V11 Z" />
             </Panel>
           </ToggleButton>
+          <Border Classes="divider" />
           <Button x:Name="ThemeSwitch" Classes="tool square" Click="SwitchTheme">
             <PathIcon Data="M0,8 A8,8 0 1 0 16,8 A8,8 0 1 0 0,8 Z M8,1.5 V14.5 A6.5,6.5 0 0 0 8,1.5 Z" />
           </Button>
@@ -110,6 +121,7 @@
                   ToolTip.Tip="Focus view (F11). Esc to return.">
             <PathIcon Data="M0,0 H7 V2 H2 V7 H0 Z M11,0 H18 V7 H16 V2 H11 Z M0,11 H2 V16 H7 V18 H0 Z M16,11 H18 V18 H11 V16 H16 Z" />
           </Button>
+          <Border Classes="divider" />
           <Button Classes="tool" Content="Cancel export" IsVisible="{Binding IsExporting}"
                   Command="{Binding ExportCancelCommand}" />
           <Button x:Name="ExportButton" Classes="tool" IsEnabled="{Binding CanUseFrame}" IsVisible="{Binding !IsExporting}"
@@ -120,12 +132,13 @@
             </StackPanel>
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedRight">
-                <StackPanel Spacing="3" Width="168">
+                <StackPanel Spacing="6" Width="178">
+                  <TextBlock Classes="label" Text="EXPORT" />
                   <CheckBox Content="OpenEXR with passes" IsChecked="{Binding ExportExr}"
                             ToolTip.Tip="Linear and display colour, depth, normals, object ID, albedo and AO. Uncompressed." />
                   <ComboBox ItemsSource="{Binding ExportSizes}" AutomationProperties.Name="Export resolution" SelectedItem="{Binding SelectedExportSize}"
                             ToolTip.Tip="Resolution. Preserves the view’s aspect ratio." />
-                  <Button Content="{Binding ExportLabel}" Command="{Binding ExportCommand}" Margin="0,3,0,0" />
+                  <Button Classes="action" Content="{Binding ExportLabel}" Command="{Binding ExportCommand}" Margin="0,3,0,0" />
                 </StackPanel>
               </Flyout>
             </Button.Flyout>
@@ -149,6 +162,22 @@
 
       <!-- Siblings of the viewport so clicks on tools never start a drag. -->
       <Panel x:Name="NavigationTools" IsVisible="False">
+        <!-- Fade into the image beyond the tools. The scrim never captures drags. -->
+        <Border Width="460" Height="80" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
+          <Border.Background>
+            <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+              <GradientStop Offset="0" Color="#AA131F29" />
+              <GradientStop Offset="0.32" Color="#98131F29" />
+              <GradientStop Offset="1" Color="#00131F29" />
+            </LinearGradientBrush>
+          </Border.Background>
+          <Border.OpacityMask>
+            <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+              <GradientStop Offset="0.60" Color="Black" />
+              <GradientStop Offset="1" Color="Transparent" />
+            </LinearGradientBrush>
+          </Border.OpacityMask>
+        </Border>
         <Border Classes="hud" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8">
           <StackPanel Orientation="Horizontal">
             <Button x:Name="ProjectionButton" Classes="tool" IsEnabled="{Binding CanChangeSync}"
@@ -162,9 +191,16 @@
                   <StackPanel Width="160">
                     <TextBlock Classes="label" Text="PROJECTION" Margin="6,0,0,3"
                                ToolTip.Tip="Changing projection switches to Free. Sync restores the current Rhino view." />
-                    <Button Classes="menu" Content="Perspective" Click="ChooseProjection" Tag="Perspective" />
-                    <Button Classes="menu" Content="Two-point perspective" Click="ChooseProjection" Tag="TwoPoint" />
-                    <Button Classes="menu" Content="Parallel" Click="ChooseProjection" Tag="Parallel" />
+                    <Button Classes="menu" Content="Perspective" Click="ChooseProjection" Tag="Perspective">
+                      <Classes.current>
+                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                          <Binding Path="IsPerspective" />
+                          <Binding Path="!IsTwoPoint" />
+                        </MultiBinding>
+                      </Classes.current>
+                    </Button>
+                    <Button Classes="menu" Content="Two-point perspective" Click="ChooseProjection" Tag="TwoPoint" Classes.current="{Binding IsTwoPoint}" />
+                    <Button Classes="menu" Content="Parallel" Click="ChooseProjection" Tag="Parallel" Classes.current="{Binding !IsPerspective}" />
                     <StackPanel IsVisible="{Binding IsLive}">
                       <Button Classes="menu" Content="Match Rhino view" Click="MatchRhinoView"
                               IsVisible="{Binding !FollowRhino}" ToolTip.Tip="Copy the current view and stay in Free" />
@@ -183,13 +219,15 @@
                 </Flyout>
               </Button.Flyout>
             </Button>
-            <ListBox x:Name="DragTools" Classes="modes" Width="126" IsEnabled="{Binding CanChangeSync}"
+            <Border Classes="divider" Background="#60FFFFFF" />
+            <ListBox x:Name="DragTools" Classes="modes" Width="132" IsEnabled="{Binding CanChangeSync}"
                      AutomationProperties.Name="Left drag" SelectedIndex="0" ScrollViewer.VerticalScrollBarVisibility="Disabled">
               <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ListBox.ItemsPanel>
               <ListBoxItem Content="Orbit" ToolTip.Tip="Drag to orbit the target" />
               <ListBoxItem Content="Pan" ToolTip.Tip="Drag to pan (also middle or Shift + drag)" />
               <ListBoxItem Content="Look" ToolTip.Tip="Turn in place. WASD to move." />
             </ListBox>
+            <Border Classes="divider" Background="#60FFFFFF" />
             <Button x:Name="FitButton" Classes="tool square" Click="FitScene" IsEnabled="{Binding CanChangeSync}"
                     AutomationProperties.Name="Zoom extents" ToolTip.Tip="Zoom extents (F)">
               <PathIcon Data="M0,0 H6 V1.6 H1.6 V6 H0 Z M12,0 H18 V6 H16.4 V1.6 H12 Z M0,12 H1.6 V16.4 H6 V18 H0 Z M16.4,12 H18 V18 H12 V16.4 H16.4 Z M5,5 H13 V13 H5 Z" />
@@ -222,7 +260,8 @@
       </Panel>
 
       <Panel x:Name="DrawerHost" HorizontalAlignment="Right">
-        <Border x:Name="Inspector" Classes="sheet" Width="232" BorderThickness="1,0,0,0" IsVisible="{Binding IsPanelOpen}">
+        <Border x:Name="Inspector" Classes="sheet" Width="240" Margin="8" VerticalAlignment="Top"
+                CornerRadius="5" Padding="0,2,0,4" BoxShadow="0 2 9 0 #400B151E" IsVisible="{Binding IsPanelOpen}">
           <Panel>
             <ScrollViewer x:Name="LookPanel" IsVisible="{Binding IsLookOpen}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <StackPanel>
@@ -241,8 +280,8 @@
                              SelectedItem="{Binding SelectedPresetItem}" IsVisible="{Binding ShowPresets}">
                       <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="vm:PresetItem">
-                          <Grid ColumnDefinitions="18,*" ToolTip.Tip="{Binding Name}">
-                            <Border Height="10" Background="{Binding Swatch}" />
+                          <Grid ColumnDefinitions="23,*" ToolTip.Tip="{Binding Name}">
+                            <Border Height="12" CornerRadius="2" Background="{Binding Swatch}" />
                             <TextBlock Grid.Column="1" Margin="6,0,0,0" Text="{Binding Name}" VerticalAlignment="Center" />
                           </Grid>
                         </DataTemplate>
@@ -280,7 +319,7 @@
                   <CheckBox Content="Walk at fixed height" IsChecked="{Binding WalkMode}" />
                 </StackPanel>
                 <TextBlock Classes="section" Text="SCENE" />
-                <StackPanel Classes="rows">
+                <StackPanel Classes="rows" Orientation="Horizontal" Spacing="12">
                   <CheckBox Content="Shadows" IsChecked="{Binding Shadows}" />
                   <CheckBox Content="Transparent sky" IsChecked="{Binding TransparentBackground}"
                             ToolTip.Tip="Remove the sky behind the model. Ground geometry stays visible." />

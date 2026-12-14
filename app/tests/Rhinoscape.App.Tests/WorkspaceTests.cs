@@ -358,7 +358,18 @@ public class WorkspaceTests
             Layout();
             Click((Control)modes.ContainerFromIndex(1)!);
             Assert.Equal(ViewMode.Line, vm.SelectedMode);
-            window.FindControl<Slider>("ExposureSlider")!.Focus();
+            var exposure = window.FindControl<Slider>("ExposureSlider")!;
+            // A thin rail still has a full-height pointer target over the label.
+            var start = exposure.TranslatePoint(new Point(exposure.Bounds.Width / 2, 7), window)!.Value;
+            var end = start + new Vector(36, 0);
+            window.MouseMove(start);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end);
+            window.MouseUp(end, MouseButton.Left);
+            Layout();
+            Assert.True(vm.ExposureEv > 0);
+            vm.ExposureEv = 0;
+            exposure.Focus();
             window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
             window.KeyReleaseQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
             Assert.True(vm.ExposureEv > 0);

@@ -101,6 +101,7 @@ public partial class MainWindow : Window
         // the remaining space when a drawer opens or the toolbar is hidden.
         var size = Workspace.Bounds;
         if (size.Width <= 0 || size.Height <= Toolbar.Height) return;
+        Classes.Set("short", size.Height < 500);
         Classes.Set("shortStats", size.Width < 1190);
         Classes.Set("compact", size.Width < 1010);
         Classes.Set("narrow", size.Width < 860);

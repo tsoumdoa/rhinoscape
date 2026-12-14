@@ -11,14 +11,14 @@
       <ComboBox AutomationProperties.Name="Material category" ItemsSource="{Binding Categories}" SelectedItem="{Binding SelectedCategory}"
                 IsVisible="{Binding IsAvailable}" ToolTip.Tip="Filter by category" />
       <ListBox x:Name="Swatches" AutomationProperties.Name="Material swatches" Classes="swatches" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedMaterial}"
-               IsVisible="{Binding IsAvailable}" MaxHeight="300">
+               IsVisible="{Binding IsAvailable}" MaxHeight="276">
         <ListBox.ItemsPanel>
           <ItemsPanelTemplate><UniformGrid Columns="3" /></ItemsPanelTemplate>
         </ListBox.ItemsPanel>
         <ListBox.ItemTemplate>
           <DataTemplate x:DataType="vm:MaterialItem">
             <StackPanel Spacing="1" ToolTip.Tip="{Binding ToolTip}" Background="Transparent">
-              <Border Height="44" ClipToBounds="True" Background="{Binding Fallback}">
+              <Border Height="48" CornerRadius="2" ClipToBounds="True" Background="{Binding Fallback}">
                 <Image Source="{Binding Swatch}" Stretch="UniformToFill" />
               </Border>
               <TextBlock Text="{Binding Name}" FontSize="11" TextTrimming="CharacterEllipsis" />
@@ -26,9 +26,9 @@
           </DataTemplate>
         </ListBox.ItemTemplate>
       </ListBox>
-      <TextBlock Text="{Binding SelectedDetails}" TextWrapping="Wrap" Margin="0,2,0,0" IsVisible="{Binding IsAvailable}" />
+      <TextBlock Classes="strong" Text="{Binding SelectedDetails}" TextWrapping="Wrap" Margin="0,2,0,0" IsVisible="{Binding IsAvailable}" />
       <TextBlock Classes="hint" Text="{Binding SelectedSource}" IsVisible="{Binding IsAvailable}" />
-      <Button Content="{Binding SelectionButtonText}" Command="{Binding ApplyToSelectionCommand}" Margin="0,2,0,0"
+      <Button Classes="action" Content="{Binding SelectionButtonText}" Command="{Binding ApplyToSelectionCommand}" Margin="0,2,0,0"
               IsVisible="{Binding IsAvailable}"
               ToolTip.Tip="Assign the material to the objects selected in Rhino (undo in Rhino)" />
     </StackPanel>
@@ -53,9 +53,9 @@
           </DataTemplate>
         </ListBox.ItemTemplate>
       </ListBox>
-      <TextBlock x:Name="SelectedLayerPath" AutomationProperties.LiveSetting="Polite" Text="{Binding SelectedLayer.FullPath}" TextWrapping="Wrap" Classes="data"
+      <TextBlock x:Name="SelectedLayerPath" AutomationProperties.LiveSetting="Polite" Text="{Binding SelectedLayer.FullPath}" TextWrapping="Wrap" Classes="data" Foreground="{DynamicResource RsMuted}"
                  IsVisible="{Binding SelectedLayer, Converter={x:Static ObjectConverters.IsNotNull}}" />
-      <Button Content="Apply to layer" Margin="0,2,0,0" Command="{Binding ApplyToLayerCommand}" IsVisible="{Binding IsAvailable}"
+      <Button Classes="action" Content="Apply to layer" Margin="0,2,0,0" Command="{Binding ApplyToLayerCommand}" IsVisible="{Binding IsAvailable}"
               ToolTip.Tip="Set the layer's material; objects using their layer's material follow it" />
       <TextBlock Classes="hint" Text="{Binding Hint}" Margin="0,2,0,0" IsVisible="{Binding IsAvailable}" />
       <TextBlock Text="{Binding Status}" TextWrapping="Wrap"
