@@ -1115,8 +1115,12 @@ void ao_overlay(const SceneSnapshot& scene, const FrameBuffers& f, float distanc
             const auto m = scene.materials.find(inst.material_id);
             // Glass, translucent paper (shoji, frosted panels), cut-outs and
             // lamps: they are lit from behind or glow, and AO only greys them.
+            // A texture can drive transmission or alpha where the scalar says opaque.
             if (m != scene.materials.end() &&
-                (m->second.transmission > 0.1f || m->second.alpha < 0.9f || m->second.emission_strength > 0.f))
+                (m->second.transmission > 0.1f || m->second.alpha < 0.9f || m->second.emission_strength > 0.f ||
+                 std::any_of(m->second.textures.begin(), m->second.textures.end(), [](const Texture& t) {
+                     return t.slot == RS_TEX_TRANSMISSION || t.slot == RS_TEX_ALPHA;
+                 })))
                 see_through = true;
             if (see_through) glass.insert(inst.object_index);
         }
@@ -1134,7 +1138,8 @@ void ao_overlay(const SceneSnapshot& scene, const FrameBuffers& f, float distanc
             bool ok = std::isfinite(d) && d > 0.f;
             if (ok && has_oid) {
                 const float id = f.object_id[i];
-                ok = id >= 0.f && !glass.count(uint32_t(id));
+                // The pass stores ids as floats: the largest ids round up past uint32_t.
+                ok = id >= 0.f && !(id < 4294967296.f && glass.count(uint32_t(id)));
             }
             valid[i] = ok;
             const float a = f.ao[i];
@@ -1205,7 +1210,9 @@ void ao_overlay(const SceneSnapshot& scene, const FrameBuffers& f, float distanc
                     dst[i] = 1.f, cdst[i] = 0.f;
                     continue;
                 }
-                const int r = std::clamp(int(0.45f * distance / foot[i]), 1, rmax);
+                // Clamp as a float: a huge distance over a tiny footprint does not fit an int.
+                const float rf = 0.45f * distance / foot[i];
+                const int r = rf >= 1.f ? int(std::min(rf, float(rmax))) : 1; // NaN and <= 0 give 1
                 const float* g = &gauss[size_t(r) * (rmax + 1)];
                 const float* ni = &nrm[i * 3];
                 float sum = 0.f, wsum = 0.f, wall = 0.f;

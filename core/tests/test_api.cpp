@@ -480,3 +480,46 @@ TEST_CASE("capacity-checked reads refuse frames that do not fit") {
     CHECK(ch == 1);
     rs_session_destroy(s);
 }
+
+TEST_CASE("a struct_size that ends inside an appended field does not read half of it") {
+    rs_session* s = make_session();
+    REQUIRE(s);
+
+    // Render settings: every byte of the 0.7 tail is 0xFF, which no field accepts.
+    auto rset = settings(16, 16, RS_MODE_TOON, 1);
+    std::memset(reinterpret_cast<unsigned char*>(&rset) + offsetof(rs_render_settings, surface), 0xFF,
+                sizeof rset - offsetof(rs_render_settings, surface));
+    rset.struct_size = sizeof rset;
+    CHECK(rs_render_start(s, &rset) == RS_ERR_INVALID_ARG); // whole fields are read and refused
+    rset.struct_size = uint32_t(offsetof(rs_render_settings, surface)); // the 0.6 struct
+    CHECK(rs_render_start(s, &rset) == RS_OK);
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+    for (size_t cut : {offsetof(rs_render_settings, surface) + 1, offsetof(rs_render_settings, surface) + 3}) {
+        CAPTURE(cut);
+        rset.struct_size = uint32_t(cut); // ends inside `surface`: taken as the 0.6 struct
+        CHECK(rs_render_start(s, &rset) == RS_OK);
+        CHECK(s->settings.surface == RS_SURFACE_MATERIAL);
+        CHECK(s->settings.toon_bands == 3);
+        REQUIRE(rs_render_cancel(s) == RS_OK);
+    }
+    // A whole field followed by half of the next: the whole one counts, the half does not.
+    rset.surface = RS_SURFACE_CLAY;
+    rset.struct_size = uint32_t(offsetof(rs_render_settings, clay_color) + 5);
+    CHECK(rs_render_start(s, &rset) == RS_OK);
+    CHECK(s->settings.surface == RS_SURFACE_CLAY);
+    CHECK(s->settings.clay_color[0] == 0.0f);
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+
+    // Look: a backdrop kind cut in half is not a backdrop.
+    rs_look_desc look = rs::default_look();
+    look.outline = 0.5f;
+    look.backdrop = RS_BACKDROP_GRADIENT;
+    look.struct_size = uint32_t(offsetof(rs_look_desc, backdrop) + 1);
+    CHECK(rs_look_set(s, &look) == RS_OK);
+    CHECK(s->look.outline == 0.5f);
+    CHECK(s->look.backdrop == RS_BACKDROP_NONE);
+    look.struct_size = sizeof look;
+    CHECK(rs_look_set(s, &look) == RS_OK);
+    CHECK(s->look.backdrop == RS_BACKDROP_GRADIENT);
+    rs_session_destroy(s);
+}

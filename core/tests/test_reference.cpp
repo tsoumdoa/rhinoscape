@@ -560,3 +560,39 @@ TEST_CASE("ground matte: the shadow fades before the plane ends and smoothing le
             }
         }
 }
+
+TEST_CASE("reference: glass and x-ray shells let a backdrop through on a transparent film") {
+    rs_session* s = make_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    REQUIRE(rs_instance_remove(s, 1) == RS_OK);
+    REQUIRE(rs_instance_remove(s, 2) == RS_OK); // only the pane: nothing but background behind it
+    MeshData pane;
+    pane.add_box(-0.6f, -2.02f, 0.6f, 0.9f, -2.0f, 1.8f);
+    auto pd = pane.desc();
+    rs_mesh_set(s, 4, &pd);
+    auto gm = material(0.2f, 0.4f, 0.9f, 0.05f, 0, 0.9f);
+    rs_material_set(s, 2, &gm);
+    auto pi = instance(4, 0, 0, 0, 2, 1, 4);
+    rs_instance_set(s, 4, &pi);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const auto through = box_px({0.15, -2.01, 1.2});
+    const size_t at = (size_t(through.second) * kW + size_t(through.first)) * 4 + 3;
+    for (rs_mode mode : {RS_MODE_PHOTO, RS_MODE_AO, RS_MODE_TOON, RS_MODE_XRAY}) {
+        CAPTURE(int(mode));
+        auto rset = settings(kW, kH, mode, 32);
+        rset.flags = RS_RENDER_TRANSPARENT;
+        const RefFrame f = ref_render(s, w, 1, rset);
+        REQUIRE(f.id[size_t(through.second) * kW + through.first] == 4.0f);
+        MESSAGE("alpha through the pane " << f.color[at]);
+        // Mostly clear, so a backdrop shows through. It used to be opaque, with the
+        // mode's own background painted inside the pane's outline.
+        CHECK(f.color[at] > 0.01f);
+        CHECK(f.color[at] < 0.7f);
+        rset.flags = 0;
+        CHECK(ref_render(s, w, 1, rset).color[at] == doctest::Approx(1.0));
+    }
+    rs_session_destroy(s);
+}

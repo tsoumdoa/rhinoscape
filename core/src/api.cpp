@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <new>
 #include <string>
 
@@ -26,6 +27,21 @@ rs_status fail(rs_status st, const std::string& msg) noexcept {
 rs_status fail(rs_status st, const char* msg) noexcept {
     set_error(msg);
     return st;
+}
+
+// How many bytes of a caller's struct to read. `struct_size` versions the
+// struct: a caller built against an older header passes a shorter one. Fields
+// appended in the current version start at `starts`; a size that ends inside
+// one of them is cut back to where that field starts, so half a field is never
+// read as a value. Sizes up to the first of `starts` (older versions, checked
+// by the caller) are taken as they are.
+size_t whole_fields(size_t struct_size, size_t full, std::initializer_list<size_t> starts) noexcept {
+    if (struct_size >= full) return full;
+    if (starts.size() == 0 || struct_size <= *starts.begin()) return struct_size;
+    size_t n = *starts.begin();
+    for (size_t start : starts) // ascending: the last field that starts at or before the end
+        if (start <= struct_size) n = start;
+    return n;
 }
 
 template <class Fn>
@@ -634,7 +650,11 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: unknown mode");
         // Trailing 0.7 fields: zero (the defaults) for callers whose struct ends earlier.
         rs_render_settings v{};
-        std::memcpy(&v, d, std::min<size_t>(d->struct_size, sizeof(rs_render_settings)));
+        std::memcpy(&v, d,
+                    whole_fields(d->struct_size, sizeof(rs_render_settings),
+                                 {offsetof(rs_render_settings, surface), offsetof(rs_render_settings, clay_color),
+                                  offsetof(rs_render_settings, ao_strength), offsetof(rs_render_settings, toon_bands),
+                                  offsetof(rs_render_settings, toon_light), offsetof(rs_render_settings, edge_radius)}));
         if (v.surface > RS_SURFACE_LAYER) return fail(RS_ERR_INVALID_ARG, "rs_render_start: unknown surface");
         if (v.toon_light > RS_TOON_LIGHT_CAMERA)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: unknown toon_light");
@@ -714,7 +734,10 @@ RS_API rs_status RS_CALL rs_look_set(rs_session* s, const rs_look_desc* d) {
         if (!d || d->struct_size < offsetof(rs_look_desc, haze))
             return fail(RS_ERR_INVALID_ARG, "rs_look_set: look is null or its struct_size is too small");
         rs_look_desc l{};
-        std::memcpy(&l, d, std::min<size_t>(d->struct_size, sizeof(rs_look_desc)));
+        std::memcpy(&l, d,
+                    whole_fields(d->struct_size, sizeof(rs_look_desc),
+                                 {offsetof(rs_look_desc, outline), offsetof(rs_look_desc, backdrop),
+                                  offsetof(rs_look_desc, backdrop_color), offsetof(rs_look_desc, backdrop_color2)}));
         if (l.view != RS_VIEW_AGX && l.view != RS_VIEW_STANDARD)
             return fail(RS_ERR_INVALID_ARG, "rs_look_set: unknown view transform");
         const float vals[] = {l.exposure_ev, l.white_balance_k, l.contrast, l.saturation, l.grain, l.vignette,

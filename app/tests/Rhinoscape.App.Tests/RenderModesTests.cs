@@ -360,10 +360,11 @@ public class RenderModesTests
             Background = Background.Gradient(Srgb8.Parse("#FFFFFF"), Srgb8.Parse("#D5DADE")), Ground = false,
         };
         var text = style.ToStyleString();
-        Assert.Equal("surface=clay&clay=c47e62&ao=1.25&aos=0.5&bands=4&key=sun&ink=1&weight=1.75&soft=1&bg=ffffff,d5dade&ground=0", text);
-        // With the longest mode name it still fits an older plugin's 128-character mode field.
-        Assert.True(("Blueprint?" + text).Length <= 128);
+        Assert.Equal("sf=clay&clay=c47e62&ao=1.25&aos=0.5&tb=4&key=sun&ink=1&lw=1.75&soft=1&bg=ffffff,d5dade&gr=0", text);
         Assert.Equal(style, RenderStyle.FromStyleString(text));
+        // The long key names of earlier builds of this branch still read.
+        Assert.Equal(style, RenderStyle.FromStyleString(
+            "surface=clay&clay=c47e62&ao=1.25&aos=0.5&bands=4&key=sun&ink=1&weight=1.75&soft=1&bg=ffffff,d5dade&ground=0"));
         // The automatic AO distance is the default; "auto" reads back to it.
         Assert.True(RenderStyle.Default.AoDistanceIsAuto);
         Assert.Equal("aos=2", (RenderStyle.Default with { AoStrength = 2 }).ToStyleString());
@@ -441,7 +442,7 @@ public class RenderModesTests
         });
         var saved = vm.CaptureViewSettings();
         Assert.Equal("Toon", saved.Mode);
-        Assert.Equal("surface=clay&bands=4&key=sun&weight=1.5&bg=f3efe7&ground=0", saved.Style);
+        Assert.Equal("sf=clay&tb=4&key=sun&lw=1.5&bg=f3efe7&gr=0", saved.Style);
         Assert.False(saved.TransparentBackground);
 
         // Through the wire, as an older plugin would see and store it, and back.

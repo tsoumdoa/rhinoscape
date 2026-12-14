@@ -87,10 +87,13 @@ public partial class MainViewModel
     /// <summary>The slider: the automatic distance while Auto is on; moving it fixes the distance.</summary>
     public double AoDistanceSlider
     {
-        get => AoDistanceAuto ? RenderStyle.AutoAoDistance(_host?.Extents) : AoDistance;
+        get => Math.Clamp(AoDistanceAuto ? RenderStyle.AutoAoDistance(_host?.Extents) : AoDistance,
+            MinAoDistanceSlider, MaxAoDistanceSlider);
         set
         {
-            if (AoDistanceAuto && Math.Abs(value - RenderStyle.AutoAoDistance(_host?.Extents)) < 1e-9) return;
+            // The slider echoing what it shows (the automatic distance, or a stored distance
+            // beyond its range pinned at the end) is not the user moving it.
+            if (Math.Abs(value - AoDistanceSlider) < 1e-9) return;
             AoDistance = value;
             AoDistanceAuto = false;
         }
@@ -99,7 +102,7 @@ public partial class MainViewModel
     {
         get
         {
-            double d = AoDistanceSlider;
+            double d = AoDistanceAuto ? RenderStyle.AutoAoDistance(_host?.Extents) : AoDistance;
             return d.ToString(d < 1 ? "0.00" : "0.0", CultureInfo.InvariantCulture) + " m";
         }
     }
@@ -216,7 +219,8 @@ public partial class MainViewModel
             Surface = style.Surface;
             ClayColor = style.ClayColor;
             AoDistanceAuto = style.AoDistanceIsAuto;
-            if (!style.AoDistanceIsAuto) AoDistance = Math.Clamp(style.AoDistance, MinAoDistanceSlider, MaxAoDistanceSlider);
+            // The stored range is wider than the slider's: a view saved with 12 m keeps 12 m.
+            if (!style.AoDistanceIsAuto) AoDistance = Math.Clamp(style.AoDistance, RenderStyle.MinAoDistance, RenderStyle.MaxAoDistance);
             StyleGround = style.Ground;
             AoStrength = Math.Clamp(style.AoStrength, RenderStyle.MinAoStrength, RenderStyle.MaxAoStrength);
             ToonBands = Math.Clamp(style.ToonBands, RenderStyle.MinToonBands, RenderStyle.MaxToonBands);

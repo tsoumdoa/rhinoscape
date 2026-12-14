@@ -74,13 +74,22 @@ inline V3 shoulder_direction(const Camera& c, double up = 0.45, double left = 0.
     return (fh * -0.45 + rh * -left + V3{0, 0, up}).unit();
 }
 
+// Whether the backends render this instance: visible itself and on a visible
+// layer. Geometry on a hidden layer must not move or shadow the key light.
+template <class Inst>
+inline bool is_rendered(const SceneSnapshot& s, const Inst& inst) {
+    if (!inst.visible) return false;
+    const auto layer = s.layers.find(inst.layer_id);
+    return layer == s.layers.end() || layer->second.visible;
+}
+
 // World bounds of the visible instances (false when there are none).
 inline bool scene_bounds(const SceneSnapshot& s, V3& lo, V3& hi) {
     bool any = false;
     lo = {INFINITY, INFINITY, INFINITY};
     hi = {-INFINITY, -INFINITY, -INFINITY};
     for (const auto& [id, inst] : s.instances) {
-        if (!inst.visible) continue;
+        if (!is_rendered(s, inst)) continue;
         auto it = s.meshes.find(inst.mesh_id);
         if (it == s.meshes.end() || !it->second) continue;
         const MeshBounds& b = it->second->local_bounds();
@@ -106,7 +115,7 @@ inline bool scene_bounds(const SceneSnapshot& s, V3& lo, V3& hi) {
 inline double clearance(const SceneSnapshot& s, V3 o, V3 d, double tmax) {
     double best = tmax;
     for (const auto& [id, inst] : s.instances) {
-        if (!inst.visible || !inst.cast_shadows) continue;
+        if (!is_rendered(s, inst) || !inst.cast_shadows) continue;
         auto it = s.meshes.find(inst.mesh_id);
         if (it == s.meshes.end() || !it->second) continue;
         const Mesh& mesh = *it->second;

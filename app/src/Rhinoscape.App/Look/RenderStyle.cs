@@ -213,12 +213,22 @@ public sealed record RenderStyle
             Surface = surface ? Surface : SurfaceKind.Material,
             // X-ray's default clay is its own cool glow (zero asks the core for it).
             ClayColor = surface && Surface == SurfaceKind.Clay && !(mode == ViewMode.XRay && ClayColor == Default.ClayColor)
-                ? ClayColor.ToLinear() : default,
+                ? ExplicitClay(ClayColor) : default,
             AoDistance = mode == ViewMode.Ao || aoOverlay ? (float)EffectiveAoDistance(extents) : 1f,
             AoStrength = mode == ViewMode.Ao || aoOverlay ? (float)Math.Clamp(AoStrength, MinAoStrength, MaxAoStrength) : 1f,
             ToonBands = mode == ViewMode.Toon ? (uint)Math.Clamp(ToonBands, MinToonBands, MaxToonBands) : 3u,
             KeyLight = mode.UsesKeyLight() ? KeyLight : KeyLight.Sun,
         };
+    }
+
+    /// <summary>
+    /// The clay colour as the core takes it. All zero asks the core for the mode's default clay,
+    /// so a chosen black is sent as the darkest grey that is not zero.
+    /// </summary>
+    internal static Rgb ExplicitClay(Srgb8 clay)
+    {
+        var c = clay.ToLinear();
+        return c.R == 0 && c.G == 0 && c.B == 0 ? new Rgb(1e-4f, 1e-4f, 1e-4f) : c;
     }
 
     /// <summary>
@@ -271,17 +281,18 @@ public sealed record RenderStyle
         var b = new StringBuilder();
         void Add(string key, string value) => b.Append(b.Length > 0 ? "&" : "").Append(key).Append('=').Append(value);
         static string N(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
-        if (Surface != d.Surface) Add("surface", Surface.ToString().ToLowerInvariant());
+        // Keys are short on purpose: an older plugin stores at most 128 characters of mode text.
+        if (Surface != d.Surface) Add("sf", Surface.ToString().ToLowerInvariant());
         if (ClayColor != d.ClayColor) Add("clay", ClayColor.Hex);
         if (AoDistance != d.AoDistance) Add("ao", AoDistanceIsAuto ? "auto" : N(AoDistance));
         if (AoStrength != d.AoStrength) Add("aos", N(AoStrength));
-        if (ToonBands != d.ToonBands) Add("bands", ToonBands.ToString(CultureInfo.InvariantCulture));
+        if (ToonBands != d.ToonBands) Add("tb", ToonBands.ToString(CultureInfo.InvariantCulture));
         if (KeyLight != d.KeyLight) Add("key", KeyLight.ToString().ToLowerInvariant());
         if (InkOutlines) Add("ink", "1");
-        if (LineWeight != d.LineWeight) Add("weight", N(LineWeight));
+        if (LineWeight != d.LineWeight) Add("lw", N(LineWeight));
         if (SoftEdges) Add("soft", "1");
         if (Background != d.Background) Add("bg", Background.Id);
-        if (Ground != d.Ground) Add("ground", Ground ? "1" : "0");
+        if (Ground != d.Ground) Add("gr", Ground ? "1" : "0");
         if (AoOverlay) Add("aoo", "1");
         return b.ToString();
     }
@@ -302,7 +313,7 @@ public sealed record RenderStyle
             bool ok = true;
             switch (key)
             {
-                case "surface": ok = TryEnum(value, out SurfaceKind surface); if (ok) s = s with { Surface = surface }; break;
+                case "sf" or "surface": ok = TryEnum(value, out SurfaceKind surface); if (ok) s = s with { Surface = surface }; break;
                 case "clay": ok = Srgb8.TryParse(value, out var clay); if (ok) s = s with { ClayColor = clay }; break;
                 case "ao":
                     if (value == "auto") { s = s with { AoDistance = 0 }; break; }
@@ -310,12 +321,12 @@ public sealed record RenderStyle
                     if (ok) s = s with { AoDistance = ao };
                     break;
                 case "aos": ok = TryNumber(value, MinAoStrength, MaxAoStrength, out var aos); if (ok) s = s with { AoStrength = aos }; break;
-                case "bands": ok = TryNumber(value, MinToonBands, MaxToonBands, out var bands); if (ok) s = s with { ToonBands = (int)Math.Round(bands) }; break;
+                case "tb" or "bands": ok = TryNumber(value, MinToonBands, MaxToonBands, out var bands); if (ok) s = s with { ToonBands = (int)Math.Round(bands) }; break;
                 case "key": ok = TryEnum(value, out KeyLight light); if (ok) s = s with { KeyLight = light }; break;
                 case "ink": ok = value is "0" or "1"; if (ok) s = s with { InkOutlines = value == "1" }; break;
-                case "weight": ok = TryNumber(value, MinLineWeight, MaxLineWeight, out var weight); if (ok) s = s with { LineWeight = weight }; break;
+                case "lw" or "weight": ok = TryNumber(value, MinLineWeight, MaxLineWeight, out var weight); if (ok) s = s with { LineWeight = weight }; break;
                 case "soft": ok = value is "0" or "1"; if (ok) s = s with { SoftEdges = value == "1" }; break;
-                case "ground": ok = value is "0" or "1"; if (ok) s = s with { Ground = value == "1" }; break;
+                case "gr" or "ground": ok = value is "0" or "1"; if (ok) s = s with { Ground = value == "1" }; break;
                 case "bg": ok = Background.TryParse(value, out var background); if (ok) s = s with { Background = background }; break;
                 case "aoo": ok = value is "0" or "1"; if (ok) s = s with { AoOverlay = value == "1" }; break;
             }

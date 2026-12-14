@@ -359,6 +359,9 @@ struct PixelSample {
     Vec3 color, albedo, normal;
     float depth = kInf, ao = 1, id = -1;
     float matte = 0; // transparent film: the ground's shadow opacity (ground_matte.h)
+    // Transparent film: coverage of a camera ray that left the scene through
+    // see-through surfaces (glass, cut-outs, x-ray shells); -1 = not such a ray.
+    float alpha = -1;
 };
 
 Vec3 random_unit(Rng& rng) {
@@ -515,6 +518,7 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
         PixelSample out;
         Vec3 T{1, 1, 1};
         bool last_specular = true;
+        bool camera_ray = true; // still the camera ray: only passed straight through surfaces
         for (int depth = 0; depth < max_depth; ++depth) {
             Hit hit;
             const bool hit_scene = world.intersect(ray.o, ray.d, ray.tmin, ray.tmax, hit);
@@ -583,6 +587,13 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
             }
             if (!hit_scene) {
                 if (depth == 0 && st.transparent) break;
+                if (camera_ray && st.transparent) {
+                    // Through glass, a cut-out or x-ray shells and out of the scene:
+                    // no background here either, and only what those surfaces hold
+                    // back counts as coverage, so a backdrop shows through them.
+                    out.alpha = std::clamp(1.0f - max_comp(T), 0.0f, 1.0f);
+                    break;
+                }
                 Vec3 bg = line_like ? Vec3{1, 1, 1} : stylised ? bg_colour : world.sky(ray.d, last_specular);
                 Vec3 c = T * bg;
                 out.color += depth > 0 ? clamp_contrib(c, 32.0f) : c;
@@ -685,6 +696,7 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
                     T *= lerp(Vec3{1, 1, 1}, m.base, m.metallic);
                     ray = {p_out, dir, 0.0f, kInf};
                     last_specular = a < 0.02f;
+                    camera_ray = false;
                     continue;
                 }
             }
@@ -695,6 +707,7 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
             T *= albedo;
             ray = {p_out, dir, 0.0f, kInf};
             last_specular = false;
+            camera_ray = false;
             if (max_comp(T) < 1e-3f) break;
         }
         return out;
@@ -721,7 +734,7 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
             for (uint32_t x = x0; x < x1; ++x) {
                 const size_t i = size_t(y) * W + x;
                 const PixelSample s = trace(x, y, sample);
-                if (st.transparent) coverage[i] += s.id >= 0 ? 1.0f : s.matte;
+                if (st.transparent) coverage[i] += s.alpha >= 0 ? s.alpha : s.id >= 0 ? 1.0f : s.matte;
                 float* a = &acc[i * 4];
                 a[0] += s.color.x, a[1] += s.color.y, a[2] += s.color.z, a[3] += s.ao;
                 float* b = &acc_aux[i * 6];
