@@ -36,6 +36,13 @@ public sealed class RenderController : IRenderHost, IDisposable
     private volatile bool _hasScene;
     private EnvironmentData? _environment;
     private double? _aspect;
+    // The frame shape each picture was rendered for: the render in progress,
+    // the path-traced bitmap, and whichever bitmap was published last.
+    private double? _startedAspect, _frontAspect, _shownAspect;
+    // Frames the render thread delivered, as opposed to a look change re-applied
+    // to the retained picture, and that count when the current render started.
+    private long _renderFrames, _framesAtStart;
+    private int _lookThread;
     private CameraData? _pendingCamera;
     private readonly NavigationCache _navigation;
     private readonly ShadedPreview _shading = new();
@@ -239,6 +246,23 @@ public sealed class RenderController : IRenderHost, IDisposable
     public Bounds3? Extents => _navigation.Current.Extents;
     public Bounds3? Pick(double x, double y) => Camera is { } c ? _navigation.Current.Pick(c, x, y) : null;
     public double Aspect => _aspect ?? (_viewport.Height > 0 ? _viewport.Width / _viewport.Height : 1);
+    /// <summary>The frame shape of the picture on screen. Rhino's newer shape
+    /// applies once a picture rendered for it is shown.</summary>
+    public double? FrameAspect => _shownAspect;
+
+    // The core renders whole pixels, so the frame must fit the raster's shape,
+    // not the pane's: at a low preview scale the two differ by a visible row.
+    private static double Overscan(double? aspect, uint width, uint height) =>
+        ViewCamera.Overscan(aspect, (double)width / height);
+
+    // Called under the scene lock. The preview fills its pane, so widen the core
+    // camera until Rhino's frame fits. A scale of 1 renders that frame alone.
+    private void SetOverscan(double scale)
+    {
+        if (!_sink.SetOverscan(scale)) return;
+        PauseRender();
+        _sink.Commit(_remote is null ? Volatile.Read(ref _revision) + 1 : Volatile.Read(ref _revision));
+    }
     public CameraData? Camera => _pendingCamera ?? _remote?.AppliedCamera ?? _demoCamera;
 
     public void SetLocalCamera(CameraData camera)
@@ -268,6 +292,9 @@ public sealed class RenderController : IRenderHost, IDisposable
     private void OnFrameAvailable(rs_frame_info _)
     {
         if (_disposed) return;
+        // A look change calls back on the thread that set it, with the picture the
+        // core already had. Only the render thread brings a new one.
+        if (Environment.CurrentManagedThreadId != Volatile.Read(ref _lookThread)) Interlocked.Increment(ref _renderFrames);
         if (Interlocked.Exchange(ref _framePosted, 1) == 0)
             Dispatcher.UIThread.Post(OnFrameReady, DispatcherPriority.Render);
     }
@@ -334,7 +361,9 @@ public sealed class RenderController : IRenderHost, IDisposable
         }
         if (_pendingLook is { } look)
         {
-            _session.SetLook(look.ToNative()); // fires the frame callback (API 0.2), so the pump re-reads
+            Volatile.Write(ref _lookThread, Environment.CurrentManagedThreadId);
+            try { _session.SetLook(look.ToNative()); } // fires the frame callback (API 0.2), so the pump re-reads
+            finally { Volatile.Write(ref _lookThread, 0); }
             _pendingLook = null;
         }
         if (restart && _restartPending && _hasScene && _viewport.Width >= 1 && _viewport.Height >= 1
@@ -346,7 +375,9 @@ public sealed class RenderController : IRenderHost, IDisposable
                 if (version != _motionVersion) return;
                 _restartPending = false;
                 var viewport = BenchmarkViewport ?? _viewport;
-                var (w, h) = RenderSize(viewport.Width, viewport.Height, _options.ResolutionScale, _aspect);
+                var (w, h) = RenderSize(viewport.Width, viewport.Height, _options.ResolutionScale);
+                _startedAspect = _aspect;
+                SetOverscan(Overscan(_aspect, w, h));
                 long before = Start(w, h, _options.MaxSamples, RenderFlags.Preview);
                 // Local poses reuse Rhino's revision. Drain the prior pose even in that case.
                 Interlocked.Exchange(ref _lastCounter, before);
@@ -408,19 +439,29 @@ public sealed class RenderController : IRenderHost, IDisposable
         finally { Monitor.Exit(_sceneLock); }
     }
 
-    /// <summary>
-    /// Render size for a view: logical size x scale, or, when Rhino's viewport
-    /// aspect is known, the largest rectangle of that aspect inside it (the view
-    /// letterboxes it, so framing matches Rhino).
-    /// </summary>
-    public static (uint W, uint H) RenderSize(double viewWidth, double viewHeight, double scale, double? aspect)
+    /// <summary>The preview always fills its pane: logical size x scale.</summary>
+    public static (uint W, uint H) RenderSize(double viewWidth, double viewHeight, double scale) =>
+        ((uint)Math.Max(16, Math.Round(viewWidth * scale)), (uint)Math.Max(16, Math.Round(viewHeight * scale)));
+
+    /// <summary>The largest centred rectangle of the given shape inside a pane.</summary>
+    public static Rect FrameIn(Size pane, double? aspect)
     {
-        double w = viewWidth, h = viewHeight;
-        if (aspect is > 0 and var a)
+        double w = pane.Width, h = pane.Height;
+        if (aspect is > 0 and var a && w > 0 && h > 0)
         {
             if (w / h > a) w = h * a; else h = w / a;
         }
-        return ((uint)Math.Max(16, Math.Round(w * scale)), (uint)Math.Max(16, Math.Round(h * scale)));
+        return new Rect((pane.Width - w) / 2, (pane.Height - h) / 2, w, h);
+    }
+
+    /// <summary>The camera's frame as displayed: the bitmap is fitted to the pane,
+    /// and the frame sits inside the bitmap. Until a resized pane has a new
+    /// render, the old bitmap is letterboxed and its frame moves with it.</summary>
+    public static Rect FrameIn(Size pane, Size? image, double? aspect)
+    {
+        var shown = image is { Width: > 0, Height: > 0 } i ? FrameIn(pane, i.Width / i.Height) : new Rect(pane);
+        var frame = FrameIn(shown.Size, aspect);
+        return new Rect(shown.X + frame.X, shown.Y + frame.Y, frame.Width, frame.Height);
     }
 
     // Never queue a backlog of mouse positions. Render the latest pose once
@@ -431,7 +472,9 @@ public sealed class RenderController : IRenderHost, IDisposable
             _viewport.Width < 1 || _viewport.Height < 1 || _remote is { NeedsSnapshot: true }) return;
         var scene = _navigation.Current;
         var viewport = BenchmarkViewport ?? _viewport;
-        var (w, h) = RenderSize(viewport.Width, viewport.Height, 1, _aspect);
+        var (w, h) = RenderSize(viewport.Width, viewport.Height, 1);
+        var aspect = _aspect;
+        camera = ViewCamera.Widen(camera, Overscan(aspect, w, h));
         var snapshot = Interlocked.Read(ref _snapshot);
         _drawingVersion = version;
         _drawing = true;
@@ -451,6 +494,7 @@ public sealed class RenderController : IRenderHost, IDisposable
                 for (int y = 0; y < h; y++)
                     System.Runtime.InteropServices.Marshal.Copy(pixels, y * (int)w, fb.Address + y * fb.RowBytes, (int)w);
             (_shadedFront, _shadedBack) = (_shadedBack, _shadedFront);
+            _shownAspect = aspect;
             FrameUpdated?.Invoke(_shadedFront, new rs_frame_info { width = w, height = h, scene_revision = Revision });
         }
         catch (Exception ex) { if (!_disposed) Error?.Invoke("Shaded preview unavailable. " + ex.Message); }
@@ -469,6 +513,7 @@ public sealed class RenderController : IRenderHost, IDisposable
         s.flags = _options.Flags | extraFlags;
         PauseRender();
         long before = _session.FrameCounter;
+        _framesAtStart = Interlocked.Read(ref _renderFrames);
         _session.StartRender(s);
         _renderPaused = false;
         _info = _session.GetInfo();
@@ -481,6 +526,9 @@ public sealed class RenderController : IRenderHost, IDisposable
         long snapshot = Interlocked.Read(ref _snapshot);
         long counter = _session.FrameCounter;
         if (counter == Interlocked.Read(ref _lastCounter)) return;
+        // The core keeps the previous render's picture across a restart, and a look
+        // change republishes it. Wait for the current render's own first frame.
+        if (Interlocked.Read(ref _renderFrames) == _framesAtStart) return;
         for (int attempt = 0; attempt < 4; attempt++)
         {
             if (!_session.TryQueryDisplaySize(out uint w, out uint h)) return;
@@ -511,6 +559,7 @@ public sealed class RenderController : IRenderHost, IDisposable
             }
             finally { Monitor.Exit(_sceneLock); }
             (_front, _back) = (_back, _front);
+            _frontAspect = _shownAspect = _startedAspect;
             _displayedSnapshot = snapshot;
             _displayedVersion = _startedVersion;
             FrameUpdated?.Invoke(_front!, info);
@@ -540,13 +589,17 @@ public sealed class RenderController : IRenderHost, IDisposable
                 if (_front is null || _displayedVersion != Interlocked.Read(ref _motionVersion) ||
                     _displayedSnapshot != Interlocked.Read(ref _snapshot) || _remote is { NeedsSnapshot: true })
                     throw new InvalidOperationException("Waiting for a fresh preview.");
-                var pixels = _front.PixelSize;
-                int row = pixels.Width * 4;
-                var copy = new byte[row * pixels.Height];
+                // The pane can show more than the camera's frame. Save the frame alone,
+                // in the shape this picture was rendered for.
+                var frame = FrameIn(_front.PixelSize.ToSize(1), _frontAspect);
+                int left = (int)Math.Round(frame.X), top = (int)Math.Round(frame.Y);
+                int width = Math.Max(1, (int)Math.Round(frame.Width)), height = Math.Max(1, (int)Math.Round(frame.Height));
+                int row = width * 4;
+                var copy = new byte[row * height];
                 using (var fb = _front.Lock())
-                    for (int y = 0; y < pixels.Height; y++)
-                        System.Runtime.InteropServices.Marshal.Copy(fb.Address + y * fb.RowBytes, copy, y * row, row);
-                await Task.Run(() => PngWriter.Write(path, copy, pixels.Width, pixels.Height, row, cancellationToken));
+                    for (int y = 0; y < height; y++)
+                        System.Runtime.InteropServices.Marshal.Copy(fb.Address + (top + y) * fb.RowBytes + left * 4, copy, y * row, row);
+                await Task.Run(() => PngWriter.Write(path, copy, width, height, row, cancellationToken));
                 return path;
             }
 
@@ -560,10 +613,13 @@ public sealed class RenderController : IRenderHost, IDisposable
                 if (!_hasScene || _remote is { NeedsSnapshot: true })
                     throw new InvalidOperationException("Waiting for a complete scene from Rhino.");
                 ApplyPending(restart: false);
-                revision = Revision;
-                generation = Interlocked.Read(ref _commitCount);
                 size = size.Fit(_aspect ?? (_viewport.Height > 0 ? _viewport.Width / _viewport.Height : null));
                 started = true;
+                // The export renders the frame alone, so its picture has no margin to mark or crop.
+                _startedAspect = null;
+                SetOverscan(1);
+                revision = Revision;
+                generation = Interlocked.Read(ref _commitCount);
                 before = Start(size.Width, size.Height, samples, exr ? RenderFlags.None : RenderFlags.Preview);
             }
             finally { Monitor.Exit(_sceneLock); }

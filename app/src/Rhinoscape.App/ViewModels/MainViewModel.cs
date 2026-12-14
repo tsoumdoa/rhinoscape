@@ -128,7 +128,7 @@ public partial class MainViewModel : ObservableObject
     // ---- bottom bar ----
 
     [ObservableProperty] private SyncStatus _syncStatus;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate))] private bool _cameraLocked;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate), nameof(CameraNote))] private bool _cameraLocked;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasNotice))] private string? _statusMessage;
     public bool HasNotice => Frame != null && !string.IsNullOrWhiteSpace(StatusMessage);
     [ObservableProperty] private string _sampleText = "";
@@ -143,9 +143,11 @@ public partial class MainViewModel : ObservableObject
     public bool CanNavigate => !CameraLocked && !IsExporting && (IsDemo || (CanUseFrame && !FollowRhino));
     public bool CanLockCamera => CanUseFrame && !IsExporting;
     public bool CanChangeSync => CanLockCamera && !CameraLocked;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate), nameof(SyncLabel))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate), nameof(SyncLabel), nameof(CameraNote))]
     private bool _followRhino;
     public string SyncLabel => FollowRhino ? "Sync" : "Free";
+    /// <summary>Why the camera controls are off, shown beside their heading.</summary>
+    public string? CameraNote => CameraLocked ? "Locked" : FollowRhino && !IsDemo ? "Synced to Rhino" : null;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(MotionLabel))] private bool _walkMode;
     public string MotionLabel => WalkMode ? "Walk" : "Fly";
     [ObservableProperty] private double _moveSpeed = 2;
@@ -157,6 +159,9 @@ public partial class MainViewModel : ObservableObject
         if (IsLine) PushLook();
     }
     public CameraData? Camera => _host?.Camera;
+    private double? _frameAspect;
+    /// <summary>Rhino's viewport shape, marked inside the pane when it differs.</summary>
+    public double? FrameAspect => _frameAspect;
     public bool IsPerspective => Camera is { Projection: not Projection.Parallel };
     public bool IsTwoPoint => Camera?.Projection == Projection.TwoPoint;
     public string ProjectionLabel => Camera?.Projection switch
@@ -450,6 +455,7 @@ public partial class MainViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsDemo));
         OnPropertyChanged(nameof(CanNavigate));
+        OnPropertyChanged(nameof(CameraNote));
     }
 
     partial void OnCameraLockedChanged(bool value)
@@ -534,6 +540,11 @@ public partial class MainViewModel : ObservableObject
         }
         if (StatusMessage == WaitingForPreview) StatusMessage = null;
         if (Frame == null || Camera != _lastCamera) NotifyCamera();
+        if (_frameAspect != _host?.FrameAspect)
+        {
+            _frameAspect = _host?.FrameAspect;
+            OnPropertyChanged(nameof(FrameAspect));
+        }
         Frame = image;
         if (info.samples == 0)
         {

@@ -15,6 +15,7 @@ public sealed class CoreSceneSink(CoreSession session) : ISceneSink
     {
         Session.ClearScene();
         Navigation?.Clear();
+        _camera = null;
     }
 
     public void UpsertMesh(ulong meshId, MeshData mesh)
@@ -54,7 +55,27 @@ public sealed class CoreSceneSink(CoreSession session) : ISceneSink
         Navigation?.Layer(layerId, layer);
     }
 
-    public void SetCamera(CameraData camera) => Session.SetCamera(ToNative(camera));
+    private CameraData? _camera;
+
+    /// <summary>Frame-height scale applied to every camera sent to the core, so a
+    /// pane narrower than the camera's frame still shows all of it.</summary>
+    public double Overscan { get; private set; } = 1;
+
+    public void SetCamera(CameraData camera)
+    {
+        _camera = camera;
+        Session.SetCamera(ToNative(ViewCamera.Widen(camera, Overscan)));
+    }
+
+    /// <summary>True when the core camera changed and needs a commit.</summary>
+    internal bool SetOverscan(double scale)
+    {
+        if (scale == Overscan) return false;
+        Overscan = scale;
+        if (_camera is not { } camera) return false;
+        Session.SetCamera(ToNative(ViewCamera.Widen(camera, scale)));
+        return true;
+    }
 
     public void SetEnvironment(EnvironmentData environment) =>
         Session.SetEnvironment(ToNative(environment), environment.HdriPath, environment.Lights);

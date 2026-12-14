@@ -131,6 +131,7 @@ public class ViewCameraTests
         Assert.Equal("Parallel", vm.ProjectionLabel);
         Assert.False(vm.FrameObject(0, 0));
         Assert.True(vm.FollowRhino);
+        Assert.Equal("Synced to Rhino", vm.CameraNote);
         vm.CameraLocked = true;
         vm.ZoomAt(1, 0, 0);
         vm.SetProjection(Projection.Perspective);

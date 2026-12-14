@@ -23,10 +23,10 @@ public sealed class ViewCube : Control
         ("Front", new(0, -1, 0)), ("Back", new(0, 1, 0)),
         ("Right", new(1, 0, 0)), ("Left", new(-1, 0, 0)),
     ];
-    private static readonly IBrush Ink = Brush.Parse("#24362E");
-    private static readonly IBrush Hover = Brush.Parse("#AFE2C6");
-    private static readonly IBrush[] Fills = [Brush.Parse("#FAFCFA"), Brush.Parse("#E1EAE4"), Brush.Parse("#C2D1C8")];
-    private static readonly Pen Outline = new(Ink, 1.1);
+    private static readonly IBrush Ink = Brush.Parse("#F7F7F7");
+    private static readonly IBrush Hover = Brush.Parse("#EC007C6C");
+    private static readonly IBrush[] Fills = [Brush.Parse("#C54E4E4E"), Brush.Parse("#C5333333"), Brush.Parse("#C5222222")];
+    private static readonly Pen Outline = new(Brush.Parse("#A6F7F7F7"), 1);
     private Point? _pointer, _press;
     private bool _dragging;
     private double Scale => Math.Min(Bounds.Width, Bounds.Height) * .29;
@@ -78,12 +78,12 @@ public sealed class ViewCube : Control
             context.DrawGeometry(hover?.Dot(normal) > 0 ? Hover : Fills[i / 2], Outline, shape);
             if (facing < .36) continue;
             var text = new FormattedText(label, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-                new Typeface(FontFamily.Default, weight: FontWeight.SemiBold), facing > .75 ? 12 : 10, Ink);
+                new Typeface(FontFamily.Default, weight: FontWeight.SemiBold), facing > .75 ? 10 : 9, Ink);
             var at = Project(normal);
             context.DrawText(text, new(at.X - text.Width / 2, at.Y - text.Height / 2));
         }
         if (hover is { } target && target.Length > 1)
-            context.DrawEllipse(Ink, null, Project(target), 3, 3);
+            context.DrawEllipse(Ink, null, Project(target), 2.5, 2.5);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)

@@ -288,8 +288,10 @@ public class MainViewModelTests
         vm.IsAdvancedOpen = true;
         Assert.False(vm.IsMaterialsOpen);
         Assert.True(vm.CanNavigate);
+        Assert.Null(vm.CameraNote);
         vm.CameraLocked = true;
         Assert.False(vm.CanNavigate);
+        Assert.Equal("Locked", vm.CameraNote);
     }
 
     [Fact]

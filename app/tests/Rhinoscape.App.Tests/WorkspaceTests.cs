@@ -54,13 +54,95 @@ public class WorkspaceTests
         {
             await session.Dispatch(CheckWorkspace, TestContext.Current.CancellationToken);
             if (CoreLibrary.TryLoad())
+            {
                 await session.Dispatch<bool>(CheckNavigation, TestContext.Current.CancellationToken);
+                await session.Dispatch<bool>(CheckFill, TestContext.Current.CancellationToken);
+            }
         }
         finally
         {
             // Dispatch can resume inline on the UI thread. Dispose joins that thread.
             await Task.Run(session.Dispose, CancellationToken.None);
         }
+    }
+
+    // A pane narrower than Rhino's viewport still fills with the render. The part
+    // inside the frame must be the picture Rhino frames, which is what export saves.
+    private static async Task<bool> CheckFill()
+    {
+        using var host = RenderController.CreateConnected(CoreSession.Create(new(RsBackendKind.Reference, RsDeviceKind.Cpu)));
+        host.SetRenderOptions(new RenderParams(ViewMode.Line, 4, 1));
+        var view = new Rhinoscape.Protocol.CameraMessage
+        {
+            Eye = new(14, -16, 9), Target = new(0, 2, 2), Up = new(0, 0, 1),
+            FovYDeg = 32, LensShiftX = .08, LensShiftY = .15, FrustumAspect = 2,
+        };
+        var remote = host.Remote!;
+        remote.Clear();
+        remote.SetCamera(view);
+        remote.Commit(1);
+        DemoScene.Build(host.Sink, new OrbitCamera().ToCameraData(), Presets.Default.Environment(12));
+        remote.SetCamera(view);
+        remote.Commit(2);
+        rs_frame_info shown = default;
+        host.FrameUpdated += (_, info) => shown = info;
+        host.SetViewportSize(360, 300);
+        var until = Environment.TickCount64 + 8000;
+        while (shown.samples < 4 && Environment.TickCount64 < until) await Task.Delay(15);
+        Assert.Equal((360u, 300u, 4u), (shown.width, shown.height, shown.samples));
+        Assert.Equal(2, host.FrameAspect);
+        Assert.Equal(2 / 1.2, ((CoreSceneSink)host.Sink).Overscan, 12);
+        // A look change re-applies to the finished picture and still reaches the view.
+        int published = 0;
+        host.FrameUpdated += (_, _) => published++;
+        host.SetLook(Presets.ComposeLook(Presets.Default, ViewMode.Line, 0) with { LineWeight = 2 });
+        until = Environment.TickCount64 + 8000;
+        while (published == 0 && Environment.TickCount64 < until) await Task.Delay(15);
+        Assert.True(published > 0);
+        Assert.Equal(2, host.FrameAspect);
+
+        var folder = Directory.CreateTempSubdirectory("rs-fill-");
+        try
+        {
+            static byte[] Pixels(string path)
+            {
+                using var image = new Avalonia.Media.Imaging.Bitmap(path);
+                Assert.Equal(new PixelSize(360, 180), image.PixelSize);
+                var pixels = new byte[360 * 180 * 4];
+                unsafe
+                {
+                    fixed (byte* p = pixels) image.CopyPixels(new PixelRect(image.PixelSize), (nint)p, pixels.Length, 360 * 4);
+                }
+                return pixels;
+            }
+            string preview = Path.Combine(folder.FullName, "preview.png"), exact = Path.Combine(folder.FullName, "exact.png");
+            await host.ExportPngAsync(preview, ExportSize.Standard[0]);
+            // Rhino reshapes its viewport. The picture on screen was rendered for the
+            // old shape, so saving it before the next render must not re-crop it.
+            view.FrustumAspect = 1.5;
+            remote.SetCamera(view);
+            remote.Commit(3);
+            string stale = Path.Combine(folder.FullName, "stale.png");
+            await host.ExportPngAsync(stale, ExportSize.Standard[0]);
+            Assert.Equal(Pixels(preview), Pixels(stale));
+            view.FrustumAspect = 2;
+            remote.SetCamera(view);
+            remote.Commit(4);
+            await host.ExportPngAsync(exact, new ExportSize("exact", 360, 16));
+            Assert.Equal(1, ((CoreSceneSink)host.Sink).Overscan);
+            byte[] a = Pixels(preview), b = Pixels(exact);
+            Assert.Contains(a, value => value < 128);
+            double Difference(int offset)
+            {
+                long sum = 0;
+                for (int i = 0; i + offset < a.Length; ++i) sum += Math.Abs(a[i] - b[i + offset]);
+                return (double)sum / (a.Length - offset);
+            }
+            // Six rows out of place is already several times worse than the same frame.
+            Assert.True(Difference(0) * 2 < Difference(6 * 360 * 4), $"{Difference(0)} vs {Difference(6 * 360 * 4)}");
+        }
+        finally { folder.Delete(true); }
+        return true;
     }
 
     private static async Task<bool> CheckNavigation()
@@ -92,9 +174,9 @@ public class WorkspaceTests
             var cube = window.FindControl<ViewCube>("Cube")!;
             Assert.True(cube.IsEffectivelyVisible);
             Assert.NotNull(cube.Camera);
-            Assert.Equal(104, cube.Bounds.Width);
-            var normal = cube.Hit(new Point(52, 52))!.Value;
-            ClickAt(cube.TranslatePoint(new Point(52, 52), window)!.Value);
+            Assert.Equal(72, cube.Bounds.Width);
+            var normal = cube.Hit(new Point(36, 36))!.Value;
+            ClickAt(cube.TranslatePoint(new Point(36, 36), window)!.Value);
             Assert.Equal(Projection.Parallel, host.Camera!.Projection);
             Assert.True((ViewCamera.Forward(host.Camera) + normal.Normalized()).Length < 1e-8);
             await Until(() => vm.SampleCount == "Shaded");
@@ -108,11 +190,11 @@ public class WorkspaceTests
             vm.Orient(Vec3.UnitZ);
             await Until(() => vm.SampleCount == "Shaded");
             var view = window.FindControl<Border>("Viewport")!;
-            var centre = view.TranslatePoint(new Point(480, 283), window)!.Value;
+            var centre = view.TranslatePoint(new Point(480, 288.5), window)!.Value;
             var before = host.Camera!;
             // Aim at the top of the tall blue building in the demo.
             var objectPoint = new Vec3(.5, 4.5, 4.5);
-            var offset = (objectPoint - before.Target) * (566 / before.OrthoHeight);
+            var offset = (objectPoint - before.Target) * (577 / before.OrthoHeight);
             var hit = new Point(centre.X + offset.X, centre.Y - offset.Y);
             ClickAt(hit);
             ClickAt(hit);
@@ -126,9 +208,18 @@ public class WorkspaceTests
             vm.IsAdvancedOpen = true;
             window.UpdateLayout();
             Assert.True(window.FindControl<Button>("FitButton")!.IsEffectivelyVisible);
+            // A wheel over the open panel scrolls the panel, never the camera. The
+            // panel is only as tall as its content, and the render below it still zooms.
             var old = host.Camera;
-            window.MouseWheel(new Point(40, 60), new Vector(0, 1));
+            var panel = window.FindControl<Border>("Inspector")!;
+            var onPanel = panel.TranslatePoint(new Point(panel.Bounds.Width / 2, panel.Bounds.Height / 2), window)!.Value;
+            window.MouseWheel(onPanel, new Vector(0, 1));
             Assert.Equal(old, host.Camera);
+            var below = panel.TranslatePoint(new Point(panel.Bounds.Width / 2, panel.Bounds.Height + 30), window)!.Value;
+            Assert.True(below.Y < window.Height - 10);
+            window.MouseWheel(below, new Vector(0, 1));
+            Assert.NotEqual(old, host.Camera);
+            host.SetLocalCamera(old!);
             var projection = window.FindControl<Button>("ProjectionButton")!;
             ClickAt(projection.TranslatePoint(new Point(12, 12), window)!.Value);
             Assert.True(projection.Flyout!.IsOpen);
@@ -189,8 +280,8 @@ public class WorkspaceTests
                 Layout();
             }
             Layout();
-            Assert.Equal(new Size(720, 386), view.Bounds.Size);
-            Assert.Equal((720d, 386d), host.ViewportSizes.Last());
+            Assert.Equal(new Size(720, 397), view.Bounds.Size);
+            Assert.Equal((720d, 397d), host.ViewportSizes.Last());
             host.ViewportSizes.Clear();
             var inspector = window.FindControl<Border>("Inspector")!;
             var original = vm.CurrentRenderOptions;
@@ -206,17 +297,18 @@ public class WorkspaceTests
             Click(status);
             Assert.True(status.Flyout!.IsOpen);
             status.Flyout.Hide();
-            Assert.Equal(new Size(720, 386), view.Bounds.Size);
+            Assert.Equal(new Size(720, 397), view.Bounds.Size);
             vm.StatusMessage = null;
             Click(window.FindControl<Button>("AdvancedButton")!);
+            // Panels float over the picture. Opening one never changes its size.
             Assert.True(inspector.IsVisible);
-            Assert.Equal(456, view.Bounds.Width);
+            Assert.Equal(720, view.Bounds.Width);
             KeyStroke(PhysicalKey.Escape);
             Assert.False(inspector.IsVisible);
             var toggle = window.FindControl<Button>("PanelToggle")!;
             Click(toggle);
             Assert.True(look.IsEffectivelyVisible);
-            Assert.Equal(524, view.Bounds.Width);
+            Assert.Equal(720, view.Bounds.Width);
             Click(focus);
             Assert.False(bar.IsVisible);
             Assert.False(look.IsEffectivelyVisible);
@@ -293,14 +385,25 @@ public class WorkspaceTests
             Layout();
             Click((Control)modes.ContainerFromIndex(1)!);
             Assert.Equal(ViewMode.Line, vm.SelectedMode);
-            window.FindControl<Slider>("ExposureSlider")!.Focus();
+            var exposure = window.FindControl<Slider>("ExposureSlider")!;
+            // A thin rail still has a full-height pointer target over the label.
+            var start = exposure.TranslatePoint(new Point(exposure.Bounds.Width / 2, 7), window)!.Value;
+            var end = start + new Vector(36, 0);
+            window.MouseMove(start);
+            window.MouseDown(start, MouseButton.Left);
+            window.MouseMove(end);
+            window.MouseUp(end, MouseButton.Left);
+            Layout();
+            Assert.True(vm.ExposureEv > 0);
+            vm.ExposureEv = 0;
+            exposure.Focus();
             window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
             window.KeyReleaseQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
             Assert.True(vm.ExposureEv > 0);
 
             window.Width = 1200;
             Layout();
-            Assert.Equal((1200d, 386d), host.ViewportSizes.Last());
+            Assert.Equal((1200d, 397d), host.ViewportSizes.Last());
             host.ViewportSizes.Clear();
             Click(window.FindControl<Button>("MaterialsButton")!);
             Assert.False(look.IsVisible);
@@ -308,7 +411,7 @@ public class WorkspaceTests
             Click(window.FindControl<Button>("AdvancedButton")!);
             Assert.True(vm.IsAdvancedOpen);
             Assert.False(vm.IsMaterialsOpen);
-            Assert.Equal(936, view.Bounds.Width);
+            Assert.Equal(1200, view.Bounds.Width);
             Click(toggle);
             Assert.True(vm.IsLookOpen);
             Assert.False(vm.IsAdvancedOpen);

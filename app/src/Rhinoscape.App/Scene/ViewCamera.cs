@@ -94,6 +94,21 @@ public static class ViewCamera
         };
     }
 
+    /// <summary>How much taller than the frame a pane must look so the frame
+    /// fits its width. 1 when the pane is at least as wide as the frame.</summary>
+    public static double Overscan(double? frameAspect, double paneAspect) =>
+        frameAspect is > 0 and var a && paneAspect > 0 && a > paneAspect ? a / paneAspect : 1;
+
+    /// <summary>Scale the frame height about its own centre, keeping the pose.
+    /// The core rejects a field of view of 179 degrees or more, so an extreme
+    /// lens stops just short of it instead of failing the commit.</summary>
+    public static CameraData Widen(CameraData c, double scale) => scale == 1 ? c : c with
+    {
+        FovYDeg = Math.Min(Math.Max(c.FovYDeg, 178.5), Math.Atan(scale * Math.Tan(c.FovYDeg * Math.PI / 360)) * 360 / Math.PI),
+        OrthoHeight = c.OrthoHeight * scale,
+        LensShiftX = c.LensShiftX / scale, LensShiftY = c.LensShiftY / scale,
+    };
+
     public static CameraData Fit(CameraData c, Bounds3 bounds, double aspect)
     {
         var centre = bounds.Centre;
