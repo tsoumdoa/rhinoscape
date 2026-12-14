@@ -2,6 +2,7 @@
 
 #include "look/look.h"
 #include "look/diagram.h"
+#include "look/stylize.h"
 
 #include <algorithm>
 #include <cstring>
@@ -57,9 +58,9 @@ void rs_session::restart_render(clock::time_point t0) {
     render_revision.store(committed->revision);
     render_t0_ns.store(std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count());
     // The previous frame remains readable during a restart. Project its
-    // linework with the camera and geometry that produced that frame.
-    backend->start([this, scene = settings.mode == RS_MODE_LINE ? committed : nullptr]
-                   (rs::FrameBuffers& fb, bool reusable) { on_frame(fb, reusable, scene); });
+    // linework with the camera and geometry that produced that frame. Every
+    // mode keeps its scene: outlines can be switched on by a look change.
+    backend->start([this, scene = committed](rs::FrameBuffers& fb, bool reusable) { on_frame(fb, reusable, scene); });
 }
 
 void rs_session::on_frame(rs::FrameBuffers& fb, bool reusable, const std::shared_ptr<const rs::SceneSnapshot>& scene) {
@@ -96,6 +97,7 @@ void rs_session::on_frame(rs::FrameBuffers& fb, bool reusable, const std::shared
         std::lock_guard<std::mutex> lock(frame_mutex);
         std::swap(frame, *incoming); // no-throw; the old frame becomes next time's spare / backend buffer
         frame_mode = settings.mode;
+        frame_settings = settings;
         line_scene = scene;
         frame_info.struct_size = sizeof(rs_frame_info);
         frame_info.width = frame.width;
@@ -117,22 +119,56 @@ void rs_session::on_frame(rs::FrameBuffers& fb, bool reusable, const std::shared
 
 void rs_session::ensure_display_locked() {
     if (display_valid || !have_frame) return;
-    const size_t bytes = size_t(frame.width) * frame.height * 4;
+    const uint32_t w = frame.width, h = frame.height;
+    const size_t count = size_t(w) * h;
+    const size_t bytes = count * 4;
     display.resize(bytes);
-    // Line has an unoccluded layer-colour pass. Apply bounded, filtered
-    // contact shading to it instead of crushing back-facing surfaces to black.
-    const auto& source = line_scene && frame.albedo.size() == frame.color.size() ? frame.albedo : frame.color;
-    // Haze and glare are lighting effects: never on Line's unlit layer colours.
-    rs_look_desc lk = look;
-    if (frame_mode == RS_MODE_LINE) lk.haze = lk.glare = 0;
-    const float* depth = frame.depth.size() >= size_t(frame.width) * frame.height ? frame.depth.data() : nullptr;
-    if (source.size() >= size_t(frame.width) * frame.height * 4)
-        rs::look::apply(source.data(), frame.width, frame.height, lk, display.data(), size_t(frame.width) * 4, 0, true,
-                        depth);
-    else
-        std::memset(display.data(), 0, bytes);
-    if (frame_mode == RS_MODE_LINE && line_scene) rs::diagram::line(*line_scene, frame, display, lk.line_weight);
-    if (frame_mode == RS_MODE_CLAY) rs::diagram::clay(frame, display);
-    if (frame_mode == RS_MODE_MUTED) rs::diagram::muted(display);
+    const rs_mode mode = frame_mode;
+    const float ink = rs::stylize::outline_opacity(mode, look.outline);
+    if ((mode == RS_MODE_SKETCH || mode == RS_MODE_BLUEPRINT) && line_scene) {
+        // Drawn styles build every pixel from the passes: no view transform,
+        // exposure or grain. The edge strokes depend only on the scene and the
+        // frame size, so progressive frames reuse them.
+        if (ink > 0 && (!strokes || stroke_scene != line_scene || !strokes_match(w, h))) {
+            strokes = std::make_shared<const rs::diagram::StrokeSet>(
+                rs::diagram::extract_strokes(*line_scene, w, h, 0.05 * h + 8));
+            stroke_scene = line_scene;
+        }
+        static const rs::diagram::StrokeSet no_strokes;
+        const rs::diagram::StrokeSet& set = ink > 0 ? *strokes : no_strokes;
+        if (mode == RS_MODE_SKETCH)
+            rs::stylize::sketch(set, *line_scene, frame, frame_settings.toon_light, ink, look.line_weight, display);
+        else
+            rs::stylize::blueprint(set, *line_scene, frame, frame_settings.toon_light, ink, look.line_weight, display);
+    } else {
+        strokes.reset(); // only the drawn styles use them; release the old scene
+        stroke_scene.reset();
+        // Line has an unoccluded layer-colour pass. Apply bounded, filtered
+        // contact shading to it instead of crushing back-facing surfaces to black.
+        const bool unlit = mode == RS_MODE_LINE || mode == RS_MODE_SKETCH || mode == RS_MODE_BLUEPRINT;
+        const auto& source = unlit && frame.albedo.size() == frame.color.size() ? frame.albedo : frame.color;
+        // Haze and glare are lighting effects: never on Line's unlit layer colours.
+        rs_look_desc lk = look;
+        if (unlit) lk.haze = lk.glare = 0;
+        const float* depth = frame.depth.size() >= count ? frame.depth.data() : nullptr;
+        if (source.size() >= count * 4)
+            rs::look::apply(source.data(), w, h, lk, display.data(), size_t(w) * 4, 0, true, depth);
+        else
+            std::memset(display.data(), 0, bytes);
+        if (mode == RS_MODE_LINE && line_scene) {
+            rs::stylize::repair_fringe(frame, display);
+            rs::diagram::line(*line_scene, frame, display, lk.line_weight, ink);
+        }
+        if (mode == RS_MODE_CLAY) rs::diagram::clay(frame, display);
+        if (mode == RS_MODE_MUTED) rs::diagram::muted(display);
+        if (mode != RS_MODE_LINE && ink > 0 && line_scene)
+            rs::stylize::outlines(*line_scene, frame, display, mode, ink, lk.line_weight);
+    }
+    // Last: the plain backdrop behind whatever is not opaque.
+    rs::stylize::backdrop(display, w, h, look);
     display_valid = true;
+}
+
+bool rs_session::strokes_match(uint32_t w, uint32_t h) const {
+    return strokes && strokes->width == w && strokes->height == h;
 }

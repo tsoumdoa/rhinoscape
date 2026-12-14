@@ -52,6 +52,7 @@ add_library(rs_core_obj OBJECT
   src/device_select.cpp
   src/look/look.cpp
   src/look/diagram.cpp
+  src/look/stylize.cpp
   src/backends/reference/bvh.cpp
   src/backends/reference/reference_backend.cpp)
 target_link_libraries(rs_core_obj PUBLIC rs_core_headers)
@@ -92,6 +93,7 @@ if(RS_BUILD_TESTS)
     tests/test_api.cpp
     tests/test_look.cpp
     tests/test_diagram.cpp
+    tests/test_stylize.cpp
     tests/test_reference.cpp
     tests/test_materials.cpp
     tests/test_device_select.cpp

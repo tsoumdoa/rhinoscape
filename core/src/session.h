@@ -8,6 +8,8 @@
 #include <chrono>
 #include <mutex>
 
+namespace rs::diagram { struct StrokeSet; }
+
 struct rs_session {
     using clock = std::chrono::steady_clock;
 
@@ -44,7 +46,14 @@ struct rs_session {
     std::vector<uint8_t> display; // cached look output, RGBA8 tightly packed
     bool display_valid = false;
     rs_mode frame_mode = RS_MODE_PHOTO;
+    rs::RenderSettings frame_settings; // settings of the render that produced `frame`
+    // Scene that produced `frame` (every mode), so a look change can redraw
+    // outlines with the camera and geometry of that frame.
     std::shared_ptr<const rs::SceneSnapshot> line_scene;
+    // Edge strokes of Sketch and Blueprint for (stroke_scene, frame size):
+    // projected once per scene and size, reused by every progressive frame.
+    std::shared_ptr<const rs::SceneSnapshot> stroke_scene;
+    std::shared_ptr<const rs::diagram::StrokeSet> strokes;
     // Revision reported for frames of the running render. Updated by a commit
     // that changes nothing (no restart needed) as well as by restarts.
     std::atomic<uint64_t> render_revision{0};
@@ -65,6 +74,7 @@ struct rs_session {
     void on_frame(rs::FrameBuffers& fb, bool reusable, const std::shared_ptr<const rs::SceneSnapshot>& scene);
     // Requires frame_mutex held. Recomputes the cached display image if needed.
     void ensure_display_locked();
+    bool strokes_match(uint32_t width, uint32_t height) const;
 };
 
 namespace rs {

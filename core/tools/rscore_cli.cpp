@@ -126,6 +126,7 @@ const char* const kUsage =
     "                               height follows the file's viewport aspect)\n"
     "  --out DIR  --name SUFFIX     files are <DIR>/rscore_<backend>-<device>_<mode>[_<SUFFIX>].png\n"
     "  --dump-passes                also write the depth, normal, albedo, ao and objectid passes\n"
+    "  --look-repeat N              re-run the display stage N times on the final frame, print the median\n"
     "  --timeout SECONDS            give up on a render after this long (default 600)\n"
     "Render settings:\n"
     "  --surface material|clay|layer  --clay-color r,g,b  --ao-distance D  --ao-strength S\n"
@@ -362,6 +363,7 @@ int main(int argc, char** argv) {
     std::string out_dir = ".", modes_arg = "line,photo", scene_path, name_suffix;
     double cam_override[6] = {};
     bool have_cam = false, dump = false;
+    uint32_t look_repeat = 0;
     double timeout_s = 600;
     rs_render_settings base_settings = rs_test::settings(1, 1, RS_MODE_PHOTO, 1);
     LookOptions lo;
@@ -432,6 +434,8 @@ int main(int argc, char** argv) {
             name_suffix = v;
         } else if (a == "--dump-passes") {
             dump = true;
+        } else if (a == "--look-repeat") {
+            if (!value(v) || !parse_u32(v, look_repeat)) return bad("count");
         } else if (a == "--timeout") {
             if (!value(v) || !parse_double(v, timeout_s) || timeout_s <= 0) return bad("seconds > 0");
         } else if (a == "--camera") {
@@ -762,6 +766,17 @@ int main(int argc, char** argv) {
                     mode_name(mode), fi.width, fi.height, first, total, fi.samples, fi.denoised ? " +denoise" : "",
                     fi.samples / (total * 1e-3), double(fi.width) * fi.height * fi.samples / (total * 1e3),
                     ms(t_look0, t_look1), path.c_str());
+        if (look_repeat > 0) {
+            // Steady-state display cost: what every further progressive frame pays.
+            std::vector<double> t(look_repeat);
+            for (uint32_t r = 0; r < look_repeat; ++r) {
+                const auto t0 = clk::now();
+                rs_look_set(s, &look);
+                t[r] = ms(t0, clk::now());
+            }
+            std::sort(t.begin(), t.end());
+            std::printf("      display stage: median %.1f ms, min %.1f ms over %u runs\n", t[t.size() / 2], t[0], look_repeat);
+        }
         if (dump && !dump_passes(s, width, height, base)) return 1;
         if (auto* ref = rs::ref::as_reference(s->backend.get())) {
             auto st = ref->stats();
