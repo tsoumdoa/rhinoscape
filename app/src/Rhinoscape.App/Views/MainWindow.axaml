@@ -7,11 +7,17 @@
         Title="Rhinoscape" Width="1440" Height="860" MinWidth="720" MinHeight="420"
         Background="{DynamicResource RsDesk}">
   <Window.Styles>
-    <Style Selector="ListBox.modes">
-      <Setter Property="Width" Value="244" />
-    </Style>
-    <Style Selector="Window.narrow ListBox.modes">
+    <Style Selector="ListBox#ModeStrip">
       <Setter Property="Width" Value="208" />
+    </Style>
+    <Style Selector="Window.narrow ListBox#ModeStrip">
+      <Setter Property="Width" Value="188" />
+    </Style>
+    <Style Selector="views|ViewCube">
+      <Setter Property="Margin" Value="6" />
+    </Style>
+    <Style Selector="views|ViewCube.aside">
+      <Setter Property="Margin" Value="6,6,238,6" />
     </Style>
     <Style Selector="Window.compact TextBlock.wide, Window.narrow TextBlock.document">
       <Setter Property="IsVisible" Value="False" />
@@ -19,20 +25,12 @@
     <Style Selector="Window.shortStats TextBlock.fullStats, Window:not(.shortStats) TextBlock.shortStats">
       <Setter Property="IsVisible" Value="False" />
     </Style>
-    <Style Selector="Border#Inspector">
-      <Setter Property="Width" Value="264" />
-    </Style>
-    <Style Selector="Border#Inspector.look">
-      <Setter Property="Width" Value="196" />
-    </Style>
   </Window.Styles>
   <Grid x:Name="Workspace" RowDefinitions="Auto,*">
-    <Border x:Name="Toolbar" Height="34" Classes="sheet" BorderThickness="0,0,0,1">
-      <Grid ColumnDefinitions="34,Auto,*,Auto">
-        <Border Background="{DynamicResource RsPaper}" BorderBrush="{DynamicResource RsLine}" BorderThickness="0,0,1,0" ToolTip.Tip="Rhinoscape">
-          <PathIcon Width="18" Height="18" Foreground="{DynamicResource RsInk}"
-                        Data="M0,6 L11,0 22,6 22,18 11,24 0,18 Z M2,7.7 L2,16.8 10,21.2 10,12 Z M12,12 L12,21.2 20,16.8 20,7.7 Z M3,6 L11,10.3 19,6 11,1.8 Z M5,9.3 L7,10.4 7,19.8 5,18.7 Z" />
-        </Border>
+    <Border x:Name="Toolbar" Height="23" Classes="sheet" BorderThickness="0,0,0,1">
+      <Grid ColumnDefinitions="24,Auto,*,Auto">
+        <PathIcon Width="13" Height="13" Foreground="{DynamicResource RsInk}" ToolTip.Tip="Rhinoscape"
+                  Data="M0,6 L11,0 22,6 22,18 11,24 0,18 Z M2,7.7 L2,16.8 10,21.2 10,12 Z M12,12 L12,21.2 20,16.8 20,7.7 Z M3,6 L11,10.3 19,6 11,1.8 Z M5,9.3 L7,10.4 7,19.8 5,18.7 Z" />
         <ListBox Grid.Column="1" x:Name="ModeStrip" Classes="modes" AutomationProperties.Name="Render mode" ItemsSource="{Binding Modes}"
                  SelectedItem="{Binding SelectedMode}" ScrollViewer.VerticalScrollBarVisibility="Disabled">
           <ListBox.ItemsPanel>
@@ -41,11 +39,11 @@
         </ListBox>
 
         <!-- The whole readout opens the full details, including truncated notices. -->
-        <Button Grid.Column="2" x:Name="StatusButton" Classes="quiet" Padding="10,0"
+        <Button Grid.Column="2" x:Name="StatusButton" Classes="quiet" Padding="10,0" Height="22"
                 AutomationProperties.Name="Connection and render details" ToolTip.Tip="Connection and render details"
                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
           <Grid ColumnDefinitions="Auto,*">
-            <Rectangle x:Name="SyncDot" Width="7" Height="7" Margin="0,0,7,0" />
+            <Rectangle x:Name="SyncDot" Width="6" Height="6" Margin="0,0,6,0" />
             <Grid Grid.Column="1" ColumnDefinitions="*,Auto" IsVisible="{Binding !HasNotice}">
               <TextBlock Classes="document" Text="{Binding SyncText}" Foreground="{DynamicResource RsMuted}"
                          VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="Normal" Margin="0,0,8,0" />
@@ -54,15 +52,15 @@
               <TextBlock Grid.Column="1" Classes="data shortStats" Text="{Binding SampleCount}" FontWeight="Normal"
                          Foreground="{DynamicResource RsMuted}" />
             </Grid>
-            <TextBlock Grid.Column="1" Text="{Binding StatusMessage}" IsVisible="{Binding HasNotice}"
+            <TextBlock Grid.Column="1" Text="{Binding StatusMessage}" IsVisible="{Binding HasNotice}" FontWeight="Normal"
                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
           </Grid>
           <Button.Flyout>
             <Flyout Placement="Bottom">
-              <StackPanel Width="280" Spacing="8">
+              <StackPanel Width="240" Spacing="4">
                 <TextBlock Text="{Binding SyncText}" TextWrapping="Wrap" />
                 <TextBlock Classes="data" Text="{Binding SampleText}" TextWrapping="Wrap" />
-                <StackPanel Spacing="8" IsVisible="{Binding HasNotice}">
+                <StackPanel Spacing="4" IsVisible="{Binding HasNotice}">
                   <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" />
                   <Button Content="Dismiss" Click="DismissNotice" IsVisible="{Binding !IsExporting}" />
                 </StackPanel>
@@ -74,22 +72,22 @@
         <StackPanel Grid.Column="3" Orientation="Horizontal">
           <ToggleButton x:Name="PanelToggle" Classes="tool" IsChecked="{Binding IsLookOpen}"
                         AutomationProperties.Name="Look" ToolTip.Tip="Lighting, exposure and scene">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <Border Width="19" Height="14" Background="{Binding SelectedPresetItem.Swatch}" IsVisible="{Binding ShowPresets}" />
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <Border Width="14" Height="10" Background="{Binding SelectedPresetItem.Swatch}" IsVisible="{Binding ShowPresets}" />
               <PathIcon IsVisible="{Binding !ShowPresets}" Data="M8,0 H10 V3 H8 Z M8,15 H10 V18 H8 Z M0,8 H3 V10 H0 Z M15,8 H18 V10 H15 Z M2,3 L3,2 5,4 4,5 Z M13,14 L14,13 16,15 15,16 Z M13,4 L15,2 16,3 14,5 Z M2,15 L4,13 5,14 3,16 Z M4,9 A5,5 0 1 0 14,9 A5,5 0 1 0 4,9 Z M6,9 A3,3 0 1 0 12,9 A3,3 0 1 0 6,9 Z" />
               <TextBlock Classes="strong" Text="Look" />
             </StackPanel>
           </ToggleButton>
           <ToggleButton x:Name="MaterialsButton" Classes="tool" IsChecked="{Binding IsMaterialsOpen}"
                         AutomationProperties.Name="Materials" ToolTip.Tip="Materials" IsEnabled="{Binding IsLive}" IsVisible="{Binding !IsDemo}">
-            <StackPanel Orientation="Horizontal" Spacing="6">
+            <StackPanel Orientation="Horizontal" Spacing="5">
               <PathIcon Data="M0,0 H8 V8 H0 Z M1.5,1.5 V6.5 H6.5 V1.5 Z M10,0 H18 V8 H10 Z M11.5,1.5 V6.5 H16.5 V1.5 Z M0,10 H8 V18 H0 Z M1.5,11.5 V16.5 H6.5 V11.5 Z M10,10 H18 V18 H10 Z" />
               <TextBlock Classes="strong wide" Text="Materials" />
             </StackPanel>
           </ToggleButton>
           <ToggleButton x:Name="AdvancedButton" Classes="tool" IsChecked="{Binding IsAdvancedOpen}"
                         AutomationProperties.Name="Advanced" ToolTip.Tip="Advanced settings and named views">
-            <StackPanel Orientation="Horizontal" Spacing="6">
+            <StackPanel Orientation="Horizontal" Spacing="5">
               <PathIcon Data="M0,3 H4 V0 H6 V3 H18 V4.5 H6 V7.5 H4 V4.5 H0 Z M0,12 H12 V9 H14 V12 H18 V13.5 H14 V16.5 H12 V13.5 H0 Z" />
               <TextBlock Classes="strong wide" Text="Advanced" />
             </StackPanel>
@@ -100,36 +98,34 @@
           <ToggleButton x:Name="CameraLock" Classes="tool square" IsChecked="{Binding CameraLocked}" IsEnabled="{Binding CanLockCamera}"
                         ToolTip.Tip="Lock or unlock the camera" AutomationProperties.Name="Camera lock">
             <Panel>
-              <PathIcon IsVisible="{Binding !CameraLocked}" Width="14" Height="14" Data="M0,4 H4 L6,1 H12 L14,4 H18 V16 H0 Z M1.5,5.5 V14.5 H16.5 V5.5 H13 L11,2.5 H7 L5,5.5 Z M5,10 A4,4 0 1 0 13,10 A4,4 0 1 0 5,10 Z M6.5,10 A2.5,2.5 0 1 1 11.5,10 A2.5,2.5 0 1 1 6.5,10 Z" />
+              <PathIcon IsVisible="{Binding !CameraLocked}" Data="M0,4 H4 L6,1 H12 L14,4 H18 V16 H0 Z M1.5,5.5 V14.5 H16.5 V5.5 H13 L11,2.5 H7 L5,5.5 Z M5,10 A4,4 0 1 0 13,10 A4,4 0 1 0 5,10 Z M6.5,10 A2.5,2.5 0 1 1 11.5,10 A2.5,2.5 0 1 1 6.5,10 Z" />
               <PathIcon IsVisible="{Binding CameraLocked}" Data="M2,7 H4 V5 A5,5 0 1 1 14,5 V7 H16 V18 H2 Z M6,7 H12 V5 A3,3 0 1 0 6,5 Z M8,11 V14 H10 V11 Z" />
             </Panel>
           </ToggleButton>
           <Button x:Name="ThemeSwitch" Classes="tool square" Click="SwitchTheme">
-            <PathIcon Width="14" Height="14" Data="M0,8 A8,8 0 1 0 16,8 A8,8 0 1 0 0,8 Z M8,1.5 V14.5 A6.5,6.5 0 0 0 8,1.5 Z" />
+            <PathIcon Data="M0,8 A8,8 0 1 0 16,8 A8,8 0 1 0 0,8 Z M8,1.5 V14.5 A6.5,6.5 0 0 0 8,1.5 Z" />
           </Button>
           <Button x:Name="FocusButton" Classes="tool square" Click="EnterFocusView" IsEnabled="{Binding CanUseFrame}"
                   IsVisible="{Binding !IsExporting}" AutomationProperties.Name="Focus view"
                   ToolTip.Tip="Focus view (F11). Esc to return.">
             <PathIcon Data="M0,0 H7 V2 H2 V7 H0 Z M11,0 H18 V7 H16 V2 H11 Z M0,11 H2 V16 H7 V18 H0 Z M16,11 H18 V18 H11 V16 H16 Z" />
           </Button>
-          <Button Classes="tool primary" Content="Cancel export" IsVisible="{Binding IsExporting}"
+          <Button Classes="tool" Content="Cancel export" IsVisible="{Binding IsExporting}"
                   Command="{Binding ExportCancelCommand}" />
-          <Button x:Name="ExportButton" Classes="tool primary" IsEnabled="{Binding CanUseFrame}" IsVisible="{Binding !IsExporting}"
+          <Button x:Name="ExportButton" Classes="tool" IsEnabled="{Binding CanUseFrame}" IsVisible="{Binding !IsExporting}"
                   AutomationProperties.Name="Export">
-            <StackPanel Orientation="Horizontal" Spacing="10">
+            <StackPanel Orientation="Horizontal" Spacing="6">
               <TextBlock Classes="strong" Text="Export" />
-              <PathIcon Width="12" Height="12" Data="M1,0 H14 V13 H12 V3.4 L1.5,14 0,12.5 10.6,2 H1 Z" />
+              <PathIcon Width="9" Height="9" Data="M1,0 H14 V13 H12 V3.4 L1.5,14 0,12.5 10.6,2 H1 Z" />
             </StackPanel>
             <Button.Flyout>
               <Flyout Placement="BottomEdgeAlignedRight">
-                <StackPanel Spacing="10" Width="246">
-                  <TextBlock Classes="label" Text="EXPORT IMAGE" />
-                  <CheckBox Content="OpenEXR with passes" IsChecked="{Binding ExportExr}" />
-                  <TextBlock Classes="hint" IsVisible="{Binding ExportExr}" Text="Linear and display colour, depth, normals, object ID, albedo and AO. Uncompressed." />
-                  <TextBlock Classes="strong" Text="Resolution" />
-                  <ComboBox ItemsSource="{Binding ExportSizes}" AutomationProperties.Name="Export resolution" SelectedItem="{Binding SelectedExportSize}" />
-                  <TextBlock Classes="hint" Text="Preserves the view’s aspect ratio." />
-                  <Button Classes="primary" Content="{Binding ExportLabel}" Command="{Binding ExportCommand}" HorizontalAlignment="Stretch" />
+                <StackPanel Spacing="3" Width="168">
+                  <CheckBox Content="OpenEXR with passes" IsChecked="{Binding ExportExr}"
+                            ToolTip.Tip="Linear and display colour, depth, normals, object ID, albedo and AO. Uncompressed." />
+                  <ComboBox ItemsSource="{Binding ExportSizes}" AutomationProperties.Name="Export resolution" SelectedItem="{Binding SelectedExportSize}"
+                            ToolTip.Tip="Resolution. Preserves the view’s aspect ratio." />
+                  <Button Content="{Binding ExportLabel}" Command="{Binding ExportCommand}" Margin="0,3,0,0" />
                 </StackPanel>
               </Flyout>
             </Button.Flyout>
@@ -138,10 +134,14 @@
       </Grid>
     </Border>
 
-    <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
+    <!-- The render owns the whole pane. Every control floats over it, so opening
+         a panel never resizes or letterboxes the picture. -->
+    <Panel Grid.Row="1">
       <Border x:Name="Viewport" Focusable="True" AutomationProperties.Name="Render viewport" ClipToBounds="True" Background="{DynamicResource RsDesk}">
         <Panel>
           <Image Source="{Binding Frame}" Stretch="Uniform" />
+          <views:FrameGuide Aspect="{Binding FrameAspect}" IsHitTestVisible="False"
+                            IsVisible="{Binding Frame, Converter={x:Static ObjectConverters.IsNotNull}}" />
           <TextBlock Classes="hint" Text="{Binding StatusMessage}" IsVisible="{Binding Frame, Converter={x:Static ObjectConverters.IsNull}}"
                      Margin="18" MaxWidth="400" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" />
         </Panel>
@@ -149,280 +149,210 @@
 
       <!-- Siblings of the viewport so clicks on tools never start a drag. -->
       <Panel x:Name="NavigationTools" IsVisible="False">
-        <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="14" Spacing="4">
-          <views:ViewCube x:Name="Cube" Camera="{Binding Camera}" Width="104" Height="104" Cursor="Hand"
-                          IsEnabled="{Binding CanChangeSync}" AutomationProperties.Name="View cube"
-                          ToolTip.Tip="Click a face, edge or corner to align. Drag to orbit." />
-          <Button x:Name="ViewsButton" HorizontalAlignment="Center" IsEnabled="{Binding CanChangeSync}"
-                  ToolTip.Tip="World views in parallel projection" AutomationProperties.Name="Standard views">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <TextBlock Classes="strong" Text="Views" />
-              <PathIcon Width="9" Height="5" Data="M0,0 H10 L5,5 Z" />
-            </StackPanel>
-            <Button.Flyout>
-              <Flyout Placement="BottomEdgeAlignedRight">
-                <StackPanel Spacing="6" Width="184">
-                  <TextBlock Classes="label" Text="WORLD VIEWS" />
-                  <UniformGrid Columns="2">
-                    <Button Content="Top" Click="ChooseView" HorizontalAlignment="Stretch" />
-                    <Button Content="Bottom" Click="ChooseView" HorizontalAlignment="Stretch" />
-                    <Button Content="Front" Click="ChooseView" HorizontalAlignment="Stretch" />
-                    <Button Content="Back" Click="ChooseView" HorizontalAlignment="Stretch" />
-                    <Button Content="Left" Click="ChooseView" HorizontalAlignment="Stretch" />
-                    <Button Content="Right" Click="ChooseView" HorizontalAlignment="Stretch" />
-                  </UniformGrid>
-                  <Button Content="Isometric" Click="ChooseView" HorizontalAlignment="Stretch" />
-                  <TextBlock Classes="hint" Text="Opens a parallel view in Free." />
-                </StackPanel>
-              </Flyout>
-            </Button.Flyout>
-          </Button>
-        </StackPanel>
-
-        <Border Classes="sheet" HorizontalAlignment="Center" VerticalAlignment="Bottom"
-                Margin="8,14" BorderThickness="1" BoxShadow="0 2 8 0 #24000000">
+        <Border Classes="hud" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8">
           <StackPanel Orientation="Horizontal">
-            <Button x:Name="ProjectionButton" Classes="quiet" Padding="12,0" IsEnabled="{Binding CanChangeSync}"
-                    AutomationProperties.Name="Projection" ToolTip.Tip="Change projection in Free">
-              <StackPanel Orientation="Horizontal" Spacing="9">
+            <Button x:Name="ProjectionButton" Classes="tool" IsEnabled="{Binding CanChangeSync}"
+                    AutomationProperties.Name="Projection and standard views" ToolTip.Tip="Projection and world views">
+              <StackPanel Orientation="Horizontal" Spacing="6">
                 <TextBlock Classes="strong" Text="{Binding ProjectionLabel}" />
-                <PathIcon Width="9" Height="5" Data="M0,0 H10 L5,5 Z" />
+                <PathIcon Width="7" Height="4" Data="M0,0 H10 L5,5 Z" />
               </StackPanel>
               <Button.Flyout>
-                <Flyout Placement="Top">
-                  <StackPanel Width="196" Spacing="6">
-                    <TextBlock Classes="label" Text="PROJECTION" />
-                    <Button HorizontalAlignment="Stretch" Content="Perspective" Click="ChooseProjection" Tag="Perspective" />
-                    <Button HorizontalAlignment="Stretch" Content="Two-point perspective" Click="ChooseProjection" Tag="TwoPoint" />
-                    <Button HorizontalAlignment="Stretch" Content="Parallel (orthographic)" Click="ChooseProjection" Tag="Parallel" />
+                <Flyout Placement="BottomEdgeAlignedLeft">
+                  <StackPanel Width="160">
+                    <TextBlock Classes="label" Text="PROJECTION" Margin="6,0,0,3"
+                               ToolTip.Tip="Changing projection switches to Free. Sync restores the current Rhino view." />
+                    <Button Classes="menu" Content="Perspective" Click="ChooseProjection" Tag="Perspective" />
+                    <Button Classes="menu" Content="Two-point perspective" Click="ChooseProjection" Tag="TwoPoint" />
+                    <Button Classes="menu" Content="Parallel" Click="ChooseProjection" Tag="Parallel" />
                     <StackPanel IsVisible="{Binding IsLive}">
-                      <Button HorizontalAlignment="Stretch" Content="Match Rhino view" Click="MatchRhinoView"
+                      <Button Classes="menu" Content="Match Rhino view" Click="MatchRhinoView"
                               IsVisible="{Binding !FollowRhino}" ToolTip.Tip="Copy the current view and stay in Free" />
                     </StackPanel>
-                    <TextBlock Classes="hint" Text="Changing projection switches to Free. Sync restores the current Rhino view." IsVisible="{Binding !IsDemo}" />
+                    <TextBlock Classes="label" Text="WORLD VIEW" Margin="6,6,0,3" ToolTip.Tip="Opens a parallel view in Free." />
+                    <UniformGrid Columns="2">
+                      <Button Classes="menu" Content="Top" Click="ChooseView" />
+                      <Button Classes="menu" Content="Bottom" Click="ChooseView" />
+                      <Button Classes="menu" Content="Front" Click="ChooseView" />
+                      <Button Classes="menu" Content="Back" Click="ChooseView" />
+                      <Button Classes="menu" Content="Left" Click="ChooseView" />
+                      <Button Classes="menu" Content="Right" Click="ChooseView" />
+                    </UniformGrid>
+                    <Button Classes="menu" Content="Isometric" Click="ChooseView" />
                   </StackPanel>
                 </Flyout>
               </Button.Flyout>
             </Button>
-            <ListBox x:Name="DragTools" Classes="modes" Width="150" IsEnabled="{Binding CanChangeSync}"
+            <ListBox x:Name="DragTools" Classes="modes" Width="126" IsEnabled="{Binding CanChangeSync}"
                      AutomationProperties.Name="Left drag" SelectedIndex="0" ScrollViewer.VerticalScrollBarVisibility="Disabled">
               <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ListBox.ItemsPanel>
               <ListBoxItem Content="Orbit" ToolTip.Tip="Drag to orbit the target" />
               <ListBoxItem Content="Pan" ToolTip.Tip="Drag to pan (also middle or Shift + drag)" />
               <ListBoxItem Content="Look" ToolTip.Tip="Turn in place. WASD to move." />
             </ListBox>
-            <Button x:Name="FitButton" Classes="quiet" Padding="10,0" Click="FitScene" IsEnabled="{Binding CanChangeSync}"
+            <Button x:Name="FitButton" Classes="tool square" Click="FitScene" IsEnabled="{Binding CanChangeSync}"
                     AutomationProperties.Name="Zoom extents" ToolTip.Tip="Zoom extents (F)">
-              <StackPanel Orientation="Horizontal" Spacing="6">
-                <PathIcon Data="M0,0 H6 V1.6 H1.6 V6 H0 Z M12,0 H18 V6 H16.4 V1.6 H12 Z M0,12 H1.6 V16.4 H6 V18 H0 Z M16.4,12 H18 V18 H12 V16.4 H16.4 Z M5,5 H13 V13 H5 Z" />
-                <TextBlock Classes="strong" Text="Fit" />
-              </StackPanel>
+              <PathIcon Data="M0,0 H6 V1.6 H1.6 V6 H0 Z M12,0 H18 V6 H16.4 V1.6 H12 Z M0,12 H1.6 V16.4 H6 V18 H0 Z M16.4,12 H18 V18 H12 V16.4 H16.4 Z M5,5 H13 V13 H5 Z" />
             </Button>
-            <Button Classes="tool square" VerticalContentAlignment="Center" Content="?" ToolTip.Tip="Navigation shortcuts" AutomationProperties.Name="Navigation shortcuts">
+            <Button Classes="tool square" Content="?" ToolTip.Tip="Navigation shortcuts" AutomationProperties.Name="Navigation shortcuts">
               <Button.Flyout>
-                <Flyout Placement="TopEdgeAlignedRight">
-                  <StackPanel Width="252" Spacing="6">
+                <Flyout Placement="BottomEdgeAlignedLeft">
+                  <StackPanel Width="228" Spacing="2">
                     <TextBlock Classes="label" Text="NAVIGATION" />
                     <TextBlock Text="Double-click an object to frame it." />
-                    <TextBlock Text="Wheel to zoom at the pointer. F fits all." />
-                    <TextBlock Text="Middle, right or Shift + drag to pan." />
-                    <TextBlock Text="Alt + drag to orbit in any tool." />
-                    <TextBlock Classes="label" Text="{Binding MotionLabel}" Margin="0,6,0,0" />
-                    <TextBlock Text="WASD to move. Q / E down and up." />
-                    <TextBlock Text="Space switches between Walk and Fly." />
-                    <TextBlock Classes="hint" Text="Navigation switches to Free. Sync returns to Rhino. Lock holds the camera." IsVisible="{Binding !IsDemo}" />
+                    <TextBlock Text="Wheel zooms at the pointer. F fits all." />
+                    <TextBlock Text="Middle, right or Shift + drag pans." />
+                    <TextBlock Text="Alt + drag orbits in any tool." />
+                    <TextBlock Classes="label" Text="{Binding MotionLabel}" Margin="0,4,0,0" />
+                    <TextBlock Text="WASD moves. Q / E down and up." />
+                    <TextBlock Text="Shift speeds up, Ctrl slows down." />
+                    <TextBlock Text="Space switches Walk and Fly." />
+                    <TextBlock Classes="hint" Text="Navigation switches to Free. Sync returns to Rhino. Lock holds the camera."
+                               Margin="0,4,0,0" IsVisible="{Binding !IsDemo}" />
                   </StackPanel>
                 </Flyout>
               </Button.Flyout>
             </Button>
           </StackPanel>
         </Border>
+        <views:ViewCube x:Name="Cube" Classes.aside="{Binding IsPanelOpen}" Camera="{Binding Camera}" Width="72" Height="72" Cursor="Hand"
+                        HorizontalAlignment="Right" VerticalAlignment="Top"
+                        IsEnabled="{Binding CanChangeSync}" AutomationProperties.Name="View cube"
+                        ToolTip.Tip="Click a face, edge or corner to align. Drag to orbit." />
       </Panel>
 
-      <Panel Grid.Column="1" x:Name="DrawerHost">
-        <Border x:Name="Inspector" Classes="sheet" Classes.look="{Binding IsLookOpen}" BorderThickness="1,0,0,0"
-                IsVisible="{Binding IsPanelOpen}">
-          <Grid RowDefinitions="33,*">
-            <Border BorderBrush="{DynamicResource RsLine}" BorderThickness="0,0,0,1">
-              <Grid ColumnDefinitions="*,Auto" Margin="12,0,0,0">
-                <TextBlock Classes="strong" Text="{Binding ActivePanel}" />
-                <Button Grid.Column="1" Classes="quiet square" Click="CloseDrawer" AutomationProperties.Name="Close panel" ToolTip.Tip="Close panel (Esc)">
-                  <PathIcon Width="12" Height="12" Data="M0,1 L1,0 7,6 13,0 14,1 8,7 14,13 13,14 7,8 1,14 0,13 6,7 Z" />
-                </Button>
-              </Grid>
-            </Border>
-            <ScrollViewer Grid.Row="1" x:Name="LookPanel" IsVisible="{Binding IsLookOpen}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <Panel x:Name="DrawerHost" HorizontalAlignment="Right">
+        <Border x:Name="Inspector" Classes="sheet" Width="232" BorderThickness="1,0,0,0" IsVisible="{Binding IsPanelOpen}">
+          <Panel>
+            <ScrollViewer x:Name="LookPanel" IsVisible="{Binding IsLookOpen}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <StackPanel>
-                <Border Classes="group">
-                  <StackPanel Spacing="6">
-                    <TextBlock Classes="label" Text="LIGHTING" IsVisible="{Binding UsesLighting}" />
+                <StackPanel IsVisible="{Binding !IsMuted}">
+                  <TextBlock Classes="section" Text="LIGHTING" IsVisible="{Binding UsesLighting}" />
+                  <TextBlock Classes="section" Text="LINE" IsVisible="{Binding IsLine}"
+                             ToolTip.Tip="Line uses Rhino layer colours and projected mesh outlines." />
+                  <StackPanel Classes="rows">
                     <ComboBox ItemsSource="{Binding LightingSources}" AutomationProperties.Name="Lighting" SelectedItem="{Binding Lighting}"
-                              IsVisible="{Binding ShowLightingPicker}" />
-                    <TextBlock Classes="hint" Text="Follows the sun in Rhino. Choose Preset lighting for five looks." IsVisible="{Binding ShowSun}" />
-                    <TextBlock Classes="label" Text="LAYER COLOURS" IsVisible="{Binding IsLine}" />
-                    <TextBlock Classes="hint" Text="Line uses Rhino layer colours and projected mesh outlines." IsVisible="{Binding IsLine}" />
-                    <StackPanel IsVisible="{Binding IsLine}" Spacing="4">
-                      <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Text="Line weight" />
-                        <TextBlock Grid.Column="1" Classes="data" Text="{Binding LineWeightText}" />
-                      </Grid>
-                      <Slider Minimum="0.25" Maximum="4" TickFrequency="0.25" IsSnapToTickEnabled="True"
-                              SmallChange="0.25" LargeChange="0.5" Value="{Binding LineWeight}" AutomationProperties.Name="Line weight" />
-                    </StackPanel>
-                    <TextBlock Classes="label" Text="OVERCAST" IsVisible="{Binding IsMuted}" />
-                    <TextBlock Classes="hint" Text="Muted keeps the model’s materials under soft light with reduced saturation." IsVisible="{Binding IsMuted}" />
+                              IsVisible="{Binding ShowLightingPicker}"
+                              ToolTip.Tip="Rhino sun follows the document. Preset lighting offers five looks." />
+                    <views:SliderField Label="Weight" ValueText="{Binding LineWeightText}" IsVisible="{Binding IsLine}"
+                                       Minimum="0.25" Maximum="4" TickFrequency="0.25" IsSnapToTickEnabled="True"
+                                       SmallChange="0.25" LargeChange="0.5" Value="{Binding LineWeight}" AutomationProperties.Name="Line weight" />
                     <ListBox AutomationProperties.Name="Preset" ItemsSource="{Binding PresetItems}"
                              SelectedItem="{Binding SelectedPresetItem}" IsVisible="{Binding ShowPresets}">
                       <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="vm:PresetItem">
-                          <Grid ColumnDefinitions="28,*" Height="21" ToolTip.Tip="{Binding Name}">
-                            <Border Height="15" Background="{Binding Swatch}" />
-                            <TextBlock Grid.Column="1" Margin="7,0,0,0" Text="{Binding Name}" VerticalAlignment="Center" />
+                          <Grid ColumnDefinitions="18,*" ToolTip.Tip="{Binding Name}">
+                            <Border Height="10" Background="{Binding Swatch}" />
+                            <TextBlock Grid.Column="1" Margin="6,0,0,0" Text="{Binding Name}" VerticalAlignment="Center" />
                           </Grid>
                         </DataTemplate>
                       </ListBox.ItemTemplate>
                     </ListBox>
                   </StackPanel>
-                </Border>
-                <Border Classes="group">
-                  <StackPanel Spacing="7">
-                    <TextBlock Classes="label" Text="ADJUSTMENTS" />
-                    <StackPanel IsVisible="{Binding ShowRotation}">
-                      <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Text="Rotation" />
-                        <TextBlock Grid.Column="1" Classes="data" Text="{Binding RotationText}" />
-                      </Grid>
-                      <Slider Minimum="0" AutomationProperties.Name="Sky rotation" Maximum="360" Value="{Binding Rotation}"
-                              TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="15" />
-                    </StackPanel>
-                    <StackPanel IsVisible="{Binding ShowPresets}">
-                      <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Text="Time of day" />
-                        <TextBlock Grid.Column="1" Classes="data" Text="{Binding TimeOfDayText}" />
-                      </Grid>
-                      <Slider Minimum="{Binding MinHour}" AutomationProperties.Name="Time of day" Maximum="{Binding MaxHour}"
-                              Value="{Binding TimeOfDay}" SmallChange="0.25" LargeChange="1" />
-                    </StackPanel>
-                    <StackPanel>
-                      <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Text="Exposure" />
-                        <TextBlock Grid.Column="1" Classes="data" Text="{Binding ExposureText}" />
-                      </Grid>
-                      <Slider x:Name="ExposureSlider" Minimum="-3" AutomationProperties.Name="Exposure in EV" Maximum="3" Value="{Binding ExposureEv}"
-                              TickFrequency="0.1" IsSnapToTickEnabled="True" SmallChange="0.1" LargeChange="0.5" />
-                    </StackPanel>
-                  </StackPanel>
-                </Border>
-                <Border Classes="group">
-                  <StackPanel>
-                    <TextBlock Classes="label" Text="CAMERA" Margin="0,0,0,6" />
-                    <TextBlock Classes="hint" Text="Switch to Free and unlock the camera to adjust the view."
-                               IsVisible="{Binding !CanNavigate}" />
-                    <StackPanel IsVisible="{Binding CanNavigate}" Spacing="6">
-                      <StackPanel IsVisible="{Binding IsPerspective}">
-                        <TextBlock Text="{Binding FieldOfView, StringFormat='Vertical FOV  {0:0.#}°'}" />
-                        <Slider Minimum="5" Maximum="150" SmallChange="1" Value="{Binding FieldOfView, Mode=TwoWay}"
-                                AutomationProperties.Name="Vertical field of view in degrees" />
-                      </StackPanel>
-                      <StackPanel IsVisible="{Binding !IsTwoPoint}">
-                        <TextBlock Text="{Binding Pitch, StringFormat='Pitch  {0:0.#}°'}" />
-                        <Slider Minimum="-90" Maximum="90" SmallChange="1" Value="{Binding Pitch, Mode=TwoWay}"
-                              AutomationProperties.Name="Camera pitch in degrees" />
-                      </StackPanel>
-                      <StackPanel IsVisible="{Binding IsTwoPoint}">
-                        <TextBlock Text="{Binding VerticalShift, StringFormat='Vertical shift  {0:0.00}'}" />
-                        <Slider Minimum="-2" Maximum="2" SmallChange="0.01" Value="{Binding VerticalShift}"
-                                AutomationProperties.Name="Vertical lens shift" />
-                      </StackPanel>
-                      <CheckBox Content="Walk at fixed height" IsChecked="{Binding WalkMode}" />
-                      <TextBlock Text="{Binding MoveSpeed, StringFormat='Speed  {0:0.#} m/s'}" />
-                      <Slider Minimum="0.5" Maximum="12" SmallChange="0.5" Value="{Binding MoveSpeed}"
-                              AutomationProperties.Name="Movement speed in metres per second" />
-                      <TextBlock Classes="hint" Text="WASD moves. Q/E changes height. Shift speeds up, Ctrl slows down." />
-                    </StackPanel>
-                  </StackPanel>
-                </Border>
-                <Border Classes="group">
-                  <StackPanel>
-                    <TextBlock Classes="label" Text="SCENE" Margin="0,0,0,6" />
-                    <CheckBox Content="Shadows" IsChecked="{Binding Shadows}" />
-                    <CheckBox Content="Transparent sky" IsChecked="{Binding TransparentBackground}"
-                              ToolTip.Tip="Remove the sky behind the model. Ground geometry stays visible." />
-                  </StackPanel>
-                </Border>
+                </StackPanel>
+                <TextBlock Classes="section" Text="ADJUST" />
+                <StackPanel Classes="rows">
+                  <views:SliderField Label="Rotation" ValueText="{Binding RotationText}" IsVisible="{Binding ShowRotation}"
+                                     Minimum="0" Maximum="360" Value="{Binding Rotation}" AutomationProperties.Name="Sky rotation"
+                                     TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="15" />
+                  <views:SliderField Label="Time" ValueText="{Binding TimeOfDayText}" IsVisible="{Binding ShowPresets}"
+                                     Minimum="{Binding MinHour}" Maximum="{Binding MaxHour}" Value="{Binding TimeOfDay}"
+                                     AutomationProperties.Name="Time of day" SmallChange="0.25" LargeChange="1" />
+                  <views:SliderField x:Name="ExposureSlider" Label="Exposure" ValueText="{Binding ExposureText}"
+                                     Minimum="-3" Maximum="3" Value="{Binding ExposureEv}" AutomationProperties.Name="Exposure in EV"
+                                     TickFrequency="0.1" IsSnapToTickEnabled="True" SmallChange="0.1" LargeChange="0.5" />
+                </StackPanel>
+                <TextBlock Classes="section" Text="CAMERA" />
+                <StackPanel Classes="rows" IsEnabled="{Binding CanNavigate}"
+                            ToolTip.Tip="Switch to Free and unlock the camera to adjust the view." ToolTip.ShowOnDisabled="True">
+                  <views:SliderField Label="FOV" ValueText="{Binding FieldOfView, StringFormat='{}{0:0.#}°'}" IsVisible="{Binding IsPerspective}"
+                                     Minimum="5" Maximum="150" SmallChange="1" Value="{Binding FieldOfView, Mode=TwoWay}"
+                                     AutomationProperties.Name="Vertical field of view in degrees" />
+                  <views:SliderField Label="Pitch" ValueText="{Binding Pitch, StringFormat='{}{0:0.#}°'}" IsVisible="{Binding !IsTwoPoint}"
+                                     Minimum="-90" Maximum="90" SmallChange="1" Value="{Binding Pitch, Mode=TwoWay}"
+                                     AutomationProperties.Name="Camera pitch in degrees" />
+                  <views:SliderField Label="Shift" ValueText="{Binding VerticalShift, StringFormat='{}{0:0.00}'}" IsVisible="{Binding IsTwoPoint}"
+                                     Minimum="-2" Maximum="2" SmallChange="0.01" Value="{Binding VerticalShift}"
+                                     AutomationProperties.Name="Vertical lens shift" />
+                  <views:SliderField Label="Speed" ValueText="{Binding MoveSpeed, StringFormat='{}{0:0.#} m/s'}"
+                                     Minimum="0.5" Maximum="12" SmallChange="0.5" Value="{Binding MoveSpeed}"
+                                     AutomationProperties.Name="Movement speed in metres per second" />
+                  <CheckBox Content="Walk at fixed height" IsChecked="{Binding WalkMode}" />
+                </StackPanel>
+                <TextBlock Classes="section" Text="SCENE" />
+                <StackPanel Classes="rows">
+                  <CheckBox Content="Shadows" IsChecked="{Binding Shadows}" />
+                  <CheckBox Content="Transparent sky" IsChecked="{Binding TransparentBackground}"
+                            ToolTip.Tip="Remove the sky behind the model. Ground geometry stays visible." />
+                </StackPanel>
               </StackPanel>
             </ScrollViewer>
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" IsVisible="{Binding IsMaterialsOpen}">
-              <views:MaterialLibraryView DataContext="{Binding MaterialLibrary}" Margin="10,10" />
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding IsMaterialsOpen}">
+              <views:MaterialLibraryView DataContext="{Binding MaterialLibrary}" />
             </ScrollViewer>
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" IsVisible="{Binding IsAdvancedOpen}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding IsAdvancedOpen}">
               <StackPanel>
-                <Border Classes="group" IsVisible="{Binding IsLive}">
-                  <StackPanel Spacing="8">
-                    <TextBlock Classes="label" Text="NAMED VIEW SETTINGS" />
+                <StackPanel IsVisible="{Binding IsLive}">
+                  <TextBlock Classes="section" Text="NAMED VIEWS" />
+                  <StackPanel Classes="rows">
                     <ComboBox ItemsSource="{Binding NamedViewItems}" AutomationProperties.Name="Named view" SelectedItem="{Binding SelectedNamedView}"
                               IsVisible="{Binding HasNamedViews}" />
-                    <UniformGrid Columns="3" IsVisible="{Binding HasNamedViews}">
-                      <Button Content="Save" Command="{Binding SaveNamedViewCommand}" HorizontalAlignment="Stretch"
+                    <StackPanel Orientation="Horizontal" Spacing="2" IsVisible="{Binding HasNamedViews}">
+                      <Button Content="Save" Command="{Binding SaveNamedViewCommand}"
                               ToolTip.Tip="Store settings for this view. Save the model in Rhino to keep them." />
-                      <Button Content="Recall" Command="{Binding RecallNamedViewCommand}" HorizontalAlignment="Stretch" Margin="4,0"
+                      <Button Content="Recall" Command="{Binding RecallNamedViewCommand}"
                               ToolTip.Tip="Use this named view’s saved settings" />
-                      <Button Content="Forget" Command="{Binding ForgetNamedViewCommand}" HorizontalAlignment="Stretch"
+                      <Button Content="Forget" Command="{Binding ForgetNamedViewCommand}"
                               ToolTip.Tip="Remove settings from this named view" />
-                    </UniformGrid>
+                    </StackPanel>
                     <CheckBox Content="Auto-recall settings" IsChecked="{Binding RecallOnViewRestore}" IsVisible="{Binding HasNamedViews}" />
                     <TextBlock Classes="hint" Text="{Binding NamedViewHint}" />
                   </StackPanel>
-                </Border>
-                <Border Classes="group" IsVisible="{Binding ShowGhost}">
-                  <StackPanel>
-                    <TextBlock Classes="label" Text="RHINO SCENE" Margin="0,0,0,6" />
+                </StackPanel>
+                <StackPanel IsVisible="{Binding ShowGhost}">
+                  <TextBlock Classes="section" Text="RHINO SCENE" />
+                  <StackPanel Classes="rows">
                     <CheckBox Content="Rhino lights" IsVisible="{Binding ShowRhinoLights}" IsChecked="{Binding DocumentLights}" />
                     <CheckBox Content="Window portals" IsVisible="{Binding ShowPhotoOptions}" IsChecked="{Binding WindowPortals}"
                               ToolTip.Tip="Guide Photo sampling through glazed openings." />
                     <CheckBox Content="Rhino ground plane" IsVisible="{Binding ShowPhotoOptions}" IsChecked="{Binding DocumentGround}"
                               ToolTip.Tip="Use the document ground in Photo, including its shadow-only setting." />
-                    <TextBlock Text="Ghost layer as glass" Margin="0,8,0,6" />
-                    <ComboBox ItemsSource="{Binding GhostChoices}" AutomationProperties.Name="Ghost layer as glass" SelectedItem="{Binding GhostLayer}"
-                              ToolTip.Tip="Render a layer as glass without changing the model." />
-                  </StackPanel>
-                </Border>
-                <Border Classes="group">
-                  <StackPanel Spacing="8">
-                    <TextBlock Classes="label" Text="RENDER SETTINGS" />
-                    <Grid ColumnDefinitions="*,122">
-                      <TextBlock Text="Max samples" VerticalAlignment="Center" />
-                      <NumericUpDown Grid.Column="1" AutomationProperties.Name="Maximum samples" Value="{Binding MaxSamples}"
-                                     Minimum="0" Maximum="65536" Increment="64" FormatString="0" />
-                    </Grid>
-                    <TextBlock Classes="hint" Text="Set to 0 for an unlimited preview and 256 samples on export." />
-                    <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
-                      <TextBlock Text="Preview resolution" />
-                      <TextBlock Grid.Column="1" Classes="data" Text="{Binding ResolutionScaleText}" />
-                    </Grid>
-                    <Slider Minimum="0.25" AutomationProperties.Name="Preview resolution scale" Maximum="2" Value="{Binding ResolutionScale}"
-                            TickFrequency="0.05" IsSnapToTickEnabled="True" />
-                  </StackPanel>
-                </Border>
-                <Border Classes="group">
-                  <StackPanel Spacing="8">
-                    <TextBlock Classes="label" Text="RENDER DEVICE" />
-                    <TextBlock Text="{Binding RenderDevice}" TextWrapping="Wrap" />
-                    <TextBlock Classes="hint" Text="{Binding FallbackReason}" TextWrapping="Wrap"
-                               IsVisible="{Binding FallbackReason, Converter={x:Static ObjectConverters.IsNotNull}}"
-                               AutomationProperties.LiveSetting="Polite" />
-                    <Grid ColumnDefinitions="*,Auto">
-                      <TextBlock Text="Denoising" />
-                      <TextBlock Grid.Column="1" Classes="data" Text="{Binding DenoiseDevice}" />
+                    <Grid ColumnDefinitions="*,112" ToolTip.Tip="Render a layer as glass without changing the model.">
+                      <TextBlock Text="Ghost layer" VerticalAlignment="Center" />
+                      <ComboBox Grid.Column="1" ItemsSource="{Binding GhostChoices}" AutomationProperties.Name="Ghost layer as glass"
+                                SelectedItem="{Binding GhostLayer}" />
                     </Grid>
                   </StackPanel>
-                </Border>
-                <Button Classes="quiet" Content="Third-party notices" Click="OpenNotices" Margin="10,6" />
+                </StackPanel>
+                <TextBlock Classes="section" Text="RENDER" />
+                <StackPanel Classes="rows">
+                  <Grid ColumnDefinitions="*,112" ToolTip.Tip="Set to 0 for an unlimited preview and 256 samples on export.">
+                    <TextBlock Text="Max samples" VerticalAlignment="Center" />
+                    <NumericUpDown Grid.Column="1" AutomationProperties.Name="Maximum samples" Value="{Binding MaxSamples}"
+                                   Minimum="0" Maximum="65536" Increment="64" FormatString="0" />
+                  </Grid>
+                  <views:SliderField Label="Preview scale" ValueText="{Binding ResolutionScaleText}"
+                                     Minimum="0.25" Maximum="2" Value="{Binding ResolutionScale}"
+                                     AutomationProperties.Name="Preview resolution scale" TickFrequency="0.05" IsSnapToTickEnabled="True" />
+                </StackPanel>
+                <TextBlock Classes="section" Text="DEVICE" />
+                <StackPanel Classes="rows">
+                  <TextBlock Text="{Binding RenderDevice}" TextWrapping="Wrap" />
+                  <TextBlock Classes="hint" Text="{Binding FallbackReason}"
+                             IsVisible="{Binding FallbackReason, Converter={x:Static ObjectConverters.IsNotNull}}"
+                             AutomationProperties.LiveSetting="Polite" />
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="Denoising" />
+                    <TextBlock Grid.Column="1" Classes="data" Text="{Binding DenoiseDevice}" />
+                  </Grid>
+                  <Button Classes="quiet" Content="Third-party notices" Click="OpenNotices" Padding="0" Margin="0,2,0,0"
+                          FontWeight="Normal" Foreground="{DynamicResource RsMuted}" />
+                </StackPanel>
               </StackPanel>
             </ScrollViewer>
-          </Grid>
+          </Panel>
         </Border>
       </Panel>
-    </Grid>
+    </Panel>
   </Grid>
 </Window>

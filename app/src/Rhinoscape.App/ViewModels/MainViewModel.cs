@@ -157,6 +157,9 @@ public partial class MainViewModel : ObservableObject
         if (IsLine) PushLook();
     }
     public CameraData? Camera => _host?.Camera;
+    private double? _frameAspect;
+    /// <summary>Rhino's viewport shape, marked inside the pane when it differs.</summary>
+    public double? FrameAspect => _frameAspect;
     public bool IsPerspective => Camera is { Projection: not Projection.Parallel };
     public bool IsTwoPoint => Camera?.Projection == Projection.TwoPoint;
     public string ProjectionLabel => Camera?.Projection switch
@@ -534,6 +537,11 @@ public partial class MainViewModel : ObservableObject
         }
         if (StatusMessage == WaitingForPreview) StatusMessage = null;
         if (Frame == null || Camera != _lastCamera) NotifyCamera();
+        if (_frameAspect != _host?.FrameAspect)
+        {
+            _frameAspect = _host?.FrameAspect;
+            OnPropertyChanged(nameof(FrameAspect));
+        }
         Frame = image;
         if (info.samples == 0)
         {

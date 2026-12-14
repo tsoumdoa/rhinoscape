@@ -45,9 +45,10 @@ once and keep exploring, choose **Match Rhino view** from the projection menu
 in Free. The camera lock holds the current composition.
 
 Use the **view cube** to snap to a face, edge or isometric corner. Drag it to
-orbit. **Views** lists the six world views and an isometric view. These
-shortcuts use parallel projection. The bottom toolbar switches between
-**Parallel** (orthographic), **Perspective** and **Two-point perspective**.
+orbit. The projection menu at the top left of the view lists the six world
+views and an isometric view. These shortcuts use parallel projection. The same
+menu switches between **Parallel** (orthographic), **Perspective** and
+**Two-point perspective**.
 Two-point keeps verticals parallel. Drag up or down to shift the lens.
 
 | Control | Action |

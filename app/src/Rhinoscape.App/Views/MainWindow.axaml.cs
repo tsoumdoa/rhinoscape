@@ -107,8 +107,6 @@ public partial class MainWindow : Window
         _vm?.ViewportResized(size.Width, size.Height - Toolbar.Height);
     }
 
-    private void CloseDrawer(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => DismissDrawer();
-
     private void DismissDrawer()
     {
         if (_vm == null) return;
@@ -247,7 +245,7 @@ public partial class MainWindow : Window
 
     private void ChooseView(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        ViewsButton.Flyout?.Hide();
+        ProjectionButton.Flyout?.Hide();
         if (sender is Button { Content: string label })
             _vm?.Orient(label == "Isometric" ? new Vec3(1, -1, 1) :
                 ViewCube.Faces.Single(face => face.Label == label).Normal);
@@ -260,20 +258,20 @@ public partial class MainWindow : Window
         Viewport.Focus();
     }
 
-    // Image.Stretch=Uniform also applies in Focus and with an inspector open.
+    // The camera's own frame inside the pane. The render around it is the same
+    // view continued, so pointer positions outside the frame stay valid.
     private Rect FrameRect()
     {
-        var size = Viewport.Bounds.Size;
-        if (_vm?.Frame?.Size is not { Width: > 0, Height: > 0 } frame) return new Rect(size);
-        var scale = Math.Min(size.Width / frame.Width, size.Height / frame.Height);
-        var fit = frame * scale;
-        return new Rect((size.Width - fit.Width) / 2, (size.Height - fit.Height) / 2, fit.Width, fit.Height);
+        var pane = Viewport.Bounds.Size;
+        if (_vm?.FrameAspect is { } aspect) return RenderController.FrameIn(pane, aspect);
+        return _vm?.Frame?.Size is { Width: > 0, Height: > 0 } frame
+            ? RenderController.FrameIn(pane, frame.Width / frame.Height) : new Rect(pane);
     }
 
     private Point? FramePoint(Point pointer)
     {
         var frame = FrameRect();
-        if (frame.Height <= 0 || !frame.Contains(pointer)) return null;
+        if (frame.Height <= 0) return null;
         var offset = pointer - frame.Center;
         return new Point(offset.X / frame.Height, -offset.Y / frame.Height);
     }

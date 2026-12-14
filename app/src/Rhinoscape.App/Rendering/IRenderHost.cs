@@ -56,6 +56,10 @@ public interface IRenderHost
     CameraData? Camera { get; }
     bool MatchRhinoView() => false;
     double Aspect => 1;
+
+    /// <summary>Rhino's viewport shape, when known. The view fills its pane and
+    /// marks this frame inside it.</summary>
+    double? FrameAspect => null;
     Bounds3? Extents => null;
     Bounds3? Pick(double x, double y) => null;
     void SetLocalCamera(CameraData camera);

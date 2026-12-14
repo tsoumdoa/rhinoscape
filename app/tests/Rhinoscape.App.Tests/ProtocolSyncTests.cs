@@ -452,11 +452,28 @@ public class ProtocolSyncTests
     }
 
     [Fact]
-    public void Render_size_letterboxes_to_the_rhino_aspect()
+    public void The_preview_fills_its_pane_and_keeps_the_rhino_frame_inside()
     {
-        Assert.Equal((1000u, 500u), Rendering.RenderController.RenderSize(1000, 800, 1, 2.0));   // wide: bars top/bottom
-        Assert.Equal((400u, 800u), Rendering.RenderController.RenderSize(1000, 800, 1, 0.5));    // tall: bars left/right
-        Assert.Equal((500u, 400u), Rendering.RenderController.RenderSize(1000, 800, 0.5, null)); // no aspect: fill
+        var pane = new Avalonia.Size(1000, 800);
+        Assert.Equal((500u, 400u), Rendering.RenderController.RenderSize(1000, 800, 0.5));
+        Assert.Equal(new Avalonia.Rect(0, 150, 1000, 500), Rendering.RenderController.FrameIn(pane, 2.0)); // wide: more above and below
+        Assert.Equal(new Avalonia.Rect(300, 0, 400, 800), Rendering.RenderController.FrameIn(pane, 0.5));  // tall: more left and right
+        Assert.Equal(new Avalonia.Rect(pane), Rendering.RenderController.FrameIn(pane, null));
+
+        // Only a pane narrower than the frame needs a taller frustum.
+        Assert.Equal(1.6, ViewCamera.Overscan(2.0, 1.25), 12);
+        Assert.Equal(1, ViewCamera.Overscan(0.5, 1.25));
+        Assert.Equal(1, ViewCamera.Overscan(null, 1.25));
+
+        var camera = new CameraData(new(0, -5, 2), default, Vec3.UnitZ, FovYDeg: 40, OrthoHeight: 10, LensShiftX: .2, LensShiftY: -.1);
+        Assert.Same(camera, ViewCamera.Widen(camera, 1));
+        var wide = ViewCamera.Widen(camera, 1.6);
+        Assert.Equal(1.6 * Math.Tan(20 * Math.PI / 180), Math.Tan(wide.FovYDeg * Math.PI / 360), 12);
+        Assert.Equal(16, wide.OrthoHeight, 12);
+        // The frame keeps its centre: shifts are measured in frame heights.
+        Assert.Equal(.125, wide.LensShiftX, 12);
+        Assert.Equal(-.0625, wide.LensShiftY, 12);
+        Assert.Equal((camera.Eye, camera.Target, camera.Up), (wide.Eye, wide.Target, wide.Up));
     }
 
     [Fact]
