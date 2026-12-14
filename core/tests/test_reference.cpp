@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "backends/reference/reference_backend.h"
+#include "ground_matte.h"
 #include "key_light.h"
 #include "test_util.h"
 
@@ -476,4 +477,86 @@ TEST_CASE("reference modes: AO, toon and x-ray approximate the Cycles modes") {
             }
     }
     rs_session_destroy(s);
+}
+
+TEST_CASE("reference: the generated ground over a transparent film leaves only its shadow, in alpha") {
+    rs_session* s = make_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    REQUIRE(rs_instance_remove(s, 1) == RS_OK); // nothing under the box: the ground is generated
+    auto env = sun_sky(0.6, 0.3, 0.6);          // shadow falls to the camera's side of the box
+    rs_environment_set(s, &env);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const auto shade = box_px({-1.6, -0.9, 0.0}), corner = box_px({0.3, -1.4, 0.0}), lit = box_px({2.5, -2.5, 0.0});
+    auto alpha = [](const RefFrame& f, std::pair<int, int> px) {
+        double a = 0;
+        for (int y = px.second - 1; y <= px.second + 1; ++y)
+            for (int x = px.first - 1; x <= px.first + 1; ++x) a += f.color[(size_t(y) * kW + size_t(x)) * 4 + 3];
+        return a / 9;
+    };
+    for (rs_mode mode : {RS_MODE_PHOTO, RS_MODE_AO, RS_MODE_TOON}) {
+        CAPTURE(int(mode));
+        auto rset = settings(kW, kH, mode, 32);
+        rset.surface = RS_SURFACE_CLAY;
+        rset.flags = RS_RENDER_GROUND;
+        const RefFrame opaque = ref_render(s, w, 1, rset);
+        rset.flags = RS_RENDER_GROUND | RS_RENDER_TRANSPARENT;
+        const RefFrame t = ref_render(s, w, 1, rset);
+        rset.flags = RS_RENDER_TRANSPARENT;
+        const RefFrame none = ref_render(s, w, 1, rset);
+
+        CHECK(alpha(opaque, lit) == doctest::Approx(1.0));
+        CHECK(alpha(t, lit) < 0.03);
+        CHECK(luma(t.at(lit)) < 1e-6);
+        const auto dark = mode == RS_MODE_AO ? corner : shade;
+        MESSAGE("shadow alpha " << alpha(t, dark));
+        CHECK(alpha(t, dark) > 0.1);
+        CHECK(alpha(t, dark) < 0.95);
+        CHECK(luma(t.at(dark)) < 1e-6);
+        // Without the ground the same pixels are empty.
+        CHECK(alpha(none, dark) == doctest::Approx(0.0));
+        // The ground has no object id; the box keeps its own.
+        for (size_t i = 0; i < t.id.size(); ++i) CHECK((t.id[i] == -1.0f || t.id[i] == 2.0f));
+        CHECK(t.id == opaque.id);
+    }
+    rs_session_destroy(s);
+}
+
+TEST_CASE("ground matte: the shadow fades before the plane ends and smoothing leaves the model alone") {
+    const float half = rs::ground::half_size(2, 3, 1);
+    CHECK(half == 24.0f);
+    CHECK(rs::ground::shadow_fade(0, half) == 1.0f);
+    CHECK(rs::ground::shadow_fade(0.3f * half, half) == 1.0f);
+    CHECK(rs::ground::shadow_fade(0.6f * half, half) > 0.0f);
+    CHECK(rs::ground::shadow_fade(0.6f * half, half) < 1.0f);
+    CHECK(rs::ground::shadow_fade(0.86f * half, half) == 0.0f);
+    CHECK(rs::ground::smoothing_radius(1) == 8);
+    CHECK(rs::ground::smoothing_radius(256) == 0);
+
+    rs::FrameBuffers fb;
+    fb.width = 32, fb.height = 8;
+    fb.color.assign(32 * 8 * 4, 0.0f);
+    fb.object_id.assign(32 * 8, -1.0f);
+    for (uint32_t i = 0; i < 32 * 8; ++i) fb.color[i * 4 + 3] = (i % 2) ? 0.4f : 0.0f; // noisy shadow
+    for (uint32_t y = 0; y < 8; ++y) { // a model in the right half
+        for (uint32_t x = 16; x < 32; ++x) {
+            float* c = &fb.color[(y * 32 + x) * 4];
+            c[0] = 0.5f, c[1] = 0.25f, c[2] = 0.125f, c[3] = 1.0f;
+            fb.object_id[y * 32 + x] = 7;
+        }
+    }
+    const auto before = fb.color;
+    rs::ground::smooth_shadow_alpha(fb, 2);
+    for (uint32_t y = 0; y < 8; ++y)
+        for (uint32_t x = 0; x < 32; ++x) {
+            const size_t i = (y * 32 + x) * 4;
+            if (x >= 16) {
+                for (int k = 0; k < 4; ++k) CHECK(fb.color[i + k] == before[i + k]);
+            } else {
+                CHECK(fb.color[i + 3] == doctest::Approx(0.2f).epsilon(0.15)); // the mean of 0 and 0.4
+                CHECK(fb.color[i] == 0.0f);
+            }
+        }
 }

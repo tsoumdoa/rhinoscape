@@ -1224,3 +1224,132 @@ TEST_CASE("cycles: the AO overlay reaches preview renders and leaves the render 
     }
     rs_session_destroy(s);
 }
+
+// ---- shadow-only ground over a transparent background ----
+
+namespace {
+
+double mean_alpha(const Frame& f, uint32_t W, std::pair<int, int> px, int r = 1) {
+    double s = 0;
+    int n = 0;
+    for (int y = px.second - r; y <= px.second + r; ++y)
+        for (int x = px.first - r; x <= px.first + r; ++x, ++n) s += f.color[(size_t(y) * W + size_t(x)) * 4 + 3];
+    return s / n;
+}
+
+// Mean colour over the pixels that show the sphere (object 3) in both frames.
+std::array<double, 3> model_mean(const Frame& f, const Frame& other) {
+    std::array<double, 3> s{};
+    size_t n = 0;
+    for (size_t i = 0; i < f.id.size(); ++i)
+        if (f.id[i] == 3 && other.id[i] == 3 && f.color[i * 4 + 3] > 0.999f) {
+            for (int k = 0; k < 3; ++k) s[k] += f.color[i * 4 + k];
+            ++n;
+        }
+    REQUIRE(n > 500);
+    for (double& v : s) v /= double(n);
+    return s;
+}
+
+// Colour, object id, depth and (when the mode renders it) normal.
+Frame read_ground_frame(rs_session* s, FrameWaiter& w, uint64_t rev, const rs_render_settings& rset) {
+    w.reset();
+    REQUIRE(rs_render_start(s, &rset) == RS_OK);
+    REQUIRE(w.wait_converged(rev, 60000));
+    const uint32_t W = rset.width, H = rset.height;
+    Frame f;
+    f.info.struct_size = sizeof f.info;
+    f.color.resize(size_t(W) * H * 4);
+    f.id.resize(size_t(W) * H);
+    f.depth.resize(size_t(W) * H);
+    REQUIRE(rs_frame_read_linear_into(s, f.color.data(), W * 16, W, H, &f.info) == RS_OK);
+    REQUIRE(rs_frame_read_pass(s, RS_PASS_OBJECT_ID, f.id.data(), W * 4, nullptr) == RS_OK);
+    REQUIRE(rs_frame_read_pass(s, RS_PASS_DEPTH, f.depth.data(), W * 4, nullptr) == RS_OK);
+    f.normal.resize(size_t(W) * H * 4);
+    if (rs_frame_read_pass(s, RS_PASS_NORMAL, f.normal.data(), W * 16, nullptr) != RS_OK) f.normal.clear();
+    return f;
+}
+
+} // namespace
+
+TEST_CASE("cycles: the generated ground over a transparent film leaves only its shadow, in alpha") {
+    // A sphere with nothing under it: RS_RENDER_GROUND generates the ground.
+    rs_session* s = cycles_session(RS_DEVICE_CPU, RS_DENOISE_CPU);
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    sphere_scene(s);
+    REQUIRE(rs_instance_remove(s, 1) == RS_OK);
+    // Photo's ground is the document's (automatic: at the model's base), so
+    // the opaque render has the same ground to compare with.
+    auto env = sun_sky(-0.7, -0.2, 0.6);
+    env.ground_mode = 2;
+    rs_environment_set(s, &env);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const uint32_t W = 200, H = 150;
+    const auto shadow_px = project(kSphereCamera, W, H, {1.4, 0.4, 0.0}); // the sun's cast shadow
+    const auto contact_px = project(kSphereCamera, W, H, {1.05, -0.35, 0.0}); // beside the sphere's foot
+    const auto lit_px = project(kSphereCamera, W, H, {-2.5, -1.5, 0.0});
+    for (rs_mode mode : {RS_MODE_PHOTO, RS_MODE_AO, RS_MODE_TOON}) {
+        CAPTURE(int(mode));
+        auto rset = settings(W, H, mode, mode == RS_MODE_TOON ? 8 : 32);
+        rset.surface = RS_SURFACE_CLAY;
+        rset.flags = RS_RENDER_GROUND;
+        const Frame opaque = read_ground_frame(s, w, 1, rset);
+        rset.flags = RS_RENDER_GROUND | RS_RENDER_TRANSPARENT;
+        const Frame t = read_ground_frame(s, w, 1, rset);
+        if (mode == RS_MODE_PHOTO) CHECK(t.info.denoised);
+
+        // Opaque: the ground is there as before.
+        CHECK(mean_alpha(opaque, W, lit_px) == doctest::Approx(1.0));
+        CHECK(lum(mean_rgb(opaque, W, lit_px)) > 0.3);
+
+        // Transparent: the unshadowed ground is gone...
+        CHECK(mean_alpha(t, W, lit_px) < 0.03);
+        CHECK(lum(mean_rgb(t, W, lit_px)) < 0.002);
+        // ...and the shadow stays as black with partial alpha.
+        const auto dark_px = mode == RS_MODE_AO ? contact_px : shadow_px;
+        const double a = mean_alpha(t, W, dark_px);
+        MESSAGE("shadow alpha " << a);
+        CHECK(a > 0.1);
+        CHECK(a < 0.95);
+        CHECK(lum(mean_rgb(t, W, dark_px)) < 0.002);
+
+        // The model looks as it does on the opaque ground.
+        const auto mt = model_mean(t, opaque), mo = model_mean(opaque, t);
+        for (int k = 0; k < 3; ++k) CHECK(mt[k] == doctest::Approx(mo[k]).epsilon(0.03));
+
+        // The ground is in no pass: no object id, depth, normal or albedo.
+        size_t ground_px = 0;
+        for (size_t i = 0; i < t.id.size(); ++i) {
+            CHECK((t.id[i] == -1.0f || t.id[i] == 3.0f));
+            if (t.id[i] != -1.0f) continue;
+            ++ground_px;
+            if (!std::isinf(t.depth[i])) FAIL_CHECK("ground depth at " << i);
+            if (!t.normal.empty() && (t.normal[i * 4] != 0 || t.normal[i * 4 + 1] != 0 || t.normal[i * 4 + 2] != 0))
+                FAIL_CHECK("ground normal at " << i);
+        }
+        CHECK(ground_px > size_t(W) * H / 2);
+
+        // Live preview: few samples, preview flag, the same picture in outline.
+        rset.flags |= RS_RENDER_PREVIEW;
+        rset.max_samples = 2;
+        const Frame p = read_ground_frame(s, w, 1, rset);
+        MESSAGE("preview alpha lit " << mean_alpha(p, W, lit_px) << " shadow " << mean_alpha(p, W, dark_px));
+        CHECK(mean_alpha(p, W, lit_px) < 0.05);
+        CHECK(mean_alpha(p, W, dark_px) > 0.05);
+    }
+    // Photo without a document ground: over a transparent film the ground
+    // switch still gives the model a shadow-only ground.
+    env.ground_mode = 0;
+    rs_environment_set(s, &env);
+    REQUIRE(rs_scene_commit(s, 2) == RS_OK);
+    auto rset = settings(W, H, RS_MODE_PHOTO, 16);
+    rset.flags = RS_RENDER_GROUND | RS_RENDER_TRANSPARENT;
+    const Frame t = read_ground_frame(s, w, 2, rset);
+    CHECK(mean_alpha(t, W, lit_px) < 0.03);
+    CHECK(mean_alpha(t, W, shadow_px) > 0.1);
+    rset.flags = RS_RENDER_TRANSPARENT;
+    CHECK(mean_alpha(read_ground_frame(s, w, 2, rset), W, shadow_px) < 0.01);
+    rs_session_destroy(s);
+}

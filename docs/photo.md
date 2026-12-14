@@ -120,6 +120,17 @@ state, manual elevation or automatic altitude and shadow-only setting. A
 transparent export uses a shadow catcher. The generated floor has a neutral
 finish and uses ID zero. Custom ground materials are not translated.
 
+With a transparent background, or a colour or gradient backdrop, the ground
+itself is invisible: only its shadow stays, as dark semi-transparent pixels in
+the frame's alpha, so it darkens the backdrop and a transparent PNG or EXR
+keeps it. The same holds for the ground of AO (its contact occlusion) and Toon
+(its hard cast shadow). The shadow fades out between about three and seven
+times the model's size from its centre, so it never ends at the plane's edge.
+In that case the switch also works without a Rhino ground plane: it puts a
+shadow-only ground at the model's base, so a model without a site does not
+float on the backdrop. The ground is in no pass: no depth, object ID, normal
+or outline.
+
 ## Verification and release boundaries
 
 Run `pwsh -File packaging/build.ps1 -RequireNotices` after the
