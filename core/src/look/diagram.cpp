@@ -144,16 +144,17 @@ struct View {
     Point eye, forward, right, up;
     bool ortho;
     double scale, inv_scale, cx, cy, weight, near_z;
+    double r_outline = 0.74, r_crease = 0.46; // stroke radius per unit weight
     std::vector<uint8_t> ink;
 
-    View(const FrameBuffers& f, const Camera& c)
+    View(const FrameBuffers& f, const Camera& c, bool with_ink = true)
         : frame(f), cam(c), eye(vec(c.eye)), forward((vec(c.target) - eye).unit()),
           right(forward.cross(vec(c.up)).unit()), up(right.cross(forward)), ortho(c.projection == RS_PROJ_PARALLEL),
           scale(f.height / (ortho ? c.ortho_height : 2 * std::tan(c.fov_y_deg * 0.008726646259971648))),
           inv_scale(1.0 / scale),
           cx(f.width * 0.5 - f.height * c.lens_shift[0]), cy(f.height * 0.5 + f.height * c.lens_shift[1]),
           weight(std::clamp(f.height / 900.0, 0.9, 3.0)), near_z(std::max(c.near_clip, 1e-6)),
-          ink(size_t(f.width) * f.height) {}
+          ink(with_ink ? size_t(f.width) * f.height : 0) {}
 
     // Composes world-from-local M with camera-from-world into a 3x4 double matrix.
     void compose_transform(const std::array<double, 16>& m, double out[12]) const {
@@ -234,7 +235,7 @@ struct View {
         const Point d = b - a;
         const double len2 = d.x * d.x + d.y * d.y;
         if (!(len2 > 1e-8) || !std::isfinite(len2)) return;
-        const double radius = (outline ? 0.74 : 0.46) * weight + 0.5;
+        const double radius = (outline ? r_outline : r_crease) * weight + 0.5;
         const double radius2 = radius * radius;
         const double width = steep ? frame.height : frame.width;
         const double height = steep ? frame.width : frame.height;
@@ -320,13 +321,19 @@ struct DrawScratch {
     }
 };
 
-void draw_mesh(View& view, const Mesh& mesh, const Instance& instance, DrawScratch& scratch, bool concurrent) {
+// Classifies the mesh edges seen from the view and calls sink(u, v, outline)
+// for every edge to draw (welded vertex ids into scratch.points, camera space).
+// Outline: boundary or silhouette; otherwise a crease. Returns the topology,
+// or null when the instance is culled.
+template <class Sink>
+const DiagramMesh* classify_edges(const View& view, const Mesh& mesh, const Instance& instance, DrawScratch& scratch,
+                                  Sink&& sink) {
     double c[12];
     view.compose_transform(instance.transform, c);
-    if (!view.bounds_visible(mesh.local_bounds(), c)) return;
+    if (!view.bounds_visible(mesh.local_bounds(), c)) return nullptr;
 
     const DiagramMesh& topo = diagram_mesh_of(mesh);
-    if (topo.edges.empty()) return;
+    if (topo.edges.empty()) return nullptr;
 
     const size_t nv = topo.positions.size();
     scratch.points.resize(nv);
@@ -356,27 +363,26 @@ void draw_mesh(View& view, const Mesh& mesh, const Instance& instance, DrawScrat
         scratch.tri_flags[t] = uint8_t(1u | (facing ? 2u : 0u));
     }
 
-    const auto& pts = scratch.points;
     const auto& tri_n = scratch.tri_n;
     const auto& tri_flags = scratch.tri_flags;
     for (const auto& e : topo.edges) {
         if (e.extra_count == 0) {
             const uint8_t f0 = tri_flags[e.t0];
             if (e.t1 == DiagramMesh::kNone) {
-                if (f0 & 1u) view.stroke(pts[e.u], pts[e.v], true, concurrent);
+                if (f0 & 1u) sink(e.u, e.v, true);
                 continue;
             }
             const uint8_t f1 = tri_flags[e.t1];
             const bool v0 = (f0 & 1u) != 0, v1 = (f1 & 1u) != 0;
             if (!v0 && !v1) continue;
             if (v0 != v1) {
-                view.stroke(pts[e.u], pts[e.v], true, concurrent);
+                sink(e.u, e.v, true);
                 continue;
             }
             const double cosine = tri_n[e.t0].dot(tri_n[e.t1]);
             const bool crease = std::abs(cosine) < 0.819152;
             const bool silhouette = ((f0 ^ f1) & 2u) != 0 && cosine > -0.999999;
-            if (silhouette || crease) view.stroke(pts[e.u], pts[e.v], silhouette, concurrent);
+            if (silhouette || crease) sink(e.u, e.v, silhouette);
         } else {
             bool has_ref = false, boundary = true, crease = false, silhouette = false, ref_facing = false;
             Point ref_n{};
@@ -398,9 +404,16 @@ void draw_mesh(View& view, const Mesh& mesh, const Instance& instance, DrawScrat
                 }
             }
             if (has_ref && (boundary || silhouette || crease))
-                view.stroke(pts[e.u], pts[e.v], boundary || silhouette, concurrent);
+                sink(e.u, e.v, boundary || silhouette);
         }
     }
+    return &topo;
+}
+
+void draw_mesh(View& view, const Mesh& mesh, const Instance& instance, DrawScratch& scratch, bool concurrent) {
+    const auto& pts = scratch.points;
+    classify_edges(view, mesh, instance, scratch,
+                   [&](uint32_t u, uint32_t v, bool outline) { view.stroke(pts[u], pts[v], outline, concurrent); });
 }
 
 // Avoid bleeding contact shadows across object boundaries.
@@ -448,18 +461,13 @@ inline float contact_at(const float* ao_data, const float* oid_data, bool has_oi
     return std::isfinite(ao) ? 1.f - std::clamp(ao, 0.f, 1.f) : 0.f;
 }
 
-} // namespace
+struct DrawItem {
+    uint64_t id;
+    const Instance* inst;
+    const Mesh* mesh;
+};
 
-void line(const SceneSnapshot& scene, const FrameBuffers& f, std::vector<uint8_t>& out, float weight) {
-    const size_t count = size_t(f.width) * f.height;
-    if (f.depth.size() != count) return;
-    View view(f, scene.camera);
-    view.weight *= weight;
-
-    struct DrawItem {
-        const Instance* inst;
-        const Mesh* mesh;
-    };
+std::vector<DrawItem> visible_items(const SceneSnapshot& scene) {
     std::vector<DrawItem> items;
     items.reserve(scene.instances.size());
     for (const auto& [id, inst] : scene.instances) {
@@ -467,9 +475,14 @@ void line(const SceneSnapshot& scene, const FrameBuffers& f, std::vector<uint8_t
         auto layer = scene.layers.find(inst.layer_id);
         if (layer != scene.layers.end() && !layer->second.visible) continue;
         auto mesh = scene.meshes.find(inst.mesh_id);
-        if (mesh != scene.meshes.end() && mesh->second) items.push_back({&inst, mesh->second.get()});
+        if (mesh != scene.meshes.end() && mesh->second) items.push_back({id, &inst, mesh->second.get()});
     }
+    return items;
+}
 
+// Rasterizes the visible mesh edges into view.ink (max coverage per pixel).
+void draw_edges(View& view, const SceneSnapshot& scene) {
+    const std::vector<DrawItem> items = visible_items(scene);
     // Project and rasterize instances in parallel. Each mesh's topology cache
     // (often a handful of meshes shared by thousands of instances) is built
     // lazily on first use inside the loop; std::call_once in diagram_mesh_of
@@ -485,6 +498,264 @@ void line(const SceneSnapshot& scene, const FrameBuffers& f, std::vector<uint8_t
         DrawScratch scratch;
         for (const auto& it : items) draw_mesh(view, *it.mesh, *it.inst, scratch, false);
     }
+}
+
+inline uint32_t mix32(uint32_t h) {
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    h *= 0x846ca68bu;
+    h ^= h >> 16;
+    return h;
+}
+
+// ---- stroke chains (Sketch and Blueprint) ----
+
+struct ChainScratch {
+    static constexpr uint32_t kNone = ~0u;
+    std::vector<uint32_t> eu, ev;   // drawn edges, welded vertex ids
+    std::vector<uint8_t> eo, used;  // outline flag, consumed by a chain
+    std::vector<uint32_t> head;     // per vertex: first incidence, kNone when untouched
+    std::vector<uint32_t> next, inc_edge;
+    std::vector<uint32_t> fwd_v, bwd_v;
+    std::vector<uint8_t> fwd_o, bwd_o;
+    std::vector<uint32_t> chain_v;  // vertex ids of the current chain
+    std::vector<uint8_t> chain_o;   // outline flag of the segment starting at each vertex
+    DrawScratch draw;
+};
+
+struct StrokeBuilder {
+    const View& view;
+    double margin;
+    std::vector<StrokePoint>& points;
+    std::vector<Stroke>& strokes;
+    Stroke cur{};
+    bool open = false;
+
+    void finish(bool cut) {
+        if (!open) return;
+        open = false;
+        cur.count = uint32_t(points.size()) - cur.begin;
+        if (cut) cur.flags |= Stroke::kCutEnd;
+        if (cur.count >= 2) strokes.push_back(cur);
+        else points.resize(cur.begin);
+    }
+    void begin(const StrokePoint& p, uint32_t seed, uint32_t object, bool cut) {
+        cur = {};
+        cur.begin = uint32_t(points.size());
+        cur.seed = seed;
+        cur.object = object;
+        cur.flags = cut ? Stroke::kCutStart : 0;
+        points.push_back(p);
+        open = true;
+    }
+    StrokePoint screen(Point c, float outline) const {
+        const Point s = view.project(c);
+        return {float(s.x), float(s.y), s.z, outline};
+    }
+    // One camera-space segment of a chain. Clips to the near and far planes,
+    // then to the image (with a margin), and starts a new stroke at every cut.
+    void segment(Point a, Point b, float outline, uint32_t seed, uint32_t object) {
+        const double near_z = view.near_z, far_z = view.cam.far_clip;
+        bool cut_a = false, cut_b = false;
+        if (a.z < near_z && b.z < near_z) return finish(true);
+        if (a.z > far_z && b.z > far_z) return finish(true);
+        auto lerp = [](Point p, Point q, double t) { return p + (q - p) * t; };
+        if (a.z < near_z) a = lerp(a, b, (near_z - a.z) / (b.z - a.z)), cut_a = true;
+        else if (a.z > far_z) a = lerp(a, b, (far_z - a.z) / (b.z - a.z)), cut_a = true;
+        if (b.z < near_z) b = lerp(b, a, (near_z - b.z) / (a.z - b.z)), cut_b = true;
+        else if (b.z > far_z) b = lerp(b, a, (far_z - b.z) / (a.z - b.z)), cut_b = true;
+        StrokePoint pa = screen(a, outline), pb = screen(b, outline);
+        // Liang-Barsky against the image rectangle plus margin. The depth
+        // attribute (1/z or z) is affine in screen space.
+        const double x0 = -margin, y0 = -margin, x1 = view.frame.width + margin, y1 = view.frame.height + margin;
+        const double dx = double(pb.x) - pa.x, dy = double(pb.y) - pa.y;
+        double t0 = 0, t1 = 1;
+        auto clip = [&](double p, double q) {
+            if (p == 0) return q >= 0;
+            const double r = q / p;
+            if (p < 0) {
+                if (r > t1) return false;
+                if (r > t0) t0 = r;
+            } else {
+                if (r < t0) return false;
+                if (r < t1) t1 = r;
+            }
+            return true;
+        };
+        if (!std::isfinite(dx) || !std::isfinite(dy) ||
+            !(clip(-dx, pa.x - x0) && clip(dx, x1 - pa.x) && clip(-dy, pa.y - y0) && clip(dy, y1 - pa.y)))
+            return finish(true);
+        auto at = [&](double t) {
+            return StrokePoint{float(pa.x + dx * t), float(pa.y + dy * t), pa.w + (pb.w - pa.w) * t, outline};
+        };
+        if (t0 > 0) pa = at(t0), cut_a = true;
+        if (t1 < 1) pb = at(t1), cut_b = true;
+        if (!open || cut_a) {
+            finish(cut_a);
+            begin(pa, mix32(seed + uint32_t(strokes.size()) * 0x9E3779B9u), object, cut_a);
+        } else {
+            points.back().outline = outline;
+        }
+        points.push_back(pb);
+        if (cut_b) finish(true);
+    }
+};
+
+void extract_instance(const View& view, const DrawItem& item, ChainScratch& cs, double margin,
+                      std::vector<StrokePoint>& points, std::vector<Stroke>& strokes) {
+    cs.eu.clear();
+    cs.ev.clear();
+    cs.eo.clear();
+    const DiagramMesh* topo = classify_edges(view, *item.mesh, *item.inst, cs.draw, [&](uint32_t u, uint32_t v, bool o) {
+        cs.eu.push_back(u);
+        cs.ev.push_back(v);
+        cs.eo.push_back(o ? 1 : 0);
+    });
+    if (!topo || cs.eu.empty()) return;
+    const auto& pts = cs.draw.points;
+    const size_t ne = cs.eu.size();
+    if (cs.head.size() < topo->positions.size()) cs.head.resize(topo->positions.size(), ChainScratch::kNone);
+    cs.next.resize(2 * ne);
+    cs.inc_edge.resize(2 * ne);
+    cs.used.assign(ne, 0);
+    for (uint32_t e = 0; e < ne; ++e) {
+        for (int k = 0; k < 2; ++k) {
+            const uint32_t v = k ? cs.ev[e] : cs.eu[e];
+            const uint32_t slot = 2 * e + k;
+            cs.inc_edge[slot] = e;
+            cs.next[slot] = cs.head[v];
+            cs.head[v] = slot;
+        }
+    }
+    // Continue a chain through a vertex along the straightest unused edge
+    // within 40 degrees, so long lines split by triangulation and tessellated
+    // curves become one stroke; sharper turns end the stroke (a corner).
+    auto extend = [&](uint32_t start, uint32_t prev, uint32_t cur, std::vector<uint32_t>& vs, std::vector<uint8_t>& os) {
+        bool closed = false;
+        for (;;) {
+            const Point dir = (pts[cur] - pts[prev]).unit();
+            uint32_t best = ChainScratch::kNone, best_v = 0;
+            double best_cos = 0.766;
+            for (uint32_t slot = cs.head[cur]; slot != ChainScratch::kNone; slot = cs.next[slot]) {
+                const uint32_t e = cs.inc_edge[slot];
+                if (cs.used[e]) continue;
+                const uint32_t other = cs.eu[e] == cur ? cs.ev[e] : cs.eu[e];
+                const double c = dir.dot((pts[other] - pts[cur]).unit());
+                if (c > best_cos) best_cos = c, best = e, best_v = other;
+            }
+            if (best == ChainScratch::kNone) break;
+            cs.used[best] = 1;
+            os.push_back(cs.eo[best]);
+            vs.push_back(best_v);
+            if (best_v == start) {
+                closed = true;
+                break;
+            }
+            prev = cur;
+            cur = best_v;
+        }
+        return closed;
+    };
+    const uint32_t object = item.inst->object_index;
+    const uint32_t id_seed = mix32(uint32_t(item.id) ^ mix32(uint32_t(item.id >> 32) + 0x632BE5ABu));
+    StrokeBuilder sb{view, margin, points, strokes};
+    for (uint32_t e = 0; e < ne; ++e) {
+        if (cs.used[e]) continue;
+        cs.used[e] = 1;
+        const uint32_t u = cs.eu[e], v = cs.ev[e];
+        cs.fwd_v.assign({v});
+        cs.fwd_o.assign({cs.eo[e]});
+        cs.bwd_v.clear();
+        cs.bwd_o.clear();
+        const bool closed = extend(u, u, v, cs.fwd_v, cs.fwd_o);
+        if (!closed) extend(v, v, u, cs.bwd_v, cs.bwd_o);
+        // Chain = reverse(bwd) + u + fwd. Segment flags follow their start vertex.
+        cs.chain_v.clear();
+        cs.chain_o.clear();
+        for (size_t k = cs.bwd_v.size(); k-- > 0;) {
+            cs.chain_v.push_back(cs.bwd_v[k]);
+            cs.chain_o.push_back(cs.bwd_o[k]);
+        }
+        cs.chain_v.push_back(u);
+        for (size_t k = 0; k < cs.fwd_v.size(); ++k) {
+            cs.chain_o.push_back(cs.fwd_o[k]);
+            cs.chain_v.push_back(cs.fwd_v[k]);
+        }
+        const uint32_t seed = mix32(id_seed + 0x9E3779B9u * (e + 1));
+        const size_t first_stroke = strokes.size();
+        for (size_t k = 0; k + 1 < cs.chain_v.size(); ++k)
+            sb.segment(pts[cs.chain_v[k]], pts[cs.chain_v[k + 1]], cs.chain_o[k] ? 1.f : 0.f, seed, object);
+        sb.finish(false);
+        if (closed && strokes.size() == first_stroke + 1) strokes.back().flags |= Stroke::kClosed;
+    }
+    for (uint32_t e = 0; e < ne; ++e) cs.head[cs.eu[e]] = cs.head[cs.ev[e]] = ChainScratch::kNone;
+}
+
+} // namespace
+
+float contact_shadow(const float* ao, const float* object_id, uint32_t width, uint32_t height, uint32_t x, uint32_t y) {
+    return contact_at(ao, object_id, object_id != nullptr, width, height, x, y);
+}
+
+std::vector<uint8_t> edge_coverage(const SceneSnapshot& scene, const FrameBuffers& f, float weight, float outline_radius,
+                                   float crease_radius) {
+    const size_t count = size_t(f.width) * f.height;
+    if (f.depth.size() != count) return {};
+    View view(f, scene.camera);
+    view.weight *= weight;
+    view.r_outline = outline_radius;
+    view.r_crease = crease_radius;
+    draw_edges(view, scene);
+    return std::move(view.ink);
+}
+
+StrokeSet extract_strokes(const SceneSnapshot& scene, uint32_t width, uint32_t height, double margin) {
+    StrokeSet set;
+    set.width = width;
+    set.height = height;
+    FrameBuffers dims; // View reads only the size
+    dims.width = width;
+    dims.height = height;
+    const View view(dims, scene.camera, false);
+    set.ortho = view.ortho;
+    set.cx = view.cx;
+    set.cy = view.cy;
+    set.inv_scale = view.inv_scale;
+    if (width == 0 || height == 0) return set;
+    const std::vector<DrawItem> items = visible_items(scene);
+    struct Out {
+        std::vector<StrokePoint> points;
+        std::vector<Stroke> strokes;
+    };
+    std::vector<Out> outs(items.size());
+    parallel_for(uint32_t(items.size()), [&](uint32_t idx) {
+        thread_local ChainScratch cs;
+        extract_instance(view, items[idx], cs, margin, outs[idx].points, outs[idx].strokes);
+        cs.draw.trim();
+    }, 0, 8);
+    size_t np = 0, ns = 0;
+    for (const auto& o : outs) np += o.points.size(), ns += o.strokes.size();
+    set.points.reserve(np);
+    set.strokes.reserve(ns);
+    for (auto& o : outs) {
+        const uint32_t base = uint32_t(set.points.size());
+        set.points.insert(set.points.end(), o.points.begin(), o.points.end());
+        for (Stroke st : o.strokes) {
+            st.begin += base;
+            set.strokes.push_back(st);
+        }
+    }
+    return set;
+}
+
+void line(const SceneSnapshot& scene, const FrameBuffers& f, std::vector<uint8_t>& out, float weight, float opacity) {
+    const size_t count = size_t(f.width) * f.height;
+    if (f.depth.size() != count) return;
+    View view(f, scene.camera, opacity > 0);
+    view.weight *= weight;
+    if (opacity > 0) draw_edges(view, scene);
+    const int ink_scale = int(std::clamp(opacity, 0.f, 1.f) * 256.f + 0.5f); // 256 = opaque ink
 
     // Composite only once at shared edges and intersections.
     constexpr int color[3] = {30, 38, 45};
@@ -493,7 +764,7 @@ void line(const SceneSnapshot& scene, const FrameBuffers& f, std::vector<uint8_t
     const float* ao_data = has_ao ? f.ao.data() : nullptr;
     const float* oid_data = has_oid ? f.object_id.data() : nullptr;
     const float* depth_data = f.depth.data();
-    const uint8_t* ink_data = view.ink.data();
+    const uint8_t* ink_data = view.ink.empty() ? nullptr : view.ink.data();
     const float ao_weight = 0.12f + 0.16f * std::min(1.f, f.samples / 8.f);
     const uint32_t w = f.width, h = f.height;
 
@@ -501,16 +772,19 @@ void line(const SceneSnapshot& scene, const FrameBuffers& f, std::vector<uint8_t
         const size_t row = size_t(y) * w;
         for (uint32_t x = 0; x < w; ++x) {
             const size_t i = row + x;
-            const int ink = ink_data[i];
             uint8_t* p = out.data() + i * 4;
             if (!std::isfinite(depth_data[i])) {
-                p[0] = p[1] = p[2] = p[3];
+                // Paper white behind the model. A partly covered pixel whose
+                // depth sample missed the model keeps the fill repair_fringe gave it.
+                if (p[3] == 255 || p[3] == 0) p[0] = p[1] = p[2] = p[3];
             } else if (has_ao) {
                 const float shadow = 1.f - ao_weight * contact_at(ao_data, oid_data, has_oid, w, h, x, y);
                 p[0] = uint8_t(p[0] * shadow + 0.5f);
                 p[1] = uint8_t(p[1] * shadow + 0.5f);
                 p[2] = uint8_t(p[2] * shadow + 0.5f);
             }
+            if (!ink_data) continue;
+            const int ink = ink_scale == 256 ? ink_data[i] : (ink_data[i] * ink_scale + 128) >> 8;
             if (!ink) continue;
             const int inv_ink = 255 - ink;
             p[0] = uint8_t((p[0] * inv_ink + color[0] * ink + 127) / 255);
