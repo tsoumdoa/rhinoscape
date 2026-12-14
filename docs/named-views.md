@@ -103,14 +103,15 @@ and names it on the status line.
 | --- | --- | --- | --- |
 | `surface` | `material`, `clay`, `layer` | `material` | Photo, AO, Toon |
 | `clay` | sRGB hex `rrggbb` | `efebe4` | with a clay surface |
-| `ao` | AO distance, metres (0.05–20) | `1` | AO |
-| `aos` | AO strength (0.25–4) | `1` | AO |
+| `ao` | AO distance, metres (0.05–20) | `1` | AO, and the overlay |
+| `aos` | AO strength (0.25–4) | `1` | AO, and the overlay |
+| `aoo` | `1` = ambient occlusion overlay on | off | Photo, Muted, Toon |
 | `bands` | tone steps (2–5) | `3` | Toon |
 | `key` | `sun`, `camera` | `sun` | Toon, Sketch |
 | `ink` | `1` = ink outlines on | off | Photo, Muted, AO |
 | `weight` | line weight (0.25–4) | `1` | modes that draw outlines |
 | `soft` | `1` = soft edges on | off | Photo |
-| `bg` | `rrggbb` (solid) or `rrggbb,rrggbb` (gradient, top then bottom) | scene | all; transparent uses the `transparent` flag |
+| `bg` | `rrggbb` (solid) or `rrggbb,rrggbb` (gradient, top then bottom) | scene | all; transparent uses the `transparent` flag. A named preset is stored as its colours and is recognised again on load. In Sketch and Blueprint the colour is the sheet |
 
 | Id | Direction | Message | Fields |
 | --- | --- | --- | --- |
