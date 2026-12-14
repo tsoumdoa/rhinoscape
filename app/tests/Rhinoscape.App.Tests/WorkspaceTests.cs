@@ -92,6 +92,14 @@ public class WorkspaceTests
         Assert.Equal((360u, 300u, 4u), (shown.width, shown.height, shown.samples));
         Assert.Equal(2, host.FrameAspect);
         Assert.Equal(2 / 1.2, ((CoreSceneSink)host.Sink).Overscan, 12);
+        // A look change re-applies to the finished picture and still reaches the view.
+        int published = 0;
+        host.FrameUpdated += (_, _) => published++;
+        host.SetLook(Presets.ComposeLook(Presets.Default, ViewMode.Line, 0) with { LineWeight = 2 });
+        until = Environment.TickCount64 + 8000;
+        while (published == 0 && Environment.TickCount64 < until) await Task.Delay(15);
+        Assert.True(published > 0);
+        Assert.Equal(2, host.FrameAspect);
 
         var folder = Directory.CreateTempSubdirectory("rs-fill-");
         try

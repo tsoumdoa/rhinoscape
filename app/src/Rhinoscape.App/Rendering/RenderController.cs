@@ -39,6 +39,10 @@ public sealed class RenderController : IRenderHost, IDisposable
     // The frame shape each picture was rendered for: the render in progress,
     // the path-traced bitmap, and whichever bitmap was published last.
     private double? _startedAspect, _frontAspect, _shownAspect;
+    // Frames the render thread delivered, as opposed to a look change re-applied
+    // to the retained picture, and that count when the current render started.
+    private long _renderFrames, _framesAtStart;
+    private int _lookThread;
     private CameraData? _pendingCamera;
     private readonly NavigationCache _navigation;
     private readonly ShadedPreview _shading = new();
@@ -288,6 +292,9 @@ public sealed class RenderController : IRenderHost, IDisposable
     private void OnFrameAvailable(rs_frame_info _)
     {
         if (_disposed) return;
+        // A look change calls back on the thread that set it, with the picture the
+        // core already had. Only the render thread brings a new one.
+        if (Environment.CurrentManagedThreadId != Volatile.Read(ref _lookThread)) Interlocked.Increment(ref _renderFrames);
         if (Interlocked.Exchange(ref _framePosted, 1) == 0)
             Dispatcher.UIThread.Post(OnFrameReady, DispatcherPriority.Render);
     }
@@ -354,7 +361,9 @@ public sealed class RenderController : IRenderHost, IDisposable
         }
         if (_pendingLook is { } look)
         {
-            _session.SetLook(look.ToNative()); // fires the frame callback (API 0.2), so the pump re-reads
+            Volatile.Write(ref _lookThread, Environment.CurrentManagedThreadId);
+            try { _session.SetLook(look.ToNative()); } // fires the frame callback (API 0.2), so the pump re-reads
+            finally { Volatile.Write(ref _lookThread, 0); }
             _pendingLook = null;
         }
         if (restart && _restartPending && _hasScene && _viewport.Width >= 1 && _viewport.Height >= 1
@@ -504,6 +513,7 @@ public sealed class RenderController : IRenderHost, IDisposable
         s.flags = _options.Flags | extraFlags;
         PauseRender();
         long before = _session.FrameCounter;
+        _framesAtStart = Interlocked.Read(ref _renderFrames);
         _session.StartRender(s);
         _renderPaused = false;
         _info = _session.GetInfo();
@@ -516,6 +526,9 @@ public sealed class RenderController : IRenderHost, IDisposable
         long snapshot = Interlocked.Read(ref _snapshot);
         long counter = _session.FrameCounter;
         if (counter == Interlocked.Read(ref _lastCounter)) return;
+        // The core keeps the previous render's picture across a restart, and a look
+        // change republishes it. Wait for the current render's own first frame.
+        if (Interlocked.Read(ref _renderFrames) == _framesAtStart) return;
         for (int attempt = 0; attempt < 4; attempt++)
         {
             if (!_session.TryQueryDisplaySize(out uint w, out uint h)) return;
@@ -602,6 +615,8 @@ public sealed class RenderController : IRenderHost, IDisposable
                 ApplyPending(restart: false);
                 size = size.Fit(_aspect ?? (_viewport.Height > 0 ? _viewport.Width / _viewport.Height : null));
                 started = true;
+                // The export renders the frame alone, so its picture has no margin to mark or crop.
+                _startedAspect = null;
                 SetOverscan(1);
                 revision = Revision;
                 generation = Interlocked.Read(ref _commitCount);
