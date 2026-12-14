@@ -181,6 +181,8 @@ public sealed record RenderStyle
     /// <summary>Photo: round hard edges in shading so they catch the light.</summary>
     public bool SoftEdges { get; init; }
     public Background Background { get; init; } = Background.Scene;
+    /// <summary>Photo, Muted and Toon: soft contact shading over the picture (AO distance and strength apply).</summary>
+    public bool AoOverlay { get; init; }
 
     public static RenderStyle Default { get; } = new();
 
@@ -196,7 +198,9 @@ public sealed record RenderStyle
     public RenderParams ToRenderParams(ViewMode mode, uint maxSamples, double resolutionScale, RenderFlags flags,
                                        Bounds3? extents = null)
     {
-        flags &= ~(RenderFlags.Transparent | RenderFlags.SoftEdges | RenderFlags.Preview | RenderFlags.Motion);
+        flags &= ~(RenderFlags.Transparent | RenderFlags.SoftEdges | RenderFlags.Preview | RenderFlags.Motion | RenderFlags.AoOverlay);
+        bool aoOverlay = AoOverlay && mode.OffersAoOverlay();
+        if (aoOverlay) flags |= RenderFlags.AoOverlay;
         if (Background.Kind != BackgroundKind.Scene) flags |= RenderFlags.Transparent;
         if (mode == ViewMode.Photo && SoftEdges) flags |= RenderFlags.SoftEdges;
         if (!mode.UsesShadows()) flags &= ~RenderFlags.NoShadows;
@@ -210,8 +214,8 @@ public sealed record RenderStyle
             // X-ray's default clay is its own cool glow (zero asks the core for it).
             ClayColor = surface && Surface == SurfaceKind.Clay && !(mode == ViewMode.XRay && ClayColor == Default.ClayColor)
                 ? ClayColor.ToLinear() : default,
-            AoDistance = mode == ViewMode.Ao ? (float)EffectiveAoDistance(extents) : 1f,
-            AoStrength = mode == ViewMode.Ao ? (float)Math.Clamp(AoStrength, MinAoStrength, MaxAoStrength) : 1f,
+            AoDistance = mode == ViewMode.Ao || aoOverlay ? (float)EffectiveAoDistance(extents) : 1f,
+            AoStrength = mode == ViewMode.Ao || aoOverlay ? (float)Math.Clamp(AoStrength, MinAoStrength, MaxAoStrength) : 1f,
             ToonBands = mode == ViewMode.Toon ? (uint)Math.Clamp(ToonBands, MinToonBands, MaxToonBands) : 3u,
             KeyLight = mode.UsesKeyLight() ? KeyLight : KeyLight.Sun,
         };
@@ -264,6 +268,7 @@ public sealed record RenderStyle
         if (SoftEdges) Add("soft", "1");
         if (Background != d.Background) Add("bg", Background.Id);
         if (Ground != d.Ground) Add("ground", Ground ? "1" : "0");
+        if (AoOverlay) Add("aoo", "1");
         return b.ToString();
     }
 
@@ -298,6 +303,7 @@ public sealed record RenderStyle
                 case "soft": ok = value is "0" or "1"; if (ok) s = s with { SoftEdges = value == "1" }; break;
                 case "ground": ok = value is "0" or "1"; if (ok) s = s with { Ground = value == "1" }; break;
                 case "bg": ok = Background.TryParse(value, out var background); if (ok) s = s with { Background = background }; break;
+                case "aoo": ok = value is "0" or "1"; if (ok) s = s with { AoOverlay = value == "1" }; break;
             }
             if (!ok) skipped?.Add($"{key} '{value}'");
         }

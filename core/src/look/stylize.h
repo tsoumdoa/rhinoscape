@@ -31,14 +31,51 @@ void repair_fringe(const FrameBuffers& frame, std::vector<uint8_t>& display);
 void outlines(const SceneSnapshot& scene, const FrameBuffers& frame, std::vector<uint8_t>& display, rs_mode mode,
               float opacity, float weight);
 
+// The sheet a drawing (SKETCH, BLUEPRINT) is made on. In those modes the
+// look's backdrop is not composited behind the picture: it becomes the sheet
+// itself, so the paper texture, the grid and the drawing medium follow it.
+//   RS_BACKDROP_SOLID     a sheet of backdrop_color
+//   RS_BACKDROP_GRADIENT  a sheet toned from backdrop_color (top) to backdrop_color2
+//   RS_BACKDROP_NONE      the mode's own sheet (warm drawing paper, blueprint blue);
+//                         on a transparent render there is no sheet at all: only
+//                         the marks, with their coverage as alpha
+// The medium suits the sheet: on a light sheet graphite (Sketch) or blue ink
+// (Blueprint); on a dark sheet white chalk or white ink; on a mid-tone sheet
+// Sketch draws as on toned paper, graphite for shade and white chalk for light.
+struct Sheet {
+    enum Kind { Own, Colour, None };
+    Kind kind = Own;
+    std::array<float, 3> top{0, 0, 0}, bottom{0, 0, 0}; // Colour: sRGB-encoded, 0..255
+    float luma = 0;                                     // Colour: mean encoded luma, 0..1
+    std::array<float, 3> at(uint32_t y, uint32_t height) const;
+};
+Sheet sheet_of(const rs_look_desc& look, bool transparent_render);
+
 // Pencil on paper. Builds every display pixel from the passes (depth, normal,
 // AO, albedo, object id) and the edge strokes.
 void sketch(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, const FrameBuffers& frame,
-            rs_toon_light light, float outline_opacity, float weight, std::vector<uint8_t>& display);
+            rs_toon_light light, float outline_opacity, float weight, std::vector<uint8_t>& display,
+            const Sheet& sheet = {});
 
-// White linework on blueprint blue.
+// Linework on a blueprint: white on blueprint blue (or any dark sheet), blue
+// on a light sheet.
 void blueprint(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, const FrameBuffers& frame,
-               rs_toon_light light, float outline_opacity, float weight, std::vector<uint8_t>& display);
+               rs_toon_light light, float outline_opacity, float weight, std::vector<uint8_t>& display,
+               const Sheet& sheet = {});
+
+// Modes that take RS_RENDER_AO_OVERLAY (PHOTO, MUTED, TOON).
+bool takes_ao_overlay(rs_mode mode);
+
+// The AO overlay: multiplies the display image (premultiplied sRGB) by
+// 1 - 0.75 o^1.5 with o = 1 - ao^strength, the AO pass after smoothing it along surfaces (same plane
+// and normal, never across silhouettes) over a radius that grows when samples
+// are few and stays well inside the projected `distance`. Silhouette pixels,
+// whose AO the background or a nearer object dilutes, take their value from
+// the surface they belong to. Background, glass and translucent or glowing
+// surfaces (transmission > 0.1, alpha < 0.9, emission, glazing and ghosted
+// layers) are left alone. Needs the AO and depth passes.
+void ao_overlay(const SceneSnapshot& scene, const FrameBuffers& frame, float distance, float strength,
+                std::vector<uint8_t>& display);
 
 // Composites the display image over rs_look_desc.backdrop wherever alpha is
 // below 255; the output is opaque. No-op for RS_BACKDROP_NONE.

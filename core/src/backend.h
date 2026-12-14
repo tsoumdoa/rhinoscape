@@ -230,6 +230,7 @@ struct RenderSettings {
     rs_toon_light toon_light = RS_TOON_LIGHT_SUN;
     bool soft_edges = false;
     float edge_radius = 0.004f;               // metres, (0, 0.1]
+    bool ao_overlay = false;                  // RS_RENDER_AO_OVERLAY
 };
 
 // Linear output of one progressive step. Buffers are width*height*channels,

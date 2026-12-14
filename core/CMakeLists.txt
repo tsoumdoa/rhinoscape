@@ -95,6 +95,7 @@ if(RS_BUILD_TESTS)
     tests/test_diagram.cpp
     tests/test_stylize.cpp
     tests/test_key_light.cpp
+    tests/test_sheets.cpp
     tests/test_reference.cpp
     tests/test_materials.cpp
     tests/test_device_select.cpp

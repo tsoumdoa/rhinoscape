@@ -626,7 +626,7 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
         const uint32_t flags = d->struct_size >= offsetof(rs_render_settings, surface) ? d->flags : 0;
         if (flags & ~uint32_t(RS_RENDER_TRANSPARENT | RS_RENDER_NO_SHADOWS | RS_RENDER_NO_LAMPS |
                               RS_RENDER_NO_PORTALS | RS_RENDER_GROUND | RS_RENDER_PREVIEW |
-                              RS_RENDER_MOTION | RS_RENDER_SOFT_EDGES))
+                              RS_RENDER_MOTION | RS_RENDER_SOFT_EDGES | RS_RENDER_AO_OVERLAY))
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: unsupported flags");
         if (d->width == 0 || d->height == 0 || d->width > 16384 || d->height > 16384)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: width/height must be 1..16384");
@@ -672,6 +672,7 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
         s->settings.toon_light = rs_toon_light(v.toon_light);
         s->settings.soft_edges = (flags & RS_RENDER_SOFT_EDGES) != 0;
         s->settings.edge_radius = v.edge_radius > 0 ? v.edge_radius : 0.004f;
+        s->settings.ao_overlay = (flags & RS_RENDER_AO_OVERLAY) != 0;
         s->render_active = true;
         try {
             s->restart_render(rs_session::clock::now());

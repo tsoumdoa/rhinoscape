@@ -125,7 +125,8 @@ void rs_session::ensure_display_locked() {
     display.resize(bytes);
     const rs_mode mode = frame_mode;
     const float ink = rs::stylize::outline_opacity(mode, look.outline);
-    if ((mode == RS_MODE_SKETCH || mode == RS_MODE_BLUEPRINT) && line_scene) {
+    const bool drawn = (mode == RS_MODE_SKETCH || mode == RS_MODE_BLUEPRINT) && line_scene;
+    if (drawn) {
         // Drawn styles build every pixel from the passes: no view transform,
         // exposure or grain. The edge strokes depend only on the scene and the
         // frame size, so progressive frames reuse them.
@@ -136,10 +137,13 @@ void rs_session::ensure_display_locked() {
         }
         static const rs::diagram::StrokeSet no_strokes;
         const rs::diagram::StrokeSet& set = ink > 0 ? *strokes : no_strokes;
+        // The look's backdrop is the sheet the drawing is made on.
+        const rs::stylize::Sheet sheet = rs::stylize::sheet_of(look, frame_settings.transparent);
         if (mode == RS_MODE_SKETCH)
-            rs::stylize::sketch(set, *line_scene, frame, frame_settings.toon_light, ink, look.line_weight, display);
+            rs::stylize::sketch(set, *line_scene, frame, frame_settings.toon_light, ink, look.line_weight, display, sheet);
         else
-            rs::stylize::blueprint(set, *line_scene, frame, frame_settings.toon_light, ink, look.line_weight, display);
+            rs::stylize::blueprint(set, *line_scene, frame, frame_settings.toon_light, ink, look.line_weight, display,
+                                   sheet);
     } else {
         strokes.reset(); // only the drawn styles use them; release the old scene
         stroke_scene.reset();
@@ -161,11 +165,15 @@ void rs_session::ensure_display_locked() {
         }
         if (mode == RS_MODE_CLAY) rs::diagram::clay(frame, display);
         if (mode == RS_MODE_MUTED) rs::diagram::muted(display);
+        // Contact shading over the finished picture, under any ink.
+        if (frame_settings.ao_overlay && rs::stylize::takes_ao_overlay(mode) && line_scene)
+            rs::stylize::ao_overlay(*line_scene, frame, frame_settings.ao_distance, frame_settings.ao_strength, display);
         if (mode != RS_MODE_LINE && ink > 0 && line_scene)
             rs::stylize::outlines(*line_scene, frame, display, mode, ink, lk.line_weight);
     }
-    // Last: the plain backdrop behind whatever is not opaque.
-    rs::stylize::backdrop(display, w, h, look);
+    // Last: the plain backdrop behind whatever is not opaque. The drawn
+    // styles have already made it their sheet.
+    if (!drawn) rs::stylize::backdrop(display, w, h, look);
     display_valid = true;
 }
 
