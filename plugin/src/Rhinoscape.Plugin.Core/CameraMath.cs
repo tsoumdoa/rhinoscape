@@ -3,6 +3,7 @@ namespace Rhinoscape.Plugin.Core;
 /// <summary>Viewport data copied out of Rhino's ViewportInfo, in model units.</summary>
 public sealed record CameraSource
 {
+    public bool IsTwoPoint { get; init; }
     public bool IsParallel { get; init; }
     public Vec3 Location { get; init; }
     public Vec3 Direction { get; init; } = new(0, 1, 0);
@@ -52,7 +53,8 @@ public static class CameraMath
 
         var cam = new CameraRecord
         {
-            Projection = s.IsParallel ? CameraProjection.Parallel : CameraProjection.Perspective,
+            Projection = s.IsParallel ? CameraProjection.Parallel :
+                s.IsTwoPoint ? CameraProjection.TwoPoint : CameraProjection.Perspective,
             Eye = s.Location * metresPerUnit,
             Target = target * metresPerUnit,
             Up = up,

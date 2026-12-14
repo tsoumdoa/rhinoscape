@@ -72,7 +72,7 @@ internal static class LiveFrameProbe
                 _ = CheckExport(renderer, vm, root, prefix, Path.GetFileName(directory) == "locked");
             }
             else if (Environment.GetEnvironmentVariable("RS_M0_DIR") != null &&
-                Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM") is "Clay" or "Line" or "Paper" or "Muted" or "Photo")
+                Environment.GetEnvironmentVariable("RS_SMOKE_DIAGRAM") is "Line" or "Paper" or "Muted" or "Photo")
                 _ = ExportDiagrams(renderer, prefix);
             else
                 File.Move(prefix + ".tmp", prefix + ".txt");
@@ -90,7 +90,7 @@ internal static class LiveFrameProbe
         CameraData? final = null;
         void Observe(Avalonia.Media.IImage _, rs_frame_info frame)
         {
-            if (stop == 0 && frame.width < 1280)
+            if (stop == 0 && frame.samples == 0)
             {
                 width = frame.width;
                 frames.Add(watch.ElapsedMilliseconds);

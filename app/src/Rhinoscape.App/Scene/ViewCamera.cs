@@ -3,7 +3,7 @@ namespace Rhinoscape.App.Scene;
 /// <summary>Local camera motion in the model's Z-up, metre coordinate system.</summary>
 public static class ViewCamera
 {
-    private static Vec3 Forward(CameraData c) => (c.Target - c.Eye).Normalized();
+    public static Vec3 Forward(CameraData c) => (c.Target - c.Eye).Normalized();
     private static Vec3 Horizontal(CameraData c)
     {
         var f = Forward(c);
@@ -19,6 +19,12 @@ public static class ViewCamera
     {
         var level = Horizontal(c);
         double yaw = Math.Atan2(level.Y, level.X) - yawDelta;
+        if (c.Projection == Projection.TwoPoint)
+        {
+            // Shift the frustum vertically instead of tilting the horizon.
+            c = c with { LensShiftY = Math.Clamp(c.LensShiftY + pitch / 180, -4, 4) };
+            pitch = 0;
+        }
         double angle = Math.Clamp(pitch, -89.9, 89.9) * Math.PI / 180;
         var forward = new Vec3(Math.Cos(yaw) * Math.Cos(angle), Math.Sin(yaw) * Math.Cos(angle), Math.Sin(angle));
         var offset = forward * (c.Target - c.Eye).Length;
@@ -37,22 +43,77 @@ public static class ViewCamera
     private static CameraData Translate(CameraData c, Vec3 offset) =>
         c with { Eye = c.Eye + offset, Target = c.Target + offset };
 
-    public static CameraData Pan(CameraData c, double dx, double dy, double height)
-    {
-        var f = Forward(c);
-        var right = Vec3.Cross(f, c.Up).Normalized();
-        var up = Vec3.Cross(right, f);
-        double span = c.Projection == Projection.Parallel ? c.OrthoHeight :
-            2 * (c.Target - c.Eye).Length * Math.Tan(c.FovYDeg * Math.PI / 360);
-        return Translate(c, (up * dy - right * dx) * (span / Math.Max(1, height)));
-    }
+    public static Vec3 Right(CameraData c) => Vec3.Cross(Forward(c), c.Up).Normalized();
+    public static Vec3 Up(CameraData c) => Vec3.Cross(Right(c), Forward(c));
 
-    public static CameraData Zoom(CameraData c, double notches)
+    // Like the core, x and y are measured from frame centre in frame heights, +y up.
+    public static double Span(CameraData c) => c.Projection == Projection.Parallel ? c.OrthoHeight :
+        (c.Target - c.Eye).Length * Aperture(c);
+
+    private static double Aperture(CameraData c) => 2 * Math.Tan(c.FovYDeg * Math.PI / 360);
+
+    public static Vec3 ScreenOffset(CameraData c, double x, double y) =>
+        Right(c) * (x + c.LensShiftX) + Up(c) * (y + c.LensShiftY);
+
+    public static CameraData Pan(CameraData c, double dx, double dy, double height) =>
+        Translate(c, (Up(c) * dy - Right(c) * dx) * (Span(c) / Math.Max(1, height)));
+
+    public static CameraData Zoom(CameraData c, double notches, double x = 0, double y = 0)
     {
         double factor = Math.Pow(0.88, notches);
-        if (c.Projection == Projection.Parallel)
-            return c with { OrthoHeight = Math.Clamp(c.OrthoHeight * factor, .001, 1e6) };
-        double distance = Math.Clamp((c.Target - c.Eye).Length * factor, .01, 1e6);
-        return c with { Eye = c.Target - Forward(c) * distance };
+        var zoomed = c.Projection == Projection.Parallel
+            ? c with { OrthoHeight = Math.Clamp(c.OrthoHeight * factor, .0001, 1e9) }
+            : c with { Eye = c.Target - Forward(c) * Math.Clamp((c.Target - c.Eye).Length * factor, .0001, 1e9) };
+        return Translate(zoomed, ScreenOffset(c, x, y) * (Span(c) - Span(zoomed)));
+    }
+
+    public static CameraData ChangeProjection(CameraData c, Projection projection)
+    {
+        if (c.Projection == projection) return c;
+        double span = Span(c);
+        if (projection == Projection.Parallel)
+            return c with { Projection = projection, OrthoHeight = span };
+
+        // Rhino sends zero FOV in Parallel. Retain a local lens when available.
+        var result = c with { Projection = projection, FovYDeg = c.FovYDeg is > 0 and < 179 ? c.FovYDeg : 40 };
+        var direction = projection == Projection.TwoPoint ? Horizontal(c) : Forward(c);
+        result = result with { Eye = c.Target - direction * (span / Aperture(result)),
+            Up = projection == Projection.TwoPoint ? Vec3.UnitZ : c.Up };
+        return Translate(result, (ScreenOffset(c, 0, 0) - ScreenOffset(result, 0, 0)) * span);
+    }
+
+    public static CameraData Orient(CameraData c, Vec3 outward)
+    {
+        var axis = outward.Normalized();
+        var up = Math.Abs(axis.Z) > .99999 ? new Vec3(0, Math.Sign(axis.Z), 0) : Vec3.UnitZ;
+        var centre = c.Target + ScreenOffset(c, 0, 0) * Span(c);
+        return ChangeProjection(c, Projection.Parallel) with
+        {
+            Target = centre, Eye = centre + axis * Math.Max(Span(c), (c.Eye - c.Target).Length),
+            Up = up, LensShiftX = 0, LensShiftY = 0,
+        };
+    }
+
+    public static CameraData Fit(CameraData c, Bounds3 bounds, double aspect)
+    {
+        var centre = bounds.Centre;
+        var forward = Forward(c);
+        var up = Up(c);
+        var right = Right(c);
+        double depth = 0, span = .0001, distance = .0001;
+        // Fit every corner, including the near side of deep objects in perspective.
+        for (int i = 0; i < 8; ++i)
+        {
+            var d = bounds.Corner(i) - centre;
+            double size = 2.2 * Math.Max(Math.Abs(d.Dot(right)) / aspect, Math.Abs(d.Dot(up)));
+            double z = d.Dot(forward);
+            depth = Math.Max(depth, -z);
+            span = Math.Max(span, size);
+            if (c.Projection != Projection.Parallel)
+                distance = Math.Max(distance, size / Aperture(c) - z);
+        }
+        distance = c.Projection == Projection.Parallel ? depth + span : Math.Max(distance, depth + .0001);
+        return c with { Eye = centre - forward * distance, Target = centre, OrthoHeight = span,
+            LensShiftX = 0, LensShiftY = 0, NearClip = 0, FarClip = 0 };
     }
 }

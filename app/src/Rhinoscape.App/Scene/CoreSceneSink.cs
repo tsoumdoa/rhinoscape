@@ -2,32 +2,57 @@ using Rhinoscape.App.Interop;
 
 namespace Rhinoscape.App.Scene;
 
-/// <summary>Thin adapter: scene records → staged core calls. No state of its own.</summary>
+/// <summary>Thin adapter: scene records → staged core calls. Optionally publishes geometry for navigation after a successful commit.</summary>
 public sealed class CoreSceneSink(CoreSession session) : ISceneSink
 {
+    internal NavigationCache? Navigation { get; init; }
     public CoreSession Session { get; } = session;
 
     /// <summary>Raised after a successful commit, with its revision.</summary>
     public event Action<ulong>? Committed;
 
-    public void Clear() => Session.ClearScene();
+    public void Clear()
+    {
+        Session.ClearScene();
+        Navigation?.Clear();
+    }
 
     public void UpsertMesh(ulong meshId, MeshData mesh)
-        => Session.SetMesh(meshId, mesh.Positions, mesh.Normals, mesh.Uvs, mesh.Indices);
+    {
+        Session.SetMesh(meshId, mesh.Positions, mesh.Normals, mesh.Uvs, mesh.Indices);
+        Navigation?.Mesh(meshId, mesh);
+    }
 
-    public void RemoveMesh(ulong meshId) => Session.RemoveMesh(meshId);
+    public void RemoveMesh(ulong meshId)
+    {
+        Session.RemoveMesh(meshId);
+        Navigation?.RemoveMesh(meshId);
+    }
 
-    public void UpsertInstance(ulong instanceId, InstanceData instance) => Session.SetInstance(instanceId, ToNative(instance));
+    public void UpsertInstance(ulong instanceId, InstanceData instance)
+    {
+        Session.SetInstance(instanceId, ToNative(instance));
+        Navigation?.Instance(instanceId, instance);
+    }
 
-    public void RemoveInstance(ulong instanceId) => Session.RemoveInstance(instanceId);
+    public void RemoveInstance(ulong instanceId)
+    {
+        Session.RemoveInstance(instanceId);
+        Navigation?.RemoveInstance(instanceId);
+    }
 
     public void UpsertMaterial(uint materialId, MaterialData material)
     {
         var (textures, paths) = ToNativeTextures(material);
         Session.SetMaterial(materialId, ToNative(material), material.BaseColorTexture, textures, paths);
+        Navigation?.Material(materialId, material);
     }
 
-    public void UpsertLayer(uint layerId, LayerData layer) => Session.SetLayer(layerId, ToNative(layer));
+    public void UpsertLayer(uint layerId, LayerData layer)
+    {
+        Session.SetLayer(layerId, ToNative(layer));
+        Navigation?.Layer(layerId, layer);
+    }
 
     public void SetCamera(CameraData camera) => Session.SetCamera(ToNative(camera));
 
@@ -37,6 +62,7 @@ public sealed class CoreSceneSink(CoreSession session) : ISceneSink
     public void Commit(ulong revision)
     {
         Session.Commit(revision);
+        Navigation?.Commit();
         Committed?.Invoke(revision);
     }
 

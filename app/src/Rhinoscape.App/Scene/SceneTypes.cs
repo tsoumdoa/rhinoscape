@@ -70,7 +70,7 @@ public sealed record TextureData(
 
 public sealed record LayerData(Rgb Color, bool Visible = true, string? FullPath = null, bool Ghost = false);
 
-public enum Projection { Perspective, Parallel }
+public enum Projection { Perspective, Parallel, TwoPoint }
 
 public sealed record CameraData(
     Vec3 Eye,
@@ -105,6 +105,7 @@ public readonly record struct Vec3(double X, double Y, double Z)
     public static Vec3 operator +(Vec3 a, Vec3 b) => new(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
     public static Vec3 operator -(Vec3 a, Vec3 b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
     public static Vec3 operator *(Vec3 a, double s) => new(a.X * s, a.Y * s, a.Z * s);
+    public double Dot(Vec3 b) => X * b.X + Y * b.Y + Z * b.Z;
     public double Length => Math.Sqrt(X * X + Y * Y + Z * Z);
     public Vec3 Normalized() { var l = Length; return l > 0 ? this * (1 / l) : this; }
     public static Vec3 Cross(Vec3 a, Vec3 b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);

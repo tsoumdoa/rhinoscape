@@ -54,6 +54,10 @@ public interface IRenderHost
     void SetViewportSize(double width, double height);
 
     CameraData? Camera { get; }
+    bool MatchRhinoView() => false;
+    double Aspect => 1;
+    Bounds3? Extents => null;
+    Bounds3? Pick(double x, double y) => null;
     void SetLocalCamera(CameraData camera);
     void Navigate(NavigateKind kind, double dx, double dy, double viewHeight);
 

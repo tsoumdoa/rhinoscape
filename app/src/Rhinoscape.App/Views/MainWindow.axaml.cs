@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Rhinoscape.App.Rendering;
+using Rhinoscape.App.Scene;
 using Rhinoscape.App.ViewModels;
 
 namespace Rhinoscape.App.Views;
@@ -31,28 +32,34 @@ public partial class MainWindow : Window
         InitializeComponent();
         UpdateThemeHint();
         // UniformGrid has no horizontal selection navigation of its own.
-        ModeStrip.AddHandler(KeyDownEvent, (_, e) =>
+        foreach (var strip in new[] { ModeStrip, DragTools })
         {
-            if (ModeStrip.ItemCount == 0 || e.KeyModifiers != KeyModifiers.None || e.Key is not (Key.Left or Key.Right)) return;
-            int next = Math.Clamp(ModeStrip.SelectedIndex + (e.Key == Key.Left ? -1 : 1), 0, ModeStrip.ItemCount - 1);
-            ModeStrip.SelectedIndex = next;
-            ModeStrip.ContainerFromIndex(next)?.Focus(NavigationMethod.Directional);
-            e.Handled = true;
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            strip.AddHandler(KeyDownEvent, (_, e) =>
+            {
+                if (strip.ItemCount == 0 || e.KeyModifiers != KeyModifiers.None || e.Key is not (Key.Left or Key.Right)) return;
+                int next = Math.Clamp(strip.SelectedIndex + (e.Key == Key.Left ? -1 : 1), 0, strip.ItemCount - 1);
+                strip.SelectedIndex = next;
+                strip.ContainerFromIndex(next)?.Focus(NavigationMethod.Directional);
+                e.Handled = true;
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        }
         Workspace.SizeChanged += (_, _) => UpdateWorkspaceSize();
         _movement.Tick += (_, _) => MoveCamera();
         Viewport.LostFocus += (_, _) => StopMoving();
         Deactivated += (_, _) => StopMoving();
         Closed += (_, _) => StopMoving();
-        Viewport.DoubleTapped += (_, _) => SetFocusView(false);
+        DragTools.SelectionChanged += (_, _) =>
+        {
+            if (_vm?.BeginNavigation() == true) Viewport.Focus();
+        };
         Viewport.PointerPressed += OnPointerPressed;
         Viewport.PointerMoved += OnPointerMoved;
         Viewport.PointerReleased += (_, _) => _lastPointer = null;
         Viewport.PointerCaptureLost += (_, _) => _lastPointer = null;
         Viewport.PointerWheelChanged += (_, e) =>
         {
-            if (_vm?.CanNavigate != true) return;
-            _vm.Navigate(NavigateKind.Zoom, 0, e.Delta.Y, Viewport.Bounds.Height);
+            if (_vm == null || FramePoint(e.GetPosition(Viewport)) is not { } p) return;
+            _vm.ZoomAt(e.Delta.Y, p.X, p.Y);
             e.Handled = true;
         };
     }
@@ -65,6 +72,7 @@ public partial class MainWindow : Window
         if (_vm is null) return;
         _vm.PropertyChanged += OnVmPropertyChanged;
         _vm.PickExportPath = PickExportPathAsync;
+        NavigationTools.IsVisible = Toolbar.IsVisible && _vm.CanUseFrame;
         UpdateSyncDot();
         UpdateCursor();
         UpdateWorkspaceSize();
@@ -80,8 +88,11 @@ public partial class MainWindow : Window
         }
         if (e.PropertyName == nameof(MainViewModel.FollowRhino) && _vm?.FollowRhino == false)
             Viewport.Focus();
-        if (e.PropertyName == nameof(MainViewModel.CanUseFrame) && _vm?.CanUseFrame != true)
-            SetFocusView(false);
+        if (e.PropertyName == nameof(MainViewModel.CanUseFrame))
+        {
+            if (_vm?.CanUseFrame != true) SetFocusView(false);
+            NavigationTools.IsVisible = Toolbar.IsVisible && _vm?.CanUseFrame == true;
+        }
     }
 
     private void UpdateWorkspaceSize()
@@ -115,6 +126,7 @@ public partial class MainWindow : Window
         if (focus && _vm is not { CanUseFrame: true, IsExporting: false }) return;
         Toolbar.IsVisible = !focus;
         DrawerHost.IsVisible = !focus;
+        NavigationTools.IsVisible = !focus && _vm?.CanUseFrame == true;
         if (focus) Viewport.Focus();
         else FocusButton.Focus();
     }
@@ -154,6 +166,12 @@ public partial class MainWindow : Window
         base.OnKeyDown(e);
         if (e.Handled) return;
         _modifiers = e.KeyModifiers;
+        if (Viewport.IsFocused && e.Key == Key.F && e.KeyModifiers == KeyModifiers.None)
+        {
+            _vm?.ZoomExtents();
+            e.Handled = true;
+            return;
+        }
         if (Viewport.IsFocused && _vm?.CanNavigate == true && !e.KeyModifiers.HasFlag(KeyModifiers.Alt) &&
             e.Key is Key.W or Key.A or Key.S or Key.D or Key.Q or Key.E or Key.Space)
         {
@@ -213,11 +231,67 @@ public partial class MainWindow : Window
         };
     }
 
+    private void MatchRhinoView(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        ProjectionButton.Flyout?.Hide();
+        _vm?.MatchRhinoView();
+        Viewport.Focus();
+    }
+
+    private void ChooseProjection(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        ProjectionButton.Flyout?.Hide();
+        if (sender is Button { Tag: string tag }) _vm?.SetProjection(Enum.Parse<Projection>(tag));
+        Viewport.Focus();
+    }
+
+    private void ChooseView(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        ViewsButton.Flyout?.Hide();
+        if (sender is Button { Content: string label })
+            _vm?.Orient(label == "Isometric" ? new Vec3(1, -1, 1) :
+                ViewCube.Faces.Single(face => face.Label == label).Normal);
+        Viewport.Focus();
+    }
+
+    private void FitScene(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        _vm?.ZoomExtents();
+        Viewport.Focus();
+    }
+
+    // Image.Stretch=Uniform also applies in Focus and with an inspector open.
+    private Rect FrameRect()
+    {
+        var size = Viewport.Bounds.Size;
+        if (_vm?.Frame?.Size is not { Width: > 0, Height: > 0 } frame) return new Rect(size);
+        var scale = Math.Min(size.Width / frame.Width, size.Height / frame.Height);
+        var fit = frame * scale;
+        return new Rect((size.Width - fit.Width) / 2, (size.Height - fit.Height) / 2, fit.Width, fit.Height);
+    }
+
+    private Point? FramePoint(Point pointer)
+    {
+        var frame = FrameRect();
+        if (frame.Height <= 0 || !frame.Contains(pointer)) return null;
+        var offset = pointer - frame.Center;
+        return new Point(offset.X / frame.Height, -offset.Y / frame.Height);
+    }
+
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (_vm?.CanNavigate != true) return;
+        if (_vm == null) return;
         Viewport.Focus();
-        _lastPointer = e.GetPosition(Viewport);
+        var pos = e.GetPosition(Viewport);
+        if (e.ClickCount == 2 && e.GetCurrentPoint(Viewport).Properties.IsLeftButtonPressed)
+        {
+            if (!_vm.CanChangeSync || FramePoint(pos) is not { } p || !_vm.FrameObject(p.X, p.Y))
+                SetFocusView(false);
+            e.Handled = true;
+            return;
+        }
+        if (!_vm.CanChangeSync) return;
+        _lastPointer = pos;
         e.Pointer.Capture(Viewport);
     }
 
@@ -227,12 +301,13 @@ public partial class MainWindow : Window
         var p = e.GetPosition(Viewport);
         var props = e.GetCurrentPoint(Viewport).Properties;
         double dx = p.X - last.X, dy = p.Y - last.Y;
+        if (dx == 0 && dy == 0 || !(props.IsLeftButtonPressed || props.IsMiddleButtonPressed || props.IsRightButtonPressed)) return;
+        if (!_vm.BeginNavigation()) return;
         _lastPointer = p;
-        if (props.IsLeftButtonPressed && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
-            _vm.Navigate(_vm.IsDemo || e.KeyModifiers.HasFlag(KeyModifiers.Alt) ? NavigateKind.Orbit : NavigateKind.Look,
-                dx, dy, Viewport.Bounds.Height);
-        else if (props.IsRightButtonPressed || props.IsMiddleButtonPressed || props.IsLeftButtonPressed)
-            _vm.Navigate(NavigateKind.Pan, dx, dy, Viewport.Bounds.Height);
+        var tool = props.IsRightButtonPressed || props.IsMiddleButtonPressed || e.KeyModifiers.HasFlag(KeyModifiers.Shift)
+            ? NavigateKind.Pan : e.KeyModifiers.HasFlag(KeyModifiers.Alt) ? NavigateKind.Orbit :
+            DragTools.SelectedIndex switch { 1 => NavigateKind.Pan, 2 => NavigateKind.Look, _ => NavigateKind.Orbit };
+        _vm.Navigate(tool, dx, dy, FrameRect().Height);
     }
 
     private async Task<string?> PickExportPathAsync()

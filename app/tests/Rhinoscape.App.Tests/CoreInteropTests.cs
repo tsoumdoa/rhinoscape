@@ -86,7 +86,7 @@ public class CoreInteropTests
             DemoScene.Build(sink, new OrbitCamera().ToCameraData(), preset.Environment(preset.DefaultHour));
             sink.Commit(1);
             var s = rs_render_settings.Create();
-            s.width = 64; s.height = 48; s.mode = RsMode.Clay; s.max_samples = 0; s.preview_scale = 1; s.ao_distance = 1;
+            s.width = 64; s.height = 48; s.mode = RsMode.Paper; s.max_samples = 0; s.preview_scale = 1; s.ao_distance = 1;
             session.StartRender(s); // renders until Dispose cancels it
             await first.Task.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
 

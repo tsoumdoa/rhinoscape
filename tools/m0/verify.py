@@ -39,7 +39,7 @@ def verify(root, case, device="hip"):
     if case == "locked":
         labels.extend(["locked", "moved"])
     if case == "diagrams":
-        labels.extend(["Clay", "Line", "Paper", "Muted"])
+        labels.extend(["Line", "Paper", "Muted"])
     if case == "sun":
         labels.extend(["morning", "evening", "dim", "disabled", "restored"])
     if case == "lamps":
@@ -97,8 +97,8 @@ def verify(root, case, device="hip"):
                         with Image.open(root / (name + "-" + suffix + ".png")) as img:
                             return ImageStat.Stat(img.convert("L")).mean[0]
                     require(mean("thin") > mean("large") > mean("bold"), "Line weight did not increase ink coverage")
-            require(rows["Clay"]["Scene"] == row["Scene"] and
-                    close(rows["Clay"]["AppliedCamera"], row["AppliedCamera"]),
+            require(rows["Line"]["Scene"] == row["Scene"] and
+                    close(rows["Line"]["AppliedCamera"], row["AppliedCamera"]),
                     f"{label}: diagram comparison changed the scene or camera")
         require(len(set(images.values())) == len(labels), "Diagram modes rendered identically")
         passes = root / (rows["Line"]["frame"] + "-passes.exr")

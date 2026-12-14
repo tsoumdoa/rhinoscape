@@ -67,7 +67,9 @@ public class CameraMathTests
     {
         // Two-point style: frustum shifted up by a quarter of its height, right by a tenth.
         var s = LookAlongY(0.5, 1.0) with { Bottom = -0.25, Top = 0.75, Left = -0.65, Right = 0.85 };
-        var c = CameraMath.ToCamera(s, 1.0);
+        var c = CameraMath.ToCamera(s with { IsTwoPoint = true }, 1.0);
+        Assert.Equal(CameraProjection.TwoPoint, c.Projection);
+        Assert.Equal(Rhinoscape.Protocol.Projection.TwoPoint, ProtocolMapping.ToMessage(c).Projection);
         Assert.Equal(0.25, c.LensShiftY, 12);
         Assert.Equal(0.1, c.LensShiftX, 12);
         Assert.Equal(2 * Math.Atan(0.5) * 180 / Math.PI, c.FovYDeg, 9);

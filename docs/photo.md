@@ -31,37 +31,48 @@ available space without cropping or restarting sampling.
   and dark. Light is the default. The app saves this choice on the computer,
   independently of Rhino documents and named views.
 - Press **F11** or click the four corners to hide the toolbar and panel.
-  Press **Esc**, press **F11** again or double-click the preview to return.
+  Press **Esc** or **F11** to return. Double-clicking an object still frames it.
   Focus view stays inside the window. It is unavailable during export.
 
 ## Navigate the model
 
-Start with **Sync** to follow the active Rhino view. To explore from the
-renderer, unlock the camera, click **Sync** so it reads **Free**, then click
-the preview. Model changes still arrive from Rhino. Your movements leave
-Rhino’s viewport alone. Click **Free** to return to Rhino’s latest view.
+[Watch the 30-second navigation demo](demo/navigation.mp4?raw=true) or [view the animated preview](demo/navigation.webp).
 
-| Control in Free | Action |
+**Sync** follows Rhino’s active viewport. Drag, zoom or choose a different
+view to switch to **Free**. Geometry keeps updating and the Rhino viewport
+stays unchanged. Click **Free** to resume Sync. To copy the latest Rhino camera
+once and keep exploring, choose **Match Rhino view** from the projection menu
+in Free. The camera lock holds the current composition.
+
+Use the **view cube** to snap to a face, edge or isometric corner. Drag it to
+orbit. **Views** lists the six world views and an isometric view. These
+shortcuts use parallel projection. The bottom toolbar switches between
+**Parallel** (orthographic), **Perspective** and **Two-point perspective**.
+Two-point keeps verticals parallel. Drag up or down to shift the lens.
+
+| Control | Action |
 |---|---|
-| W / S and A / D | Move forward / back and strafe left / right |
+| Double-click an object | Frame the object and set the orbit target |
+| Fit or F with the viewport focused | Zoom to visible model extents |
+| Wheel | Zoom about the pointer on the target plane |
+| Left drag | Use Orbit, Pan or Look from the toolbar |
+| Middle, right or Shift + left drag | Pan |
+| Alt + left drag | Orbit the target |
+| W / S and A / D in Free | Move forward / back and strafe left / right |
 | E / Q | Rise / descend |
 | Space | Switch between Fly and Walk |
 | Shift or Ctrl while moving | Move at 4× or ¼× speed |
-| Left drag, Alt + left drag | Look around, orbit the target |
-| Right or middle drag, wheel | Pan, zoom |
 
-While moving, Free uses a one-sample preview capped at 480 pixels on the
-longest side on GPU and 320 on CPU. Stop moving to restore the configured
-preview quality. **As shown** saves the displayed pixels, so wait for the
-sharp image or choose a fresh export size.
+During motion, **Shaded** draws the mesh geometry with simple material colours.
+Small, detailed objects can use simplified meshes in dense scenes. Picking
+always uses the original mesh. Textures and the selected render style return when
+the camera settles. The app waits 180 ms after the last movement before
+restarting the full render. **As shown** requires a fresh rendered preview.
+Larger exports use the latest camera and the same frame proportions as the view.
 
-Walk keeps forward movement level, even when looking down. Use E or Q to
-set your height. There is no floor detection or collision handling. The
-standalone demo uses left drag to orbit.
-
-In **Free**, open **Look → Camera** to set pitch, movement speed and vertical
-field of view (5–150° in perspective). The camera lock holds the current
-composition in either mode. Unlock before moving or switching modes.
+Walk keeps forward movement level. There is no floor detection or collision
+handling. In Free, use **Look → Camera** for speed, pitch, vertical field of
+view (5–150° in perspective) and vertical shift in two-point.
 
 In **Line**, open **Look → Line weight** to set the stroke width from
 0.25× to 4×. The preview, PNG and Display channels in EXR reflect the change.

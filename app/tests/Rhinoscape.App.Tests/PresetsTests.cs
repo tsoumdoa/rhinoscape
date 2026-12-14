@@ -36,7 +36,6 @@ public class PresetsTests
     }
 
     [Theory]
-    [InlineData(ViewMode.Clay)]
     [InlineData(ViewMode.Line)]
     [InlineData(ViewMode.Paper)]
     [InlineData(ViewMode.Muted)]

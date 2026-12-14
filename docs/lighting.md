@@ -1,6 +1,6 @@
 # Lighting in Windows build 0.1.0
 
-Choose **Photo**, **Clay** or **Paper**. Open **Look** and choose a lighting source. **Preset lighting** starts with Overcast soft. Choosing another source keeps the current exposure adjustment. Returning to preset lighting restores the selected preset and its time of day. Line uses layer colours and Muted keeps its fixed overcast light.
+Choose **Photo** or **Paper**. Open **Look** and choose a lighting source. **Preset lighting** starts with Overcast soft. Choosing another source keeps the current exposure adjustment. Returning to preset lighting restores the selected preset and its time of day. Line uses layer colours and Muted keeps its fixed overcast light.
 
 ## Follow the document sun
 
