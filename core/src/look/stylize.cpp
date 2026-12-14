@@ -381,33 +381,77 @@ void rasterize(const diagram::StrokeSet& set, const FrameBuffers& f, const Strok
     r.run();
 }
 
-// Separable box blur (two passes approximate a Gaussian) of a byte image into floats 0..1.
-std::vector<float> glow_of(const std::vector<uint8_t>& src, uint32_t w, uint32_t h, int radius) {
+// Soft glow of a byte image: averaged down 2x, two separable box-blur passes
+// (close to a Gaussian), returned at the half resolution (0..1).
+struct Glow {
+    uint32_t w = 0, h = 0;
+    std::vector<float> v;
+    float at(uint32_t x, uint32_t y) const { // bilinear, full-resolution pixel centre
+        const float fx = std::clamp((x + 0.5f) * 0.5f - 0.5f, 0.f, float(w - 1));
+        const float fy = std::clamp((y + 0.5f) * 0.5f - 0.5f, 0.f, float(h - 1));
+        const uint32_t x0 = uint32_t(fx), y0 = uint32_t(fy);
+        const uint32_t x1 = std::min(x0 + 1, w - 1), y1 = std::min(y0 + 1, h - 1);
+        const float tx = fx - x0, ty = fy - y0;
+        const float a = v[size_t(y0) * w + x0] + (v[size_t(y0) * w + x1] - v[size_t(y0) * w + x0]) * tx;
+        const float b = v[size_t(y1) * w + x0] + (v[size_t(y1) * w + x1] - v[size_t(y1) * w + x0]) * tx;
+        return a + (b - a) * ty;
+    }
+};
+Glow glow_of(const std::vector<uint8_t>& src, uint32_t fw, uint32_t fh, int radius) {
+    Glow g;
+    g.w = std::max(1u, fw / 2), g.h = std::max(1u, fh / 2);
+    const uint32_t w = g.w, h = g.h;
     const size_t n = size_t(w) * h;
     std::vector<float> a(n), b(n);
-    for (size_t i = 0; i < n; ++i) a[i] = src[i] * (1.f / 255.f);
-    if (radius < 1) return a;
-    auto box = [&](const std::vector<float>& in, std::vector<float>& out, bool vertical) {
-        const uint32_t lines = vertical ? w : h, len = vertical ? h : w;
-        const size_t step = vertical ? w : 1, line_step = vertical ? 1 : w;
-        const float norm = 1.f / float(2 * radius + 1);
-        parallel_for(lines, [&](uint32_t l) {
-            const size_t base = size_t(l) * line_step;
+    parallel_for(h, [&](uint32_t y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            const uint32_t sx = std::min(2 * x, fw - 1), sy = std::min(2 * y, fh - 1);
+            const uint32_t sx1 = std::min(sx + 1, fw - 1), sy1 = std::min(sy + 1, fh - 1);
+            a[size_t(y) * w + x] = (src[size_t(sy) * fw + sx] + src[size_t(sy) * fw + sx1] + src[size_t(sy1) * fw + sx] +
+                                    src[size_t(sy1) * fw + sx1]) * (1.f / 1020.f);
+        }
+    }, 0, 16);
+    radius = std::max(1, radius);
+    const float norm = 1.f / float(2 * radius + 1);
+    auto horizontal = [&](const std::vector<float>& in, std::vector<float>& out) {
+        parallel_for(h, [&](uint32_t y) {
+            const float* row = in.data() + size_t(y) * w;
+            float* o = out.data() + size_t(y) * w;
             float sum = 0.f;
-            for (int q = -radius; q <= radius; ++q) sum += in[base + size_t(std::clamp(q, 0, int(len) - 1)) * step];
-            for (uint32_t k = 0; k < len; ++k) {
-                out[base + size_t(k) * step] = sum * norm;
-                const int add = std::min(int(len) - 1, int(k) + radius + 1);
-                const int sub = std::max(0, int(k) - radius);
-                sum += in[base + size_t(add) * step] - in[base + size_t(sub) * step];
+            for (int q = -radius; q <= radius; ++q) sum += row[std::clamp(q, 0, int(w) - 1)];
+            for (uint32_t x = 0; x < w; ++x) {
+                o[x] = sum * norm;
+                sum += row[std::min(int(w) - 1, int(x) + radius + 1)] - row[std::max(0, int(x) - radius)];
             }
         }, 0, 8);
     };
+    // Vertical: blocks of columns sweep down the rows with running sums.
+    auto vertical = [&](const std::vector<float>& in, std::vector<float>& out) {
+        constexpr uint32_t kCols = 64;
+        parallel_for((w + kCols - 1) / kCols, [&](uint32_t blk) {
+            const uint32_t x0 = blk * kCols, x1 = std::min(w, x0 + kCols);
+            float sum[kCols] = {};
+            for (int q = -radius; q <= radius; ++q) {
+                const float* row = in.data() + size_t(std::clamp(q, 0, int(h) - 1)) * w;
+                for (uint32_t x = x0; x < x1; ++x) sum[x - x0] += row[x];
+            }
+            for (uint32_t y = 0; y < h; ++y) {
+                const float* add = in.data() + size_t(std::min(int(h) - 1, int(y) + radius + 1)) * w;
+                const float* sub = in.data() + size_t(std::max(0, int(y) - radius)) * w;
+                float* o = out.data() + size_t(y) * w;
+                for (uint32_t x = x0; x < x1; ++x) {
+                    o[x] = sum[x - x0] * norm;
+                    sum[x - x0] += add[x] - sub[x];
+                }
+            }
+        }, 0, 1);
+    };
     for (int it = 0; it < 2; ++it) {
-        box(a, b, false);
-        box(b, a, true);
+        horizontal(a, b);
+        vertical(b, a);
     }
-    return a;
+    g.v = std::move(a);
+    return g;
 }
 
 // Ink colour, weights and default opacity of outlines drawn over a picture.
@@ -704,7 +748,7 @@ void sketch(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, const
         st.taper = 14.f * k;
         st.pressure = 0.4f;
         st.split = 420.f * k;
-        st.step = std::max(1.5f, 4.f * k);
+        st.step = std::max(1.5f, 6.f * k);
         st.fade_near = near_d;
         st.fade_far = far_d;
         st.fade_amount = 0.3f;
@@ -786,7 +830,7 @@ void blueprint(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, co
     const std::vector<float> occl = blurred_occlusion(f, std::max(1, int(std::lround(1.5f * k))));
 
     std::vector<uint8_t> ink, hidden;
-    std::vector<float> glow;
+    Glow glow;
     if (opacity > 0 && has_depth) {
         StrokeStyle st;
         st.radius_outline = std::max(0.45f, 0.9f * k * weight);
@@ -800,7 +844,7 @@ void blueprint(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, co
         st.dash_on = 9.f * k;
         st.dash_off = 7.f * k;
         rasterize(strokes, f, st, ink, &hidden);
-        glow = glow_of(ink, w, h, std::max(1, int(std::lround(3.f * k))));
+        glow = glow_of(ink, w, h, std::max(1, int(std::lround(1.5f * k))));
     }
 
     // Deep blueprint blue, its lighter surfaces, white ink.
@@ -824,7 +868,7 @@ void blueprint(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, co
             const float a = frame_alpha(f, i);
             const float line = ink.empty() ? 0.f : ink[i] * (1.f / 255.f) * opacity;
             const float hid = hidden.empty() ? 0.f : hidden[i] * (1.f / 255.f) * opacity;
-            const float gl = glow.empty() ? 0.f : std::min(1.f, 1.6f * glow[i]) * 0.3f * opacity;
+            const float gl = glow.v.empty() ? 0.f : std::min(1.f, 1.6f * glow.at(x, y)) * 0.3f * opacity;
             float rgb[3] = {0.f, 0.f, 0.f}, alpha = a;
             if (a > 0.f) {
                 const float fx = x * inv_k, fy = y * inv_k;
