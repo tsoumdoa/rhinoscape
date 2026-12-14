@@ -9,8 +9,9 @@ package hashes and the outstanding Raytraced comparison.
 ## Render the current view
 
 1. Run `RhinoscapeOpen` in Rhino. The app follows the active viewport.
-2. Choose **Photo**. Live sessions and the demo start with **Overcast soft**.
+2. Choose **Photo**. Live sessions and the demo start with **Morning sun**.
    Open **Look** to change the preset or follow **Rhino sun** in a live session. [Six panoramas](lighting.md) are included.
+   The toolbar also offers Line, AO and Toon, and **More** lists [all eight modes](modes.md).
 3. Use **Exposure** to adjust the automatic meter in EV. The [look pipeline](look.md) applies
    an AgX transform, white balance, depth haze, glare and grain according to the preset.
 4. Use **Advanced** to set maximum samples and resolution. Use **Export** to
@@ -115,7 +116,7 @@ discards thick, nearly horizontal or very small candidates and uses at most
 24 large openings. Paired portals handle reversed normals. Empty openings
 without a mesh are not detected. Their effect on noise varies with the scene.
 
-**Rhino ground plane** is opt-in for Photo. It follows the document's enabled
+**Ground plane** is opt-in for Photo. It follows the document's enabled
 state, manual elevation or automatic altitude and shadow-only setting. A
 transparent export uses a shadow catcher. The generated floor has a neutral
 finish and uses ID zero. Custom ground materials are not translated.

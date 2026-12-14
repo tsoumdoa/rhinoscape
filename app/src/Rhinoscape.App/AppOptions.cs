@@ -68,7 +68,8 @@ public sealed class AppOptions
                                  sketch and blueprint)
           --line-weight <x>      outline weight, 0.25 to 4 (default 1)
           --soft-edges           photo: round hard edges so they catch the light
-          --ground               photo: use the Rhino ground plane of the scene
+          --ground               photo: use the Rhino ground plane of the scene; over a colour,
+                                 gradient or transparent background only its shadow shows
           --no-ground            ao and toon: no ground under the model (default on)
           --background <b>       scene | transparent | <hex> | <hex>,<hex> (top, bottom) | a preset
                                  of the mode, e.g. kraft (sketch), white-sheet (blueprint);

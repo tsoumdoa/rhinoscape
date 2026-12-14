@@ -467,8 +467,9 @@
                     <CheckBox Content="Rhino lights" IsVisible="{Binding ShowRhinoLights}" IsChecked="{Binding DocumentLights}" />
                     <CheckBox Content="Window portals" IsVisible="{Binding ShowPhotoOptions}" IsChecked="{Binding WindowPortals}"
                               ToolTip.Tip="Guide Photo sampling through glazed openings." />
-                    <CheckBox Content="Rhino ground plane" IsVisible="{Binding ShowPhotoOptions}" IsChecked="{Binding DocumentGround}"
-                              ToolTip.Tip="Use the document ground in Photo, including its shadow-only setting." />
+                    <CheckBox Content="Ground plane" IsVisible="{Binding ShowPhotoOptions}" IsChecked="{Binding DocumentGround}"
+                              AutomationProperties.Name="Ground plane in Photo"
+                              ToolTip.Tip="Use Rhino’s ground plane in Photo. Over a colour, gradient or transparent background only its shadow shows, and a model without a ground plane still gets that shadow." />
                     <Grid ColumnDefinitions="*,112" ToolTip.Tip="Render a layer as glass without changing the model.">
                       <TextBlock Text="Ghost layer" VerticalAlignment="Center" />
                       <ComboBox Grid.Column="1" ItemsSource="{Binding GhostChoices}" AutomationProperties.Name="Ghost layer as glass"
