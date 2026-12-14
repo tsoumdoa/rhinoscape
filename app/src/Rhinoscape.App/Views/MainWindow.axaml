@@ -162,24 +162,14 @@
 
       <!-- Siblings of the viewport so clicks on tools never start a drag. -->
       <Panel x:Name="NavigationTools" IsVisible="False">
-        <!-- Fade into the image beyond the tools. The scrim never captures drags. -->
-        <Border Width="460" Height="80" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
-          <Border.Background>
-            <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
-              <GradientStop Offset="0" Color="#AA131F29" />
-              <GradientStop Offset="0.32" Color="#98131F29" />
-              <GradientStop Offset="1" Color="#00131F29" />
-            </LinearGradientBrush>
-          </Border.Background>
-          <Border.OpacityMask>
-            <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
-              <GradientStop Offset="0.60" Color="Black" />
-              <GradientStop Offset="1" Color="Transparent" />
-            </LinearGradientBrush>
-          </Border.OpacityMask>
-        </Border>
-        <Border Classes="hud" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8">
+        <!-- A feathered shade that hugs the tools, whatever their width, and a
+             text shadow so the labels hold on a bright render. -->
+        <Border Classes="hud" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8" CornerRadius="6"
+                Background="#3D101010" BoxShadow="0 0 22 11 #3D101010">
           <StackPanel Orientation="Horizontal">
+            <StackPanel.Effect>
+              <DropShadowEffect BlurRadius="2" OffsetX="0" OffsetY="1" Color="Black" Opacity="0.5" />
+            </StackPanel.Effect>
             <Button x:Name="ProjectionButton" Classes="tool" IsEnabled="{Binding CanChangeSync}"
                     AutomationProperties.Name="Projection and standard views" ToolTip.Tip="Projection and world views">
               <StackPanel Orientation="Horizontal" Spacing="6">
@@ -261,7 +251,7 @@
 
       <Panel x:Name="DrawerHost" HorizontalAlignment="Right">
         <Border x:Name="Inspector" Classes="sheet" Width="240" Margin="8" VerticalAlignment="Top"
-                CornerRadius="5" Padding="0,2,0,4" BoxShadow="0 2 9 0 #400B151E" IsVisible="{Binding IsPanelOpen}">
+                CornerRadius="5" Padding="0,2,0,4" BoxShadow="0 2 9 0 #40000000" IsVisible="{Binding IsPanelOpen}">
           <Panel>
             <ScrollViewer x:Name="LookPanel" IsVisible="{Binding IsLookOpen}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <StackPanel>
@@ -301,7 +291,12 @@
                                      Minimum="-3" Maximum="3" Value="{Binding ExposureEv}" AutomationProperties.Name="Exposure in EV"
                                      TickFrequency="0.1" IsSnapToTickEnabled="True" SmallChange="0.1" LargeChange="0.5" />
                 </StackPanel>
-                <TextBlock Classes="section" Text="CAMERA" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Classes="section" Text="CAMERA" />
+                  <TextBlock Grid.Column="1" x:Name="CameraNote" Text="{Binding CameraNote}" FontSize="11" Margin="0,0,11,0"
+                             VerticalAlignment="Bottom" Foreground="{DynamicResource RsMuted}"
+                             IsVisible="{Binding CameraNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                </Grid>
                 <StackPanel Classes="rows" IsEnabled="{Binding CanNavigate}"
                             ToolTip.Tip="Switch to Free and unlock the camera to adjust the view." ToolTip.ShowOnDisabled="True">
                   <views:SliderField Label="FOV" ValueText="{Binding FieldOfView, StringFormat='{}{0:0.#}°'}" IsVisible="{Binding IsPerspective}"

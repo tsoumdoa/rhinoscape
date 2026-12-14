@@ -189,10 +189,18 @@ public class WorkspaceTests
             vm.IsAdvancedOpen = true;
             window.UpdateLayout();
             Assert.True(window.FindControl<Button>("FitButton")!.IsEffectivelyVisible);
-            // A wheel over the open panel scrolls the panel, never the camera.
+            // A wheel over the open panel scrolls the panel, never the camera. The
+            // panel is only as tall as its content, and the render below it still zooms.
             var old = host.Camera;
-            window.MouseWheel(new Point(700, 200), new Vector(0, 1));
+            var panel = window.FindControl<Border>("Inspector")!;
+            var onPanel = panel.TranslatePoint(new Point(panel.Bounds.Width / 2, panel.Bounds.Height / 2), window)!.Value;
+            window.MouseWheel(onPanel, new Vector(0, 1));
             Assert.Equal(old, host.Camera);
+            var below = panel.TranslatePoint(new Point(panel.Bounds.Width / 2, panel.Bounds.Height + 30), window)!.Value;
+            Assert.True(below.Y < window.Height - 10);
+            window.MouseWheel(below, new Vector(0, 1));
+            Assert.NotEqual(old, host.Camera);
+            host.SetLocalCamera(old!);
             var projection = window.FindControl<Button>("ProjectionButton")!;
             ClickAt(projection.TranslatePoint(new Point(12, 12), window)!.Value);
             Assert.True(projection.Flyout!.IsOpen);

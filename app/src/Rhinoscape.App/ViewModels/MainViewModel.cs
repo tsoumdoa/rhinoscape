@@ -128,7 +128,7 @@ public partial class MainViewModel : ObservableObject
     // ---- bottom bar ----
 
     [ObservableProperty] private SyncStatus _syncStatus;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate))] private bool _cameraLocked;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate), nameof(CameraNote))] private bool _cameraLocked;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasNotice))] private string? _statusMessage;
     public bool HasNotice => Frame != null && !string.IsNullOrWhiteSpace(StatusMessage);
     [ObservableProperty] private string _sampleText = "";
@@ -143,9 +143,11 @@ public partial class MainViewModel : ObservableObject
     public bool CanNavigate => !CameraLocked && !IsExporting && (IsDemo || (CanUseFrame && !FollowRhino));
     public bool CanLockCamera => CanUseFrame && !IsExporting;
     public bool CanChangeSync => CanLockCamera && !CameraLocked;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate), nameof(SyncLabel))]
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNavigate), nameof(SyncLabel), nameof(CameraNote))]
     private bool _followRhino;
     public string SyncLabel => FollowRhino ? "Sync" : "Free";
+    /// <summary>Why the camera controls are off, shown beside their heading.</summary>
+    public string? CameraNote => CameraLocked ? "Locked" : FollowRhino && !IsDemo ? "Synced to Rhino" : null;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(MotionLabel))] private bool _walkMode;
     public string MotionLabel => WalkMode ? "Walk" : "Fly";
     [ObservableProperty] private double _moveSpeed = 2;
@@ -453,6 +455,7 @@ public partial class MainViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsDemo));
         OnPropertyChanged(nameof(CanNavigate));
+        OnPropertyChanged(nameof(CameraNote));
     }
 
     partial void OnCameraLockedChanged(bool value)

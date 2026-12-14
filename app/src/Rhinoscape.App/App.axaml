@@ -20,16 +20,17 @@
           <SolidColorBrush x:Key="RsAccent" Color="#006E62" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
-          <SolidColorBrush x:Key="RsPaper" Color="#20252A" />
-          <SolidColorBrush x:Key="RsDesk" Color="#16191C" />
-          <SolidColorBrush x:Key="RsWash" Color="#303940" />
-          <SolidColorBrush x:Key="RsField" Color="#343D45" />
+          <!-- Neutral greys: chrome beside a render must not tint how its colour reads. -->
+          <SolidColorBrush x:Key="RsPaper" Color="#232323" />
+          <SolidColorBrush x:Key="RsDesk" Color="#181818" />
+          <SolidColorBrush x:Key="RsWash" Color="#343434" />
+          <SolidColorBrush x:Key="RsField" Color="#393939" />
           <SolidColorBrush x:Key="RsFill" Color="#234942" />
           <SolidColorBrush x:Key="RsGrab" Color="#65D2BE" />
-          <SolidColorBrush x:Key="RsLine" Color="#424E57" />
-          <SolidColorBrush x:Key="RsControl" Color="#758691" />
-          <SolidColorBrush x:Key="RsInk" Color="#E4EBEF" />
-          <SolidColorBrush x:Key="RsMuted" Color="#ABBAC5" />
+          <SolidColorBrush x:Key="RsLine" Color="#4D4D4D" />
+          <SolidColorBrush x:Key="RsControl" Color="#838383" />
+          <SolidColorBrush x:Key="RsInk" Color="#EAEAEA" />
+          <SolidColorBrush x:Key="RsMuted" Color="#B4B4B4" />
           <SolidColorBrush x:Key="RsAccent" Color="#7BE0CB" />
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
@@ -41,7 +42,7 @@
         <Setter Property="Template">
           <ControlTemplate>
             <Border Background="Transparent">
-              <Border Height="2" Margin="0,0,0,2" VerticalAlignment="Bottom" Background="{TemplateBinding Background}" />
+              <Border Height="2" Margin="0,0,0,3" VerticalAlignment="Bottom" Background="{TemplateBinding Background}" />
             </Border>
           </ControlTemplate>
         </Setter>
@@ -50,7 +51,7 @@
         <Setter Property="Template">
           <ControlTemplate>
             <Border Background="Transparent">
-              <Border Height="6" CornerRadius="3" VerticalAlignment="Bottom" Background="{TemplateBinding Background}" />
+              <Border Height="8" CornerRadius="4" VerticalAlignment="Bottom" Background="{TemplateBinding Background}" />
             </Border>
           </ControlTemplate>
         </Setter>
@@ -58,7 +59,7 @@
 
       <!-- Keep the entire row draggable, with the rail below the text. -->
       <ControlTheme x:Key="{x:Type views:SliderField}" TargetType="views:SliderField">
-        <Setter Property="Height" Value="23" />
+        <Setter Property="Height" Value="22" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="Template">
@@ -76,11 +77,11 @@
                     <RepeatButton Name="PART_IncreaseButton" Theme="{StaticResource RsRail}" Focusable="False"
                                   Background="{DynamicResource RsLine}" />
                   </Track.IncreaseButton>
-                  <Thumb Name="thumb" Theme="{StaticResource RsHandle}" Width="6" Background="{DynamicResource RsAccent}" />
+                  <Thumb Name="thumb" Theme="{StaticResource RsHandle}" Width="8" Background="{DynamicResource RsAccent}" />
                 </Track>
-                <TextBlock Text="{TemplateBinding Label}" Margin="0,0,0,6" IsHitTestVisible="False"
+                <TextBlock Text="{TemplateBinding Label}" Margin="0,0,0,7" IsHitTestVisible="False"
                            HorizontalAlignment="Left" VerticalAlignment="Center" />
-                <TextBlock Text="{TemplateBinding ValueText}" Margin="0,0,0,6" IsHitTestVisible="False"
+                <TextBlock Text="{TemplateBinding ValueText}" Margin="0,0,0,7" IsHitTestVisible="False"
                            FontFamily="{StaticResource RsMono}" HorizontalAlignment="Right" VerticalAlignment="Center" />
               </Panel>
             </Border>
@@ -96,7 +97,7 @@
           <Setter Property="BorderBrush" Value="{DynamicResource RsInk}" />
         </Style>
         <Style Selector="^:disabled">
-          <Setter Property="Opacity" Value="0.6" />
+          <Setter Property="Opacity" Value="0.75" />
         </Style>
       </ControlTheme>
 
@@ -133,7 +134,7 @@
           <Setter Property="BorderBrush" Value="{DynamicResource RsInk}" />
         </Style>
         <Style Selector="^:disabled">
-          <Setter Property="Opacity" Value="0.6" />
+          <Setter Property="Opacity" Value="0.75" />
         </Style>
       </ControlTheme>
     </ResourceDictionary>
@@ -162,7 +163,7 @@
       <Setter Property="Foreground" Value="{DynamicResource RsMuted}" />
     </Style>
     <Style Selector="TextBlock.section">
-      <Setter Property="Padding" Value="11,7,11,0" />
+      <Setter Property="Padding" Value="11,6,11,0" />
     </Style>
     <Style Selector="TextBlock.hint">
       <Setter Property="LineHeight" Value="16" />
@@ -174,8 +175,8 @@
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
     <Style Selector="StackPanel.rows">
-      <Setter Property="Margin" Value="11,5,11,7" />
-      <Setter Property="Spacing" Value="3" />
+      <Setter Property="Margin" Value="11,4,11,5" />
+      <Setter Property="Spacing" Value="1" />
     </Style>
     <Style Selector="Border.sheet">
       <Setter Property="Background" Value="{DynamicResource RsPaper}" />
@@ -304,7 +305,19 @@
     <Style Selector="Button.action">
       <Setter Property="Foreground" Value="{DynamicResource RsAccent}" />
       <Setter Property="Background" Value="{DynamicResource RsFill}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RsGrab}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="MinHeight" Value="23" />
+    </Style>
+    <Style Selector="Button.action:pointerover /template/ ContentPresenter, Button.action:pressed /template/ ContentPresenter">
+      <Setter Property="BorderBrush" Value="{DynamicResource RsAccent}" />
+      <Setter Property="Foreground" Value="{DynamicResource RsAccent}" />
+    </Style>
+    <!-- A control keeps its highlight while its flyout is open. -->
+    <Style Selector="Button.tool:flyout-open /template/ ContentPresenter, Button.quiet:flyout-open /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource RsFill}" />
+      <Setter Property="Foreground" Value="{DynamicResource RsAccent}" />
     </Style>
     <Style Selector="ToggleButton.tool:checked /template/ ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource RsFill}" />
@@ -326,9 +339,16 @@
       <Setter Property="Padding" Value="10" />
       <Setter Property="MinWidth" Value="0" />
       <Setter Property="MinHeight" Value="0" />
-      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="CornerRadius" Value="5" />
       <Setter Property="Background" Value="{DynamicResource RsPaper}" />
       <Setter Property="BorderBrush" Value="{DynamicResource RsControl}" />
+      <!-- Room for the shadow inside the popup; the popup places itself by the
+           presenter, not by this margin. -->
+      <Setter Property="Margin" Value="8,2,8,12" />
+      <Setter Property="ClipToBounds" Value="False" />
+    </Style>
+    <Style Selector="FlyoutPresenter /template/ Border#LayoutRoot">
+      <Setter Property="BoxShadow" Value="0 3 10 0 #59000000" />
     </Style>
     <Style Selector="ToolTip">
       <Setter Property="FontSize" Value="12" />
@@ -406,12 +426,20 @@
       <Setter Property="BorderBrush" Value="#80F2D9" />
       <Setter Property="Foreground" Value="#FCFDFD" />
     </Style>
+    <Style Selector="Border.hud Button.tool:flyout-open /template/ ContentPresenter">
+      <Setter Property="Background" Value="#33FFFFFF" />
+      <Setter Property="Foreground" Value="#FCFDFD" />
+    </Style>
+    <!-- A locked camera drops the active-tool mark as well as dimming. -->
     <Style Selector="Border.hud ListBox:disabled">
-      <Setter Property="Opacity" Value="0.65" />
+      <Setter Property="Opacity" Value="0.45" />
+    </Style>
+    <Style Selector="Border.hud ListBox:disabled ListBoxItem:selected">
+      <Setter Property="BorderBrush" Value="Transparent" />
     </Style>
     <Style Selector="Border.hud Button.tool:disabled /template/ ContentPresenter">
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="Foreground" Value="#A8F4F4EF" />
+      <Setter Property="Foreground" Value="#73F4F4EF" />
     </Style>
   </Application.Styles>
 </Application>

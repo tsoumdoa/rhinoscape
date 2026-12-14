@@ -23,10 +23,10 @@ public sealed class ViewCube : Control
         ("Front", new(0, -1, 0)), ("Back", new(0, 1, 0)),
         ("Right", new(1, 0, 0)), ("Left", new(-1, 0, 0)),
     ];
-    private static readonly IBrush Ink = Brush.Parse("#F5FAFB");
+    private static readonly IBrush Ink = Brush.Parse("#F7F7F7");
     private static readonly IBrush Hover = Brush.Parse("#EC007C6C");
-    private static readonly IBrush[] Fills = [Brush.Parse("#C541535E"), Brush.Parse("#C52A3842"), Brush.Parse("#C51B2831")];
-    private static readonly Pen Outline = new(Brush.Parse("#A6F2FAFC"), 1);
+    private static readonly IBrush[] Fills = [Brush.Parse("#C54E4E4E"), Brush.Parse("#C5333333"), Brush.Parse("#C5222222")];
+    private static readonly Pen Outline = new(Brush.Parse("#A6F7F7F7"), 1);
     private Point? _pointer, _press;
     private bool _dragging;
     private double Scale => Math.Min(Bounds.Width, Bounds.Height) * .29;
