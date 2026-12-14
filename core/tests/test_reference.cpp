@@ -306,3 +306,173 @@ TEST_CASE("coincident surfaces resolve by instance id, independent of load order
     CHECK(fresh[8 * 16 + 8] == 111.0f); // lower instance id wins the tie
     CHECK(fresh == incr);
 }
+
+// ---- API 0.7 render modes (reference approximations) ------------------------
+
+namespace {
+
+constexpr uint32_t kW = 96, kH = 72;
+
+struct RefFrame {
+    std::vector<float> color, id;
+    std::array<double, 3> at(std::pair<int, int> px, int r = 1) const {
+        std::array<double, 3> s{};
+        int n = 0;
+        for (int y = px.second - r; y <= px.second + r; ++y)
+            for (int x = px.first - r; x <= px.first + r; ++x, ++n)
+                for (int k = 0; k < 3; ++k) s[k] += color[(size_t(y) * kW + size_t(x)) * 4 + k];
+        for (double& v : s) v /= n;
+        return s;
+    }
+};
+
+double luma(const std::array<double, 3>& c) { return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
+
+// Pixel of a world point for the box scene's camera (eye (6,-8,5), target (0,0,1), 40 deg).
+std::pair<int, int> box_px(std::array<double, 3> p) {
+    const double e[3] = {6, -8, 5}, t[3] = {0, 0, 1};
+    double f[3] = {t[0] - e[0], t[1] - e[1], t[2] - e[2]};
+    double l = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+    for (double& v : f) v /= l;
+    double r[3] = {f[1], -f[0], 0}; // f x up(0,0,1)
+    l = std::sqrt(r[0] * r[0] + r[1] * r[1]);
+    r[0] /= l, r[1] /= l;
+    const double u[3] = {r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]};
+    const double d[3] = {p[0] - e[0], p[1] - e[1], p[2] - e[2]};
+    const double z = d[0] * f[0] + d[1] * f[1] + d[2] * f[2], tn = std::tan(40 * 3.14159265358979 / 360.0);
+    const double x = (d[0] * r[0] + d[1] * r[1]) / (z * tn), y = (d[0] * u[0] + d[1] * u[1] + d[2] * u[2]) / (z * tn);
+    return {int(kW * 0.5 + x * kH * 0.5), int(kH * 0.5 - y * kH * 0.5)};
+}
+
+RefFrame ref_render(rs_session* s, FrameWaiter& w, uint64_t rev, const rs_render_settings& rset) {
+    w.reset();
+    REQUIRE(rs_render_start(s, &rset) == RS_OK);
+    REQUIRE(w.wait_converged(rev));
+    RefFrame f;
+    f.color.resize(size_t(kW) * kH * 4);
+    f.id.resize(size_t(kW) * kH);
+    rs_frame_info fi{};
+    fi.struct_size = sizeof fi;
+    REQUIRE(rs_frame_read_linear(s, f.color.data(), kW * 16, &fi) == RS_OK);
+    REQUIRE(rs_frame_read_pass(s, RS_PASS_OBJECT_ID, f.id.data(), kW * 4, nullptr) == RS_OK);
+    return f;
+}
+
+} // namespace
+
+TEST_CASE("reference modes: AO, toon and x-ray approximate the Cycles modes") {
+    rs_session* s = make_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    auto env = sun_sky(0.6, 0.3, 0.6); // shadow falls to the camera's side of the box
+    rs_environment_set(s, &env);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const float clay = 0.8f; // the warm default clay's red channel
+    const auto corner = box_px({0.3, -1.05, 0.0}), open = box_px({-3.0, -2.5, 0.0}), face = box_px({0.3, -1.0, 1.2});
+
+    SUBCASE("AO darkens an inside corner, follows distance and strength, white background") {
+        auto rset = settings(kW, kH, RS_MODE_AO, 32);
+        rset.surface = RS_SURFACE_CLAY;
+        RefFrame f = ref_render(s, w, 1, rset);
+        const double c1 = f.at(corner)[0], o1 = f.at(open)[0];
+        CHECK(o1 == doctest::Approx(clay).epsilon(0.03));
+        CHECK(c1 < o1 - 0.1);
+        CHECK(f.at({2, 2}, 0)[0] == doctest::Approx(1.0)); // sky corner of the frame
+        rset.ao_distance = 0.1f;
+        CHECK(ref_render(s, w, 1, rset).at(corner)[0] > c1 + 0.05);
+        rset.ao_distance = 1;
+        rset.ao_strength = 3;
+        CHECK(ref_render(s, w, 1, rset).at(corner)[0] < c1 - 0.05);
+    }
+    SUBCASE("toon: flat levels and a cast shadow the no-shadows flag removes") {
+        auto rset = settings(kW, kH, RS_MODE_TOON, 8);
+        rset.surface = RS_SURFACE_CLAY;
+        rset.toon_bands = 3;
+        const auto shade = box_px({-1.6, -0.9, 0.0}), lit = box_px({2.5, -2.5, 0.0});
+        RefFrame f = ref_render(s, w, 1, rset);
+        CHECK(f.at(lit, 0)[0] == doctest::Approx(clay).epsilon(0.01));
+        CHECK(f.at(shade, 0)[0] == doctest::Approx(0.42 * clay).epsilon(0.01));
+        rset.flags |= RS_RENDER_NO_SHADOWS;
+        CHECK(ref_render(s, w, 1, rset).at(shade, 0)[0] == doctest::Approx(clay).epsilon(0.01));
+    }
+    SUBCASE("surface override: clay ignores the material colour, material keeps it, layer uses the layer") {
+        for (rs_mode mode : {RS_MODE_AO, RS_MODE_TOON, RS_MODE_PHOTO}) {
+            CAPTURE(int(mode));
+            auto rset = settings(kW, kH, mode, 16);
+            rset.surface = RS_SURFACE_MATERIAL;
+            const auto m = ref_render(s, w, 1, rset).at(face);
+            rset.surface = RS_SURFACE_CLAY;
+            const auto c = ref_render(s, w, 1, rset).at(face);
+            rset.surface = RS_SURFACE_LAYER;
+            const auto l = ref_render(s, w, 1, rset).at(face);
+            CHECK(m[0] > 2 * m[2]);           // the box material is red
+            CHECK(c[2] > 0.6 * c[0]);         // clay is near neutral
+            CHECK(l[2] > 2 * l[0]);           // the layer is blue
+        }
+    }
+    SUBCASE("x-ray shows geometry behind the box") {
+        auto rset = settings(kW, kH, RS_MODE_XRAY, 4);
+        auto box_change = [&](rs_mode mode) {
+            rset.mode = mode;
+            const RefFrame before = ref_render(s, w, 1, rset);
+            MeshData hidden;
+            hidden.add_box(-1.7f, 1.1f, 0, -0.7f, 2.1f, 1);
+            auto hd = hidden.desc();
+            rs_mesh_set(s, 3, &hd);
+            auto hi = instance(3, 0, 0, 0, 1, 1, 3);
+            rs_instance_set(s, 3, &hi);
+            REQUIRE(rs_scene_commit(s, 2) == RS_OK);
+            const RefFrame after = ref_render(s, w, 2, rset);
+            REQUIRE(rs_instance_remove(s, 3) == RS_OK);
+            REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+            // Mean colour change over the pixels where the front box is.
+            double d = 0;
+            int n = 0;
+            for (size_t i = 0; i < before.id.size(); ++i)
+                if (before.id[i] == 2.0f && after.id[i] == 2.0f) {
+                    for (int k = 0; k < 3; ++k) d += std::fabs(after.color[i * 4 + k] - before.color[i * 4 + k]);
+                    ++n;
+                }
+            REQUIRE(n > 100);
+            return d / n;
+        };
+        const double xray = box_change(RS_MODE_XRAY), photo = box_change(RS_MODE_PHOTO);
+        MESSAGE("x-ray change " << xray << " photo change " << photo);
+        CHECK(xray > 0.003);
+        CHECK(xray > 5 * photo);
+    }
+    SUBCASE("glass stays see-through under every surface in AO and toon") {
+        MeshData pane;
+        pane.add_box(-0.6f, -2.02f, 0.6f, 0.9f, -2.0f, 1.8f);
+        auto pd = pane.desc();
+        rs_mesh_set(s, 4, &pd);
+        auto gm = material(0.2f, 0.4f, 0.9f, 0.05f, 0, 0.9f);
+        rs_material_set(s, 2, &gm);
+        auto pi = instance(4, 0, 0, 0, 2, 1, 4);
+        rs_instance_set(s, 4, &pi);
+        REQUIRE(rs_scene_commit(s, 2) == RS_OK);
+        const auto through = box_px({0.15, -2.01, 1.2});
+        for (rs_mode mode : {RS_MODE_AO, RS_MODE_TOON})
+            for (rs_surface surface : {RS_SURFACE_MATERIAL, RS_SURFACE_CLAY}) {
+                CAPTURE(int(mode));
+                CAPTURE(int(surface));
+                auto rset = settings(kW, kH, mode, 8);
+                rset.surface = surface;
+                const RefFrame f = ref_render(s, w, 2, rset);
+                REQUIRE(f.id[size_t(through.second) * kW + through.first] == 4.0f);
+                const auto with_box = f.at(through);
+                REQUIRE(rs_instance_remove(s, 2) == RS_OK);
+                REQUIRE(rs_scene_commit(s, 3) == RS_OK);
+                const auto without = ref_render(s, w, 3, rset).at(through);
+                auto b = instance(2, 0, 0, 0, 1, 1, 2);
+                rs_instance_set(s, 2, &b);
+                REQUIRE(rs_scene_commit(s, 2) == RS_OK);
+                // What is behind the pane shows through it.
+                CHECK(std::fabs(with_box[0] - without[0]) + std::fabs(with_box[2] - without[2]) > 0.08);
+                if (surface == RS_SURFACE_MATERIAL) CHECK(with_box[0] - with_box[2] > without[0] - without[2] + 0.05);
+            }
+    }
+    rs_session_destroy(s);
+}

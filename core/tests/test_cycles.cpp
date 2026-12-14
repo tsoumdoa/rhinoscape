@@ -777,3 +777,386 @@ TEST_CASE("cycles: incremental object updates and preview/motion pass toggling")
     CHECK(std::count(full3.id.begin(), full3.id.end(), 2.0f) == 0);
     rs_session_destroy(s);
 }
+
+// ---- API 0.7 render modes ---------------------------------------------------
+
+namespace {
+
+// Pixel of a world point for a perspective camera (rs_camera_desc, no shift).
+std::pair<int, int> project(const rs_camera_desc& c, uint32_t W, uint32_t H, std::array<double, 3> p) {
+    auto sub = [](std::array<double, 3> a, std::array<double, 3> b) { return std::array<double, 3>{a[0] - b[0], a[1] - b[1], a[2] - b[2]}; };
+    auto dot = [](std::array<double, 3> a, std::array<double, 3> b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    auto cross = [](std::array<double, 3> a, std::array<double, 3> b) {
+        return std::array<double, 3>{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    };
+    auto norm = [&](std::array<double, 3> a) { const double l = std::sqrt(dot(a, a)); return std::array<double, 3>{a[0] / l, a[1] / l, a[2] / l}; };
+    const auto f = norm(sub({c.target[0], c.target[1], c.target[2]}, {c.eye[0], c.eye[1], c.eye[2]}));
+    const auto r = norm(cross(f, {c.up[0], c.up[1], c.up[2]}));
+    const auto u = cross(r, f);
+    const auto d = sub(p, {c.eye[0], c.eye[1], c.eye[2]});
+    const double z = dot(d, f), t = std::tan(c.fov_y_deg * 3.14159265358979 / 360.0);
+    const double x = dot(d, r) / (z * t), y = dot(d, u) / (z * t); // -1..1 vertically
+    return {int(W * 0.5 + x * H * 0.5), int(H * 0.5 - y * H * 0.5)};
+}
+
+// Mean colour (rgb) of a (2r+1)^2 window.
+std::array<double, 3> mean_rgb(const Frame& f, uint32_t W, std::pair<int, int> px, int r = 1) {
+    std::array<double, 3> s{};
+    int n = 0;
+    for (int y = px.second - r; y <= px.second + r; ++y)
+        for (int x = px.first - r; x <= px.first + r; ++x) {
+            const float* c = &f.color[(size_t(y) * W + size_t(x)) * 4];
+            for (int k = 0; k < 3; ++k) s[k] += c[k];
+            ++n;
+        }
+    for (double& v : s) v /= n;
+    return s;
+}
+double lum(const std::array<double, 3>& c) { return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
+
+Frame render_with(rs_session* s, FrameWaiter& w, uint64_t rev, const rs_render_settings& rset, int timeout_ms = 60000) {
+    w.reset();
+    REQUIRE(rs_render_start(s, &rset) == RS_OK);
+    REQUIRE(w.wait_converged(rev, timeout_ms));
+    return read_frame(s, rset.width, rset.height);
+}
+
+const rs_camera_desc kBoxCamera = perspective({6, -8, 5}, {0, 0, 1}, 40);
+
+} // namespace
+
+TEST_CASE("cycles modes: AO darkens an inside corner and follows distance and strength") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const uint32_t W = 160, H = 120;
+    auto rset = settings(W, H, RS_MODE_AO, 16);
+    rset.surface = RS_SURFACE_CLAY;
+    const auto corner = project(kBoxCamera, W, H, {0.3, -1.05, 0.0}); // ground at the box's front face
+    const auto open = project(kBoxCamera, W, H, {-3.0, -2.5, 0.0});   // ground 2 m from the box
+    const auto face = project(kBoxCamera, W, H, {0.3, -1.0, 1.2});    // the box face, mid height
+    Frame f = render_with(s, w, 1, rset);
+    const double c1 = lum(mean_rgb(f, W, corner)), o1 = lum(mean_rgb(f, W, open)), m1 = lum(mean_rgb(f, W, face));
+    MESSAGE("AO corner " << c1 << " open " << o1 << " face " << m1);
+    rset.ao_distance = 0.1f;
+    f = render_with(s, w, 1, rset);
+    const double c_short = lum(mean_rgb(f, W, corner));
+    MESSAGE("AO corner at 0.1 m " << c_short);
+    CHECK(c_short > c1 + 0.03);
+    rset.ao_distance = 1;
+    rset.ao_strength = 3;
+    f = render_with(s, w, 1, rset);
+    const double c_strong = lum(mean_rgb(f, W, corner)), o_strong = lum(mean_rgb(f, W, open));
+    MESSAGE("AO corner at strength 3 " << c_strong << " open " << o_strong);
+    CHECK(c_strong < c1 - 0.03);
+    CHECK(o_strong == doctest::Approx(o1).epsilon(0.03)); // unoccluded stays the surface colour
+    rs_session_destroy(s);
+}
+
+namespace {
+
+// UV sphere with smooth normals.
+struct SphereMesh {
+    std::vector<float> p, n;
+    std::vector<uint32_t> idx;
+    SphereMesh(float radius, int seg = 48, int rings = 24) {
+        for (int r = 0; r <= rings; ++r) {
+            const double th = 3.14159265358979 * r / rings;
+            for (int s2 = 0; s2 <= seg; ++s2) {
+                const double ph = 2 * 3.14159265358979 * s2 / seg;
+                const float x = float(std::sin(th) * std::cos(ph)), y = float(std::sin(th) * std::sin(ph)), z = float(std::cos(th));
+                p.insert(p.end(), {x * radius, y * radius, z * radius});
+                n.insert(n.end(), {x, y, z});
+            }
+        }
+        for (int r = 0; r < rings; ++r)
+            for (int s2 = 0; s2 < seg; ++s2) {
+                const uint32_t a = uint32_t(r * (seg + 1) + s2), b = a + uint32_t(seg + 1);
+                idx.insert(idx.end(), {a, b, a + 1, a + 1, b, b + 1});
+            }
+    }
+    rs_mesh_desc desc() const {
+        rs_mesh_desc d{};
+        d.struct_size = sizeof d;
+        d.positions = p.data();
+        d.normals = n.data();
+        d.vertex_count = uint32_t(p.size() / 3);
+        d.indices = idx.data();
+        d.triangle_count = uint32_t(idx.size() / 3);
+        return d;
+    }
+};
+
+const rs_camera_desc kSphereCamera = perspective({5, -7, 4}, {0, 0, 0.8}, 40);
+
+// Ground (object 1) + unit sphere at (0, 0, 1) (object 3), sun from the left.
+void sphere_scene(rs_session* s) {
+    MeshData ground;
+    ground.add_box(-10, -10, -0.1f, 10, 10, 0);
+    const SphereMesh sphere(1.0f);
+    auto gd = ground.desc(), sd = sphere.desc();
+    rs_mesh_set(s, 1, &gd);
+    rs_mesh_set(s, 3, &sd);
+    auto m = material(0.7f, 0.3f, 0.2f);
+    rs_material_set(s, 1, &m);
+    auto l = layer(0.2f, 0.5f, 0.9f);
+    rs_layer_set(s, 1, &l);
+    auto g = instance(1, 0, 0, 0, 1, 1, 1);
+    auto b = instance(3, 0, 0, 1, 1, 1, 3);
+    rs_instance_set(s, 1, &g);
+    rs_instance_set(s, 3, &b);
+    rs_camera_set(s, &kSphereCamera);
+    auto env = sun_sky(-0.7, -0.2, 0.6);
+    rs_environment_set(s, &env);
+}
+
+std::vector<double> expected_toon_levels(uint32_t n, double colour) {
+    const double lo = std::pow(0.42, 1 / 2.2);
+    std::vector<double> out;
+    for (uint32_t k = 0; k < n; ++k) out.push_back(colour * std::pow(lo + (1 - lo) * k / (n - 1), 2.2));
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("cycles modes: toon gives the requested tone levels and a cast shadow the no-shadows flag removes") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    sphere_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const uint32_t W = 200, H = 150;
+    const double clay = lum({0.80, 0.77, 0.71});
+    for (uint32_t bands : {2u, 3u, 5u}) {
+        CAPTURE(bands);
+        auto rset = settings(W, H, RS_MODE_TOON, 8);
+        rset.surface = RS_SURFACE_CLAY;
+        rset.toon_bands = bands;
+        const Frame f = render_with(s, w, 1, rset);
+        const auto levels = expected_toon_levels(bands, clay);
+        std::vector<int> hits(bands, 0);
+        int total = 0, matched = 0;
+        for (size_t i = 0; i < f.id.size(); ++i) {
+            if (f.id[i] != 3) continue;
+            ++total;
+            const double l = 0.2126 * f.color[i * 4] + 0.7152 * f.color[i * 4 + 1] + 0.0722 * f.color[i * 4 + 2];
+            for (uint32_t k = 0; k < bands; ++k)
+                if (std::fabs(l - levels[k]) < 0.01 * clay) {
+                    ++hits[k];
+                    ++matched;
+                }
+        }
+        // Flat bands: nearly every sphere pixel sits exactly on one of the
+        // levels (the rest are anti-aliased band edges), and every level shows.
+        MESSAGE("bands " << bands << ": " << matched << " of " << total << " pixels on a level");
+        CHECK(matched > 0.85 * total);
+        for (uint32_t k = 0; k < bands; ++k) CHECK(hits[k] > total / 40);
+    }
+    // Cast shadow on the ground (clay, lit at the top level), gone without shadows.
+    const auto shadow_px = project(kSphereCamera, W, H, {1.4, 0.4, 0.0});
+    const auto lit_px = project(kSphereCamera, W, H, {-2.0, -1.0, 0.0});
+    auto rset = settings(W, H, RS_MODE_TOON, 4);
+    rset.surface = RS_SURFACE_CLAY;
+    Frame f = render_with(s, w, 1, rset);
+    const double shadow = lum(mean_rgb(f, W, shadow_px)), lit = lum(mean_rgb(f, W, lit_px));
+    CHECK(lit == doctest::Approx(clay).epsilon(0.01));
+    CHECK(shadow == doctest::Approx(0.42 * clay).epsilon(0.02));
+    rset.flags = RS_RENDER_NO_SHADOWS;
+    f = render_with(s, w, 1, rset);
+    CHECK(lum(mean_rgb(f, W, shadow_px)) == doctest::Approx(clay).epsilon(0.01));
+    // The background is a flat pale colour.
+    CHECK(f.id[0] == -1);
+    CHECK(f.color[0] > 0.7f);
+    CHECK(f.color[0] == doctest::Approx(f.color[(size_t(W) * H - 1) * 4]));
+    rs_session_destroy(s);
+}
+
+TEST_CASE("cycles modes: surface override - clay ignores the material colour, material and layer keep theirs") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s); // material (0.7, 0.3, 0.2), layer (0.2, 0.5, 0.9)
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const uint32_t W = 96, H = 72;
+    auto box_mean = [&](const Frame& f, bool albedo) {
+        std::array<double, 3> c{};
+        int n = 0;
+        for (size_t i = 0; i < f.id.size(); ++i)
+            if (f.id[i] == 2) {
+                for (int k = 0; k < 3; ++k) c[k] += (albedo ? f.albedo : f.color)[i * 4 + k];
+                ++n;
+            }
+        for (double& v : c) v /= std::max(n, 1);
+        return c;
+    };
+    for (rs_mode mode : {RS_MODE_PHOTO, RS_MODE_AO, RS_MODE_TOON}) {
+        CAPTURE(int(mode));
+        auto rset = settings(W, H, mode, 4);
+        rset.surface = RS_SURFACE_MATERIAL;
+        const auto mat = box_mean(render_with(s, w, 1, rset), true);
+        CHECK(mat[0] > 2.5 * mat[2]); // red-brown material
+        rset.surface = RS_SURFACE_CLAY;
+        const Frame fc = render_with(s, w, 1, rset);
+        const auto clay = box_mean(fc, true);
+        CHECK(clay[0] == doctest::Approx(0.80).epsilon(0.02));
+        CHECK(clay[2] == doctest::Approx(0.71).epsilon(0.02));
+        const auto clay_c = box_mean(fc, false);
+        CHECK(clay_c[0] < 1.6 * clay_c[2]); // the shading is neutral too
+        rset.clay_color[0] = 0.2f, rset.clay_color[1] = 0.8f, rset.clay_color[2] = 0.3f;
+        const auto green = box_mean(render_with(s, w, 1, rset), false);
+        CHECK(green[1] > 2 * green[0]);
+        rset.clay_color[0] = rset.clay_color[1] = rset.clay_color[2] = 0;
+        rset.surface = RS_SURFACE_LAYER;
+        const auto lay = box_mean(render_with(s, w, 1, rset), false);
+        CHECK(lay[2] > 2 * lay[0]); // blue layer
+    }
+    rs_session_destroy(s);
+}
+
+TEST_CASE("cycles modes: glass stays see-through under clay and layer surfaces") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    // A glass pane on a red layer between the camera and the (blue-layer) box.
+    MeshData pane;
+    pane.add_box(0.9f, -2.52f, 1.3f, 2.1f, -2.5f, 2.4f);
+    auto pd = pane.desc();
+    rs_mesh_set(s, 5, &pd);
+    auto glass = material(0.9f, 0.9f, 0.9f, 0.05f, 0, 1.0f);
+    rs_material_set(s, 5, &glass);
+    auto red = layer(0.9f, 0.1f, 0.1f);
+    rs_layer_set(s, 5, &red);
+    auto pi = instance(5, 0, 0, 0, 5, 5, 5);
+    rs_instance_set(s, 5, &pi);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const uint32_t W = 160, H = 120;
+    const auto through = project(kBoxCamera, W, H, {1.52, -2.51, 1.86}); // in front of the box face
+    for (rs_mode mode : {RS_MODE_PHOTO, RS_MODE_AO, RS_MODE_TOON}) {
+        CAPTURE(int(mode));
+        auto rset = settings(W, H, mode, 16);
+        rset.surface = RS_SURFACE_LAYER;
+        const Frame f = render_with(s, w, 1, rset);
+        const auto c = mean_rgb(f, W, through);
+        MESSAGE("through the pane " << c[0] << " " << c[1] << " " << c[2]);
+        CHECK(c[2] > 1.15 * c[0]); // the blue box shows through, not the red pane layer
+    }
+    rs_session_destroy(s);
+}
+
+TEST_CASE("cycles modes: x-ray shows geometry behind a wall") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    MeshData wall, box;
+    wall.add_box(-3, -2.05f, 0, 3, -2, 3);
+    box.add_box(-1, -1, 0, 1, 1, 2);
+    auto wd = wall.desc(), bd = box.desc();
+    rs_mesh_set(s, 1, &wd);
+    rs_mesh_set(s, 2, &bd);
+    auto wi = instance(1, 0, 0, 0, 1, 1, 1), bi = instance(2, 0, 0, 0, 1, 1, 2);
+    rs_instance_set(s, 1, &wi);
+    rs_instance_set(s, 2, &bi);
+    const auto cam = perspective({0, -8, 1.5}, {0, 0, 1}, 40);
+    rs_camera_set(s, &cam);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const uint32_t W = 160, H = 120;
+    const auto behind_box = project(cam, W, H, {0.0, -2.0, 1.5});
+    const auto behind_sky = project(cam, W, H, {2.4, -2.0, 2.6});
+    auto rset = settings(W, H, RS_MODE_XRAY, 4);
+    Frame f = render_with(s, w, 1, rset);
+    CHECK(f.id[size_t(behind_box.second) * W + behind_box.first] == 1);
+    CHECK(f.id[size_t(behind_sky.second) * W + behind_sky.first] == 1);
+    const double a = lum(mean_rgb(f, W, behind_box)), b = lum(mean_rgb(f, W, behind_sky));
+    MESSAGE("x-ray wall over the box " << a << ", over the background " << b);
+    CHECK(a > 1.3 * b);
+    CHECK(f.color[0] < 0.05f); // dark background
+    // Photo: the opaque wall hides the box, both pixels match.
+    rset.mode = RS_MODE_PHOTO;
+    rset.max_samples = 16;
+    f = render_with(s, w, 1, rset);
+    CHECK(lum(mean_rgb(f, W, behind_box)) == doctest::Approx(lum(mean_rgb(f, W, behind_sky))).epsilon(0.1));
+    rs_session_destroy(s);
+}
+
+TEST_CASE("cycles modes: soft edges round the shading near an edge and nowhere else") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    const auto cam = perspective({3, -5, 1.2}, {1, -1, 1}, 30);
+    rs_camera_set(s, &cam);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const uint32_t W = 200, H = 150;
+    const auto near_edge = project(cam, W, H, {0.95, -1.0, 1.0}); // front face, 5 cm from the x = 1 edge
+    const auto centre = project(cam, W, H, {0.0, -1.0, 1.0});
+    for (rs_surface surface : {RS_SURFACE_MATERIAL, RS_SURFACE_CLAY}) {
+        CAPTURE(int(surface));
+        auto rset = settings(W, H, RS_MODE_PHOTO, 8);
+        rset.surface = surface;
+        const Frame hard = render_with(s, w, 1, rset);
+        rset.flags = RS_RENDER_SOFT_EDGES;
+        rset.edge_radius = 0.1f;
+        const Frame soft = render_with(s, w, 1, rset);
+        auto nx = [&](const Frame& f, std::pair<int, int> px) { return f.normal[(size_t(px.second) * W + px.first) * 4]; };
+        // The front face normal is (0, -1, 0); near the edge it bends towards +x.
+        CHECK(std::fabs(nx(hard, near_edge)) < 0.02);
+        CHECK(nx(soft, near_edge) > 0.1);
+        CHECK(std::fabs(nx(soft, centre)) < 0.02);
+        // Shading changes near the edge, not in the middle of the face.
+        const double dc = std::fabs(lum(mean_rgb(soft, W, centre)) - lum(mean_rgb(hard, W, centre)));
+        const double de = std::fabs(lum(mean_rgb(soft, W, near_edge)) - lum(mean_rgb(hard, W, near_edge)));
+        MESSAGE("soft edges: shading change at the centre " << dc << ", near the edge " << de);
+        CHECK(de > 2 * dc);
+    }
+    rs_session_destroy(s);
+}
+
+TEST_CASE("cycles modes: every mode and surface gives a distinct picture and switching back restores it") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const uint32_t W = 64, H = 48;
+    struct V {
+        rs_mode mode;
+        rs_surface surface;
+    };
+    const V variants[] = {{RS_MODE_PHOTO, RS_SURFACE_MATERIAL}, {RS_MODE_PHOTO, RS_SURFACE_CLAY},
+                          {RS_MODE_AO, RS_SURFACE_MATERIAL},    {RS_MODE_AO, RS_SURFACE_CLAY},
+                          {RS_MODE_TOON, RS_SURFACE_MATERIAL},  {RS_MODE_TOON, RS_SURFACE_LAYER},
+                          {RS_MODE_XRAY, RS_SURFACE_MATERIAL},  {RS_MODE_SKETCH, RS_SURFACE_MATERIAL},
+                          {RS_MODE_PHOTO, RS_SURFACE_MATERIAL}};
+    std::vector<Frame> frames;
+    for (const V& v : variants) {
+        auto rset = settings(W, H, v.mode, 4);
+        rset.surface = v.surface;
+        frames.push_back(render_with(s, w, 1, rset));
+        for (float c : frames.back().color) REQUIRE(std::isfinite(c));
+    }
+    auto diff = [](const Frame& a, const Frame& b) {
+        double d = 0;
+        for (size_t i = 0; i < a.color.size(); i += 4)
+            for (int k = 0; k < 3; ++k) d += std::fabs(a.color[i + k] - b.color[i + k]);
+        return d / double(a.color.size() / 4 * 3);
+    };
+    for (size_t i = 0; i + 1 < std::size(variants); ++i)
+        for (size_t j = i + 1; j + 1 < std::size(variants); ++j) {
+            CAPTURE(i);
+            CAPTURE(j);
+            CHECK(diff(frames[i], frames[j]) > 0.02);
+        }
+    // Photo after every other mode renders like the first Photo frame.
+    CHECK(diff(frames.front(), frames.back()) < 0.03);
+    rs_session_destroy(s);
+}
