@@ -271,7 +271,8 @@ public unsafe struct rs_look_desc
 
 [Flags]
 public enum RenderFlags : uint { None = 0, Transparent = 1, NoShadows = 2, NoLamps = 4, NoPortals = 8, Ground = 16, Preview = 32, Motion = 64,
-    SoftEdges = 128 /* API 0.7 */ }
+    SoftEdges = 128 /* API 0.7 */,
+    AoOverlay = 256 /* API 0.7: RS_RENDER_AO_OVERLAY */ }
 
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct rs_render_settings

@@ -331,11 +331,14 @@
                         </ListBox.ItemTemplate>
                       </ListBox>
                     </Grid>
-                    <views:SliderField Label="Distance" ValueText="{Binding AoDistanceText}" IsVisible="{Binding IsAo}"
+                    <CheckBox Content="Ambient occlusion" IsChecked="{Binding AoOverlay}" IsVisible="{Binding ShowAoOverlaySwitch}"
+                              AutomationProperties.Name="Ambient occlusion overlay"
+                              ToolTip.Tip="Soft contact shading where surfaces meet, over the picture. Glass and the background stay clear." />
+                    <views:SliderField Label="Distance" ValueText="{Binding AoDistanceText}" IsVisible="{Binding ShowAoControls}"
                                        Minimum="0.05" Maximum="5" SmallChange="0.05" LargeChange="0.5" TickFrequency="0.05" IsSnapToTickEnabled="True"
                                        Value="{Binding AoDistance}" AutomationProperties.Name="Occlusion distance in metres"
                                        ToolTip.Tip="How far away a surface still darkens its neighbours." />
-                    <views:SliderField Label="Strength" ValueText="{Binding AoStrengthText}" IsVisible="{Binding IsAo}"
+                    <views:SliderField Label="Strength" ValueText="{Binding AoStrengthText}" IsVisible="{Binding ShowAoControls}"
                                        Minimum="0.25" Maximum="4" SmallChange="0.05" LargeChange="0.25" TickFrequency="0.05" IsSnapToTickEnabled="True"
                                        Value="{Binding AoStrength}" AutomationProperties.Name="Occlusion strength"
                                        ToolTip.Tip="Higher values darken corners and contacts more." />
@@ -375,49 +378,37 @@
                 <TextBlock Classes="section" Text="SCENE" />
                 <StackPanel Classes="rows">
                   <CheckBox Content="Shadows" IsChecked="{Binding Shadows}" IsVisible="{Binding ShowShadows}" />
-                  <Grid ColumnDefinitions="*,112"
-                        ToolTip.Tip="Scene shows the mode’s own sky or paper. Colour and Gradient change only what is seen behind the model. The lighting stays as set.">
+                  <!-- Each mode offers backgrounds that suit it, remembered per mode (MainViewModel.Backgrounds.cs). -->
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
                     <TextBlock Text="Background" VerticalAlignment="Center" />
-                    <ComboBox Grid.Column="1" x:Name="BackgroundPicker" ItemsSource="{Binding BackgroundKinds}" AutomationProperties.Name="Background"
-                              SelectedItem="{Binding Background}" />
+                    <ComboBox Grid.Column="1" x:Name="BackgroundPicker" ItemsSource="{Binding BackgroundOptions}" AutomationProperties.Name="Background"
+                              SelectedItem="{Binding SelectedBackgroundOption}" HorizontalAlignment="Stretch">
+                      <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:BackgroundOption">
+                          <Grid ColumnDefinitions="22,*" ToolTip.Tip="{Binding ToolTip}">
+                            <Border Width="16" Height="12" CornerRadius="2" HorizontalAlignment="Left" Background="{Binding Brush}"
+                                    BorderBrush="{DynamicResource RsMuted}" BorderThickness="0.5" IsVisible="{Binding HasSwatch}" />
+                            <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                          </Grid>
+                        </DataTemplate>
+                      </ComboBox.ItemTemplate>
+                    </ComboBox>
                   </Grid>
-                  <StackPanel Spacing="3" Margin="0,3,0,0" IsVisible="{Binding ShowSolidColours}">
-                    <ListBox Classes="chips" AutomationProperties.Name="Background colour"
-                             ItemsSource="{Binding SolidSwatches}" SelectedItem="{Binding SelectedSolidSwatch}">
-                      <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="3" /></ItemsPanelTemplate></ListBox.ItemsPanel>
-                      <ListBox.ItemTemplate>
-                        <DataTemplate x:DataType="vm:SwatchItem">
-                          <Border Classes="chip" Background="{Binding Brush}" ToolTip.Tip="{Binding ToolTip}" />
-                        </DataTemplate>
-                      </ListBox.ItemTemplate>
-                    </ListBox>
-                    <Grid ColumnDefinitions="Auto,*">
-                      <Border Classes="chip" Background="{Binding SolidColorBrush}" Margin="2,0,6,0" />
-                      <TextBox Grid.Column="1" Classes="hex" Text="{Binding SolidColorText}" LostFocus="ColourFieldLostFocus"
-                               AutomationProperties.Name="Background colour as hex" ToolTip.Tip="Any colour as #RRGGBB" />
-                    </Grid>
-                  </StackPanel>
-                  <StackPanel Spacing="3" Margin="0,3,0,0" IsVisible="{Binding ShowGradientColours}">
-                    <ListBox Classes="chips" AutomationProperties.Name="Background gradient"
-                             ItemsSource="{Binding GradientSwatches}" SelectedItem="{Binding SelectedGradientSwatch}">
-                      <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="3" /></ItemsPanelTemplate></ListBox.ItemsPanel>
-                      <ListBox.ItemTemplate>
-                        <DataTemplate x:DataType="vm:SwatchItem">
-                          <Border Classes="chip" Background="{Binding Brush}" ToolTip.Tip="{Binding ToolTip}" />
-                        </DataTemplate>
-                      </ListBox.ItemTemplate>
-                    </ListBox>
-                    <Grid ColumnDefinitions="Auto,*,Auto,*">
-                      <Border Classes="chip" Background="{Binding GradientTopBrush}" Margin="2,0,6,0" />
-                      <TextBox Grid.Column="1" Classes="hex" Text="{Binding GradientTopText}" LostFocus="ColourFieldLostFocus"
-                               AutomationProperties.Name="Top colour as hex" ToolTip.Tip="Top colour as #RRGGBB" />
-                      <Border Grid.Column="2" Classes="chip" Background="{Binding GradientBottomBrush}" Margin="8,0,6,0" />
-                      <TextBox Grid.Column="3" Classes="hex" Text="{Binding GradientBottomText}" LostFocus="ColourFieldLostFocus"
-                               AutomationProperties.Name="Bottom colour as hex" ToolTip.Tip="Bottom colour as #RRGGBB" />
-                    </Grid>
-                  </StackPanel>
-                  <TextBlock Classes="hint" Text="Shown behind the model only. Lighting is unchanged." Margin="0,3,0,0"
-                             IsVisible="{Binding ShowBackdropNote}" />
+                  <Grid ColumnDefinitions="Auto,*" Margin="0,3,0,0" IsVisible="{Binding ShowCustomColour}">
+                    <Border Classes="chip" Background="{Binding SolidColorBrush}" Margin="2,0,6,0" />
+                    <TextBox Grid.Column="1" Classes="hex" Text="{Binding SolidColorText}" LostFocus="ColourFieldLostFocus"
+                             AutomationProperties.Name="Background colour as hex" ToolTip.Tip="Any colour as #RRGGBB" />
+                  </Grid>
+                  <Grid ColumnDefinitions="Auto,*,Auto,*" Margin="0,3,0,0" IsVisible="{Binding ShowCustomGradient}">
+                    <Border Classes="chip" Background="{Binding GradientTopBrush}" Margin="2,0,6,0" />
+                    <TextBox Grid.Column="1" Classes="hex" Text="{Binding GradientTopText}" LostFocus="ColourFieldLostFocus"
+                             AutomationProperties.Name="Top colour as hex" ToolTip.Tip="Top colour as #RRGGBB" />
+                    <Border Grid.Column="2" Classes="chip" Background="{Binding GradientBottomBrush}" Margin="8,0,6,0" />
+                    <TextBox Grid.Column="3" Classes="hex" Text="{Binding GradientBottomText}" LostFocus="ColourFieldLostFocus"
+                             AutomationProperties.Name="Bottom colour as hex" ToolTip.Tip="Bottom colour as #RRGGBB" />
+                  </Grid>
+                  <TextBlock Classes="hint" Text="{Binding BackgroundHint}" Margin="0,3,0,0" TextWrapping="Wrap"
+                             IsVisible="{Binding ShowBackgroundHint}" />
                 </StackPanel>
                 <Grid ColumnDefinitions="*,Auto">
                   <TextBlock Classes="section" Text="CAMERA" />

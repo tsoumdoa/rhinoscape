@@ -67,9 +67,13 @@ public sealed class AppOptions
           --line-weight <x>      outline weight, 0.25 to 4 (default 1)
           --soft-edges           photo: round hard edges so they catch the light
           --ground               photo: use the Rhino ground plane of the scene
-          --background <b>       scene | transparent | <hex> | <hex>,<hex> (top, bottom);
+          --background <b>       scene | transparent | <hex> | <hex>,<hex> (top, bottom) | a preset
+                                 of the mode, e.g. kraft (sketch), white-sheet (blueprint);
                                  a colour or gradient is shown behind the model only and
-                                 does not change the lighting
+                                 does not change the lighting; in sketch and blueprint it is
+                                 the sheet the drawing is on
+          --ao-overlay           photo, muted and toon: soft contact shading over the picture
+                                 (--ao-distance and --ao-strength apply)
           --transparent          same as --background transparent
           --no-shadows           disable cast shadows and ambient occlusion
           --smoke <path>         render the demo, --scene file or connected scene to .png
@@ -83,6 +87,7 @@ public sealed class AppOptions
     public static AppOptions Parse(IReadOnlyList<string> args)
     {
         var o = new AppOptions();
+        string? backgroundPreset = null;
         for (int i = 0; i < args.Count; i++)
         {
             string a = args[i];
@@ -111,12 +116,11 @@ public sealed class AppOptions
                 case "--transparent": o.Style = o.Style with { Background = Background.Transparent }; break;
                 case "--background":
                     var bg = Next();
-                    o.Style = o.Style with
-                    {
-                        Background = Background.TryParse(bg, out var background) ? background
-                            : throw new ArgumentException($"--background expects scene, transparent, a colour such as #F3EFE7 or two colours such as #FFFFFF,#D5DADE (got '{bg}')"),
-                    };
+                    // A preset name depends on the mode, which may come later: resolved below.
+                    if (Background.TryParse(bg, out var background)) (o.Style, backgroundPreset) = (o.Style with { Background = background }, null);
+                    else backgroundPreset = bg;
                     break;
+                case "--ao-overlay": o.Style = o.Style with { AoOverlay = true }; break;
                 case "--surface":
                     var surface = Next();
                     o.Style = o.Style with
@@ -186,6 +190,12 @@ public sealed class AppOptions
                 default: throw new ArgumentException($"unknown argument '{a}'");
             }
         }
+        if (backgroundPreset is { } presetName)
+            o.Style = o.Style with
+            {
+                Background = BackgroundPresets.Find(o.Mode, presetName)?.Background
+                    ?? throw new ArgumentException($"--background expects scene, transparent, a colour such as #F3EFE7, two colours such as #FFFFFF,#D5DADE or a preset of the mode ({string.Join(" | ", BackgroundPresets.For(o.Mode).Select(p => p.Id))}) (got '{presetName}')"),
+            };
         if (o.Samples == 0) throw new ArgumentException("--samples must be at least 1");
         if (o.Deltas < 0) throw new ArgumentException("--deltas must be non-negative");
         if (!double.IsFinite(o.TimeoutSeconds) || o.TimeoutSeconds <= 0 || o.TimeoutSeconds > int.MaxValue / 1000.0)

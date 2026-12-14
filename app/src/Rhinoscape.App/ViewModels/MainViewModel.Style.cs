@@ -174,6 +174,7 @@ public partial class MainViewModel
         InkOutlines = InkOutlines,
         LineWeight = LineWeight,
         SoftEdges = SoftEdges,
+        AoOverlay = AoOverlay,
         Background = Background switch
         {
             BackgroundKind.Colour => Look.Background.Solid(SolidColor),
@@ -198,6 +199,8 @@ public partial class MainViewModel
             InkOutlines = style.InkOutlines;
             LineWeight = Math.Clamp(style.LineWeight, RenderStyle.MinLineWeight, RenderStyle.MaxLineWeight);
             SoftEdges = style.SoftEdges;
+            AoOverlay = style.AoOverlay;
+            _customBackground = false;
             var b = style.Background;
             if (b.Kind == BackgroundKind.Colour) SolidColor = b.Top;
             if (b.Kind == BackgroundKind.Gradient) (GradientTop, GradientBottom) = (b.Top, b.Bottom);
