@@ -546,15 +546,19 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
                             if (dot(n, key) > 0 && world.occluded(po, key, 0.0f, kt, true, true))
                                 lit = (shade.x + shade.y + shade.z) / 3.0f;
                         } else {
-                            const Vec3 sd = cosine_hemisphere(n, rng.uniform(), rng.uniform());
-                            const float sky = lum(world.sky(sd, false)) * kPi;
+                            float sky = 0, sky_seen = 0; // four sky rays, as the AO ground
+                            for (int k = 0; k < 4; ++k) {
+                                const Vec3 sd = cosine_hemisphere(n, rng.uniform(), rng.uniform());
+                                const float l = lum(world.sky(sd, false)) * (kPi / 4.0f);
+                                sky += l;
+                                if (!world.occluded(po, sd, 0.0f, kInf, true)) sky_seen += l;
+                            }
                             float sun = 0, sun_seen = 0;
                             const float c = dot(n, world.sun_dir);
                             if (world.env.kind == RS_ENV_SUN_SKY && world.env.sun_strength > 0 && c > 0) {
                                 sun = lum(world.sun_color) * world.env.sun_strength * c;
                                 sun_seen = world.occluded(po, world.sun_dir, 0.0f, kInf, true) ? 0.0f : sun;
                             }
-                            const float sky_seen = world.occluded(po, sd, 0.0f, kInf, true) ? 0.0f : sky;
                             lit = sky + sun > 0 ? (sky_seen + sun_seen) / (sky + sun) : 1.0f;
                         }
                         const float fade = ground::shadow_fade(std::hypot(pg.x - ground_c.x, pg.y - ground_c.y), ground_r);
