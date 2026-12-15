@@ -587,7 +587,212 @@ struct ModeBuilder {
         comb->set_b(1.0f);
         return {ccl::zero_float3(), comb->output("Color")};
     }
+    // The see-through tint of a resin colour (resin_tint, backend.h); constants fold here.
+    Colour resin_tint_of(const Colour& c, float global) {
+        if (!c.out) {
+            const auto t = resin_tint({c.constant.x, c.constant.y, c.constant.z}, global);
+            return {ccl::make_float3(t[0], t[1], t[2]), nullptr};
+        }
+        // A textured or layer colour: the same formula from nodes.
+        // v = max channel; hue = (c + eps) / (v + eps); tint = hue^power x dark(v).
+        // As resin_tint: negative channels count as 0, and v is not limited to
+        // 1 for the hue (a texel above 1 keeps its hue), only for the darkening.
+        auto* pos = g->create_node<ccl::VectorMathNode>();
+        pos->set_math_type(ccl::NODE_VECTOR_MATH_MAXIMUM);
+        g->connect(c.out, pos->input("Vector1"));
+        pos->set_vector2(ccl::zero_float3());
+        auto* sep = g->create_node<ccl::SeparateColorNode>();
+        sep->set_color_type(ccl::NODE_COMBSEP_COLOR_RGB);
+        g->connect(pos->output("Vector"), sep->input("Color"));
+        auto* rg = math(ccl::NODE_MATH_MAXIMUM);
+        g->connect(sep->output("Red"), rg->input("Value1"));
+        g->connect(sep->output("Green"), rg->input("Value2"));
+        auto* value = math(ccl::NODE_MATH_MAXIMUM);
+        g->connect(rg->output("Value"), value->input("Value1"));
+        g->connect(sep->output("Blue"), value->input("Value2"));
+        // 1 / (v + eps)
+        auto* inv = math(ccl::NODE_MATH_DIVIDE);
+        inv->set_value1(1.0f);
+        auto* veps = math(ccl::NODE_MATH_ADD);
+        g->connect(value->output("Value"), veps->input("Value1"));
+        veps->set_value2(kResinTintEps);
+        g->connect(veps->output("Value"), inv->input("Value2"));
+        // (c + eps) / (v + eps), each channel in 0..1
+        auto* lifted = g->create_node<ccl::VectorMathNode>();
+        lifted->set_math_type(ccl::NODE_VECTOR_MATH_ADD);
+        g->connect(pos->output("Vector"), lifted->input("Vector1"));
+        lifted->set_vector2(ccl::make_float3(kResinTintEps, kResinTintEps, kResinTintEps));
+        auto* hue = g->create_node<ccl::VectorMathNode>();
+        hue->set_math_type(ccl::NODE_VECTOR_MATH_SCALE);
+        g->connect(lifted->output("Vector"), hue->input("Vector1"));
+        g->connect(inv->output("Value"), hue->input("Scale"));
+        auto* low = g->create_node<ccl::VectorMathNode>();
+        low->set_math_type(ccl::NODE_VECTOR_MATH_MAXIMUM);
+        g->connect(hue->output("Vector"), low->input("Vector1"));
+        low->set_vector2(ccl::make_float3(1e-4f, 1e-4f, 1e-4f)); // the gamma node needs channels > 0
+        auto* high = g->create_node<ccl::VectorMathNode>();
+        high->set_math_type(ccl::NODE_VECTOR_MATH_MINIMUM);
+        g->connect(low->output("Vector"), high->input("Vector1"));
+        high->set_vector2(ccl::make_float3(1, 1, 1));
+        auto* pw = g->create_node<ccl::GammaNode>(); // pow per channel
+        g->connect(high->output("Vector"), pw->input("Color"));
+        pw->set_gamma(resin_tint_power(global));
+        // dark = 1 - sqrt(global) x (kBase + kDark x (1 - v)) = a + b x v (resin_tint_dark)
+        const float root = std::sqrt(std::clamp(global, 0.0f, 1.0f));
+        auto* unit = math(ccl::NODE_MATH_MINIMUM); // v in 0..1 (it is never negative)
+        g->connect(value->output("Value"), unit->input("Value1"));
+        unit->set_value2(1.0f);
+        auto* dark = math(ccl::NODE_MATH_MULTIPLY_ADD);
+        g->connect(unit->output("Value"), dark->input("Value1"));
+        dark->set_value2(kResinTintDark * root);
+        dark->set_value3(1.0f - root * (kResinTintBase + kResinTintDark));
+        return scale({ccl::zero_float3(), pw->output("Color")}, {0.0f, dark->output("Value")});
+    }
 };
+
+// Resin shading (RS_MODE_RESIN, docs/modes.md): a model cast in tinted, frosted
+// resin. Robust on open and intersecting meshes, so no refraction, volume or
+// subsurface: a tinted see-through part and a matte plastic body (diffuse with
+// some translucency, so back-lit parts glow), mixed by the opacity. The opacity
+// is the global one lowered by the material's transmission and raised towards
+// grazing angles, so silhouettes and rounded edges read denser. The surface is
+// matte: there is no gloss coat. The see-through part is tinted like a pigment
+// (resin_tint, backend.h), lighter at lower opacity, and frosted: what the
+// camera sees through a surface is scattered about the view direction
+// (kResinHaze), so it blurs more the further back it lies. Resin objects cast
+// no shadows (the backend hides them from shadow rays): light soaks through a
+// resin cast, and tracing tinted shadows through dozens of layers at every
+// layer is what made the mode slow.
+constexpr float kResinTranslucent = 0.3f; // share of the body that lets light through, diffusely
+
+ccl::ShaderOutput* resin_surface(ModeBuilder& mb, const Material& m, VariantKind kind, const ModeGraphParams& p,
+                                 const Colour& colour) {
+    ccl::ShaderGraph* g = mb.g;
+    Builder& b = mb.b;
+    // Opacity: resin_density(global) x (1 - share x transmission) (resin_opacity);
+    // glazing layers count as clear glass.
+    const Value t = kind == VariantKind::Material
+                        ? b.blend_value(std::clamp(m.transmission, 0.0f, 1.0f), m, RS_TEX_TRANSMISSION)
+                        : Value{1.0f, nullptr};
+    // Then per surface (resin_layer_opacity): 1 - sqrt(1 - opacity).
+    const float global = std::clamp(p.resin_opacity, 0.0f, 1.0f);
+    Value opacity{resin_layer_opacity(resin_opacity(global, t.constant)), nullptr};
+    if (t.out) {
+        // 1 - opacity = 1 - density + share x density x t, with t in 0..1 as
+        // resin_opacity takes it (a texel above 1 is clear glass, no clearer).
+        const float density = resin_density(global);
+        auto* unit = mb.math(ccl::NODE_MATH_MAXIMUM, true);
+        g->connect(t.out, unit->input("Value1"));
+        unit->set_value2(0.0f);
+        auto* clear = mb.math(ccl::NODE_MATH_MULTIPLY_ADD, true);
+        g->connect(unit->output("Value"), clear->input("Value1"));
+        clear->set_value2(kResinTransmissionShare * density);
+        clear->set_value3(1.0f - density);
+        auto* root = mb.math(ccl::NODE_MATH_SQRT, true);
+        g->connect(clear->output("Value"), root->input("Value1"));
+        auto* layer = mb.math(ccl::NODE_MATH_SUBTRACT, true);
+        layer->set_value1(1.0f);
+        g->connect(root->output("Value"), layer->input("Value2"));
+        opacity = {0.0f, layer->output("Value")};
+    }
+    // Soft edges round every lobe and the facing term.
+    ccl::ShaderOutput* normal = nullptr;
+    if (p.bevel_radius > 0) {
+        auto* bevel = g->create_node<ccl::BevelNode>();
+        bevel->set_samples(kBevelSamples);
+        bevel->input("Radius")->set(p.bevel_radius);
+        normal = bevel->output("Normal");
+    }
+    auto shade_normal = [&](ccl::ShaderNode* n) {
+        if (normal) g->connect(normal, n->input("Normal"));
+    };
+    // Facing: 1 - |cos|, the same on both sides of a surface.
+    auto* lw = g->create_node<ccl::LayerWeightNode>();
+    lw->input("Blend")->set(0.5f);
+    shade_normal(lw);
+    auto* edge = mb.math(ccl::NODE_MATH_POWER, true);
+    g->connect(lw->output("Facing"), edge->input("Value1"));
+    edge->set_value2(kResinEdgePower);
+    // opacity + (1 - opacity) x kResinEdge x facing^power (resin_edge_opacity)
+    auto* dense = mb.math(ccl::NODE_MATH_MULTIPLY_ADD, true);
+    g->connect(edge->output("Value"), dense->input("Value1"));
+    if (!opacity.out) {
+        dense->set_value2(kResinEdge * (1.0f - opacity.constant));
+        dense->set_value3(opacity.constant);
+    } else {
+        auto* rest = mb.math(ccl::NODE_MATH_MULTIPLY_ADD);
+        g->connect(opacity.out, rest->input("Value1"));
+        rest->set_value2(-kResinEdge);
+        rest->set_value3(kResinEdge);
+        g->connect(rest->output("Value"), dense->input("Value2"));
+        g->connect(opacity.out, dense->input("Value3"));
+    }
+    // The solid part: matte coloured plastic that glows where light comes from behind.
+    auto* diffuse = g->create_node<ccl::DiffuseBsdfNode>();
+    b.set_or_link(diffuse->input("Color"), colour);
+    shade_normal(diffuse);
+    auto* glow = g->create_node<ccl::TranslucentBsdfNode>();
+    b.set_or_link(glow->input("Color"), colour);
+    shade_normal(glow);
+    ccl::ShaderOutput* body = mb.mix(diffuse->output("BSDF"), glow->output("BSDF"), {kResinTranslucent, nullptr});
+    // The see-through part, tinted. The pigment follows the material's own
+    // transmission (a transmission texture changes the opacity only).
+    const float pigment = resin_pigment(global, kind == VariantKind::Material ? m.transmission : 1.0f);
+    const Colour tint = mb.resin_tint_of(colour, pigment);
+    auto* straight = g->create_node<ccl::TransparentBsdfNode>();
+    b.set_or_link(straight->input("Color"), tint);
+    // Frost: the camera's ray goes on in a direction scattered about its own,
+    // so what lies behind blurs more the further back it is. A ray portal that
+    // keeps the position does that and still counts as a transparent layer
+    // (alpha, the transmit pass and the bounce budget stay as they are). The
+    // scatter is white noise of the hit position, which differs per sample;
+    // two of them add up to a tent in -kResinHaze..kResinHaze per axis.
+    auto* geo = g->create_node<ccl::GeometryNode>();
+    auto noise = [&](float w) {
+        auto* n = g->create_node<ccl::WhiteNoiseTextureNode>();
+        n->set_dimensions(4);
+        g->connect(geo->output("Position"), n->input("Vector"));
+        n->set_w(w);
+        return n->output("Color");
+    };
+    auto vmath = [&](ccl::NodeVectorMathType type, ccl::ShaderOutput* a, ccl::ShaderOutput* c) {
+        auto* n = g->create_node<ccl::VectorMathNode>();
+        n->set_math_type(type);
+        g->connect(a, n->input("Vector1"));
+        if (c) g->connect(c, n->input("Vector2"));
+        return n;
+    };
+    auto* sum = vmath(ccl::NODE_VECTOR_MATH_ADD, noise(0.37f), noise(7.13f)); // 0..2 per axis
+    auto* centred = vmath(ccl::NODE_VECTOR_MATH_SUBTRACT, sum->output("Vector"), nullptr);
+    centred->set_vector2(ccl::make_float3(1, 1, 1));
+    auto* spread = vmath(ccl::NODE_VECTOR_MATH_SCALE, centred->output("Vector"), nullptr);
+    spread->set_scale(kResinHaze);
+    // The ray's direction is -Incoming; the portal normalises the sum. An
+    // offset that would turn a grazing ray back out of the surface is dropped
+    // (as in the reference backend): that ray would skip the far side of this
+    // shell and its tint. True Normal faces the side the ray came from.
+    auto* scattered = vmath(ccl::NODE_VECTOR_MATH_SUBTRACT, spread->output("Vector"), geo->output("Incoming"));
+    auto* side = vmath(ccl::NODE_VECTOR_MATH_DOT_PRODUCT, scattered->output("Vector"), geo->output("True Normal"));
+    auto* through = mb.math(ccl::NODE_MATH_LESS_THAN);
+    g->connect(side->output("Value"), through->input("Value1"));
+    through->set_value2(0.0f);
+    auto* kept = vmath(ccl::NODE_VECTOR_MATH_SCALE, spread->output("Vector"), nullptr);
+    g->connect(through->output("Value"), kept->input("Scale"));
+    auto* onward = vmath(ccl::NODE_VECTOR_MATH_SUBTRACT, kept->output("Vector"), geo->output("Incoming"));
+    auto* frosted = g->create_node<ccl::RayPortalBsdfNode>();
+    b.set_or_link(frosted->input("Color"), tint);
+    g->connect(onward->output("Vector"), frosted->input("Direction"));
+    // Only camera rays (also through earlier layers) are scattered. Light
+    // passes straight through as before: once a shader holds a ray portal,
+    // Cycles counts every light its later rays hit in full
+    // (PATH_RAY_MIS_SKIP) on top of the direct light, which shows as white
+    // specks from the sun. The mix weight is 0 or 1, so the portal is absent
+    // from the shader for every other ray.
+    auto* path = g->create_node<ccl::LightPathNode>();
+    ccl::ShaderOutput* clear =
+        mb.mix(straight->output("BSDF"), frosted->output("BSDF"), {0.0f, path->output("Is Camera Ray")});
+    return mb.mix(clear, body, {0.0f, dense->output("Value")});
+}
 
 } // namespace
 
@@ -624,7 +829,9 @@ std::unique_ptr<ccl::ShaderGraph> build_mode_graph(const Material& m, VariantKin
     Value alpha{1.0f, nullptr}, glass{0.0f, nullptr};
     if (!ground && p.shading != ModeShading::PhotoOverride) {
         alpha = b.blend_value(std::clamp(m.alpha, 0.0f, 1.0f), m, RS_TEX_ALPHA);
-        if (kind == VariantKind::Glass || kind == VariantKind::Ghost) {
+        if (p.shading == ModeShading::Resin) {
+            // Resin reads the transmission itself (see below).
+        } else if (kind == VariantKind::Glass || kind == VariantKind::Ghost) {
             glass = {1.0f, nullptr};
         } else {
             const Value t = b.blend_value(std::clamp(m.transmission, 0.0f, 1.0f), m, RS_TEX_TRANSMISSION);
@@ -757,6 +964,9 @@ std::unique_ptr<ccl::ShaderGraph> build_mode_graph(const Material& m, VariantKin
                          mb.emission(mb.scale(glow_colour, {0.0f, glow_v})));
         break;
     }
+    case ModeShading::Resin:
+        surface = resin_surface(mb, m, kind, p, colour);
+        break;
     }
     // Cut-outs pass straight through.
     surface = mb.mix(mb.transparent({1.0f, nullptr}), surface, alpha);

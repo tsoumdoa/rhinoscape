@@ -162,7 +162,13 @@ TEST_CASE("session lifecycle and bad input never crash") {
         rset.color_amount = amount;
         CHECK(rs_render_start(s, &rset) == RS_ERR_INVALID_ARG);
         CHECK(std::string(rs_last_error()).find("color_amount") != std::string::npos);
+        rset = settings(10, 10, RS_MODE_RESIN, 1);
+        rset.resin_opacity = amount;
+        CHECK(rs_render_start(s, &rset) == RS_ERR_INVALID_ARG);
+        CHECK(std::string(rs_last_error()).find("resin_opacity") != std::string::npos);
     }
+    rset = settings(10, 10, rs_mode(RS_MODE_RESIN + 1), 1); // the first mode past the last
+    CHECK(rs_render_start(s, &rset) == RS_ERR_INVALID_ARG);
     rs_look_desc look = rs::default_look();
     look.white_balance_k = 0;
     CHECK(rs_look_set(s, &look) == RS_ERR_INVALID_ARG);
@@ -535,6 +541,30 @@ TEST_CASE("a struct_size that ends inside an appended field does not read half o
     rset.struct_size = uint32_t(offsetof(rs_render_settings, color_amount) + 2);
     CHECK(rs_render_start(s, &rset) == RS_OK);
     CHECK(s->settings.color_amount == 1.0f);
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+    rset.struct_size = sizeof rset;
+    CHECK(rs_render_start(s, &rset) == RS_ERR_INVALID_ARG);
+
+    // resin_opacity: zero is the default, a value is kept, and a struct that
+    // ends inside it does not read it.
+    rset = settings(16, 16, RS_MODE_RESIN, 1);
+    rset.resin_opacity = 0;
+    CHECK(rs_render_start(s, &rset) == RS_OK);
+    CHECK(s->settings.mode == RS_MODE_RESIN);
+    CHECK(s->settings.resin_opacity == rs::kDefaultResinOpacity);
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+    rset.resin_opacity = 0.25f;
+    CHECK(rs_render_start(s, &rset) == RS_OK);
+    CHECK(s->settings.resin_opacity == 0.25f);
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+    rset.resin_opacity = 1;
+    CHECK(rs_render_start(s, &rset) == RS_OK);
+    CHECK(s->settings.resin_opacity == 1.0f);
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+    std::memset(&rset.resin_opacity, 0xFF, sizeof rset.resin_opacity); // a NaN, refused when read
+    rset.struct_size = uint32_t(offsetof(rs_render_settings, resin_opacity) + 3);
+    CHECK(rs_render_start(s, &rset) == RS_OK);
+    CHECK(s->settings.resin_opacity == rs::kDefaultResinOpacity);
     REQUIRE(rs_render_cancel(s) == RS_OK);
     rset.struct_size = sizeof rset;
     CHECK(rs_render_start(s, &rset) == RS_ERR_INVALID_ARG);

@@ -87,6 +87,7 @@ const char* const kPassPosition = "position";
 const char* const kPassNormal = "normal";
 const char* const kPassObjectId = "object_id";
 const char* const kPassAo = "ao";
+const char* const kPassTransmit = "rs_transmit";
 const char* const kAovAlbedo = "rs_albedo";
 
 // Physical sky (multiple scattering) radiance relative to the reference
@@ -210,6 +211,7 @@ enum PassBits : uint32_t {
     kPassBitAo = 1u << 3,
     kPassBitAlbedo = 1u << 4,
     kPassMaskAll = kPassBitPosition | kPassBitNormal | kPassBitObjectId | kPassBitAo | kPassBitAlbedo,
+    kPassBitTransmit = 1u << 5, // see transmit_pass_mask
 };
 
 uint32_t desired_pass_mask(const RenderSettings& st) {
@@ -228,7 +230,7 @@ uint32_t desired_pass_mask(const RenderSettings& st) {
         // Outlines (depth, object id, normal) and the surface colour; the
         // occlusion is already in the colour, so no AO pass rays.
         return kPassBitPosition | kPassBitNormal | kPassBitObjectId | kPassBitAlbedo;
-    default: // PHOTO, MUTED
+    default: // PHOTO, MUTED, RESIN
         // Motion and settled preview both keep depth (position + object_id) so
         // aerial haze and the haze-driven exposure estimate stay consistent while
         // the camera moves, and so Cycles does not reallocate passes on the
@@ -245,6 +247,15 @@ uint32_t overlay_pass_mask(const RenderSettings& st) {
     if (!st.ao_overlay) return 0;
     if (st.mode != RS_MODE_PHOTO && st.mode != RS_MODE_MUTED && st.mode != RS_MODE_TOON) return 0;
     return kPassBitPosition | kPassBitNormal | kPassBitObjectId | kPassBitAo;
+}
+
+// Resin over a transparent film: what the resin lets through of the backdrop,
+// per channel (FrameBuffers::transmit). Cycles' alpha holds only its mean. It
+// is Cycles' background pass with a world that is white to the camera
+// (sync_environment): a camera ray that leaves the scene through tinted
+// transparent layers writes its throughput there.
+uint32_t transmit_pass_mask(const RenderSettings& st) {
+    return st.mode == RS_MODE_RESIN && st.transparent ? uint32_t(kPassBitTransmit) : 0u;
 }
 
 // Row-major 4x4 (column vectors) -> Cycles 3x4 affine. Returns false if not finite.
@@ -269,13 +280,14 @@ ccl::Transform frame_z(ccl::float3 z) {
     return t;
 }
 
-enum class ModeClass { Photo, Clay, Line, Ao, Toon, Xray };
+enum class ModeClass { Photo, Clay, Line, Ao, Toon, Xray, Resin };
 ModeClass mode_class(rs_mode m) {
     switch (m) {
     case RS_MODE_CLAY: return ModeClass::Clay;
     case RS_MODE_AO: return ModeClass::Ao;
     case RS_MODE_TOON: return ModeClass::Toon;
     case RS_MODE_XRAY: return ModeClass::Xray;
+    case RS_MODE_RESIN: return ModeClass::Resin; // Photo's light, every object in resin
     case RS_MODE_LINE:
     case RS_MODE_SKETCH:    // API 0.7: both draw over the unlit pass, like Line
     case RS_MODE_BLUEPRINT: return ModeClass::Line;
@@ -302,9 +314,11 @@ ccl::float3 mode_background(ModeClass m) {
 }
 
 // Default override colours when clay_color is all zero: a warm white that
-// keeps detail under a strong sun (Photo, AO, Toon), a cool white glow (X-ray).
+// keeps detail under a strong sun (Photo, AO, Toon), a cool white glow (X-ray),
+// an aqua acrylic (Resin, kDefaultResinTint).
 std::array<float, 3> default_clay(ModeClass m) {
     if (m == ModeClass::Xray) return {0.62f, 0.80f, 1.0f};
+    if (m == ModeClass::Resin) return kDefaultResinTint;
     return {0.80f, 0.77f, 0.71f};
 }
 
@@ -436,7 +450,7 @@ private:
     void sync(const SceneSnapshot& scene, const RenderSettings& st, bool geo, bool mat, bool env);
     void sync_passes(uint32_t mask);
     void sync_camera(const Camera& c, uint32_t w, uint32_t h);
-    void sync_environment(const Environment& e, ModeClass mode);
+    void sync_environment(const Environment& e, ModeClass mode, bool transmit_pass);
     void sync_room(const SceneSnapshot& scene, const RenderSettings& st);
     void sync_integrator(ModeClass mode, const RenderSettings& st);
     void sync_key_light(const SceneSnapshot& scene, const RenderSettings& st, ModeClass mode);
@@ -1139,6 +1153,14 @@ void CyclesBackend::publish_frame(const ccl::OutputDriver::Tile& tile) {
         fb.ao.clear();
     }
 
+    fb.transmit.clear();
+    if ((mask & kPassBitTransmit) && read(kPassTransmit, 3)) {
+        fb.transmit.resize(n * 3);
+        parallel_for(H, [&](uint32_t y) {
+            std::memcpy(&fb.transmit[size_t(y) * W * 3], &tmp[src_row(y) * 3], size_t(W) * 3 * sizeof(float));
+        }, 0, 32);
+    }
+
     last_published_samples_ = samples;
     last_published_denoised_ = denoised;
     if (denoised) {
@@ -1218,6 +1240,7 @@ ModeGraphParams CyclesBackend::mode_params(ModeClass mode, const RenderSettings&
     case ModeClass::Ao: p.shading = ModeShading::Ao; break;
     case ModeClass::Toon: p.shading = ModeShading::Toon; break;
     case ModeClass::Xray: p.shading = ModeShading::Xray; break;
+    case ModeClass::Resin: p.shading = ModeShading::Resin; break;
     default: p.shading = ModeShading::PhotoOverride; break;
     }
     p.surface = st.surface;
@@ -1228,7 +1251,10 @@ ModeGraphParams CyclesBackend::mode_params(ModeClass mode, const RenderSettings&
     // samples; the denoiser (with real guides, see build_mode_graph) does the rest.
     p.ao_samples = 4;
     p.bands = std::clamp(st.toon_bands ? st.toon_bands : 3u, 2u, 5u);
-    p.bevel_radius = mode == ModeClass::Photo && st.soft_edges ? std::clamp(st.edge_radius, 1e-5f, 0.1f) : 0.0f;
+    p.bevel_radius = (mode == ModeClass::Photo || mode == ModeClass::Resin) && st.soft_edges
+                         ? std::clamp(st.edge_radius, 1e-5f, 0.1f)
+                         : 0.0f;
+    p.resin_opacity = mode == ModeClass::Resin ? std::clamp(st.resin_opacity, 0.0f, 1.0f) : 1.0f;
     const ccl::float3 bg = mode_background(mode);
     p.ground = {bg.x, bg.y, bg.z};
     p.ground_cutout = mode == ModeClass::Ao && st.transparent;
@@ -1434,7 +1460,8 @@ void CyclesBackend::sync_passes(uint32_t mask) {
         // pass goes, so those writes would land in whatever pass takes its
         // place (in a Photo preview: the shadow catcher's, the ground came
         // out opaque).
-        if (name == kPassPosition || name == kPassNormal || name == kPassObjectId || name == kPassAo)
+        if (name == kPassPosition || name == kPassNormal || name == kPassObjectId || name == kPassAo ||
+            name == kPassTransmit)
             dead.insert(p);
     }
     if (!dead.empty()) scene->delete_nodes(dead);
@@ -1448,6 +1475,7 @@ void CyclesBackend::sync_passes(uint32_t mask) {
     if (mask & kPassBitNormal) add_pass(ccl::PASS_NORMAL, kPassNormal);
     if (mask & kPassBitObjectId) add_pass(ccl::PASS_OBJECT_ID, kPassObjectId);
     if (mask & kPassBitAo) add_pass(ccl::PASS_AO, kPassAo);
+    if (mask & kPassBitTransmit) add_pass(ccl::PASS_BACKGROUND, kPassTransmit);
     synced_pass_mask_ = mask;
 }
 
@@ -1467,6 +1495,23 @@ void CyclesBackend::sync_integrator(ModeClass mode, const RenderSettings& st) {
             it->set_max_glossy_bounce(4);
             it->set_max_transmission_bounce(8);
             it->set_transparent_max_bounce(8);
+        }
+        break;
+    case ModeClass::Resin:
+        // Photo's light through many resin layers: every wall is a transparent
+        // layer, so a room seen through a house takes a few dozen.
+        if (st.motion) {
+            it->set_max_bounce(6);
+            it->set_max_diffuse_bounce(3);
+            it->set_max_glossy_bounce(2);
+            it->set_max_transmission_bounce(4);
+            it->set_transparent_max_bounce(24);
+        } else {
+            it->set_max_bounce(12);
+            it->set_max_diffuse_bounce(6);
+            it->set_max_glossy_bounce(4);
+            it->set_max_transmission_bounce(8);
+            it->set_transparent_max_bounce(32);
         }
         break;
     case ModeClass::Clay:
@@ -1505,7 +1550,11 @@ void CyclesBackend::sync_integrator(ModeClass mode, const RenderSettings& st) {
     }
     // Stylised modes: no Russian roulette on transparent layers (it would add
     // noise to otherwise deterministic shading); the defaults elsewhere.
-    it->set_transparent_min_bounce(stylised(mode) ? it->get_transparent_max_bounce() : 0);
+    // Resin: none on the first layers either, where the picture is made; deeper
+    // ones may end early.
+    it->set_transparent_min_bounce(stylised(mode)           ? it->get_transparent_max_bounce()
+                                   : mode == ModeClass::Resin ? (st.motion ? 8 : 16)
+                                                              : 0);
     it->set_max_volume_bounce(0);
     it->set_caustics_reflective(false);
     it->set_caustics_refractive(false);
@@ -1592,11 +1641,27 @@ void CyclesBackend::sync_camera(const Camera& c, uint32_t W, uint32_t H) {
     cam_scale_ = ortho ? 1.0f : std::tan(0.5f * cam->get_fov());
 }
 
-void CyclesBackend::sync_environment(const Environment& e, ModeClass mode) {
+void CyclesBackend::sync_environment(const Environment& e, ModeClass mode, bool transmit_pass) {
     ccl::Scene* scene = session_->scene.get();
     auto g = std::make_unique<ccl::ShaderGraph>();
     auto* bgn = g->create_node<ccl::BackgroundNode>();
-    g->connect(bgn->output("Background"), g->output()->input("Surface"));
+    if (transmit_pass) {
+        // The transmit pass (transmit_pass_mask): the camera, also through
+        // transparent layers, sees white, so the background pass holds the
+        // throughput of those layers. Every other ray sees the environment,
+        // and the film is transparent, so the picture itself is unchanged.
+        auto* path = g->create_node<ccl::LightPathNode>();
+        auto* white = g->create_node<ccl::BackgroundNode>();
+        white->set_color(ccl::make_float3(1, 1, 1));
+        white->set_strength(1.0f);
+        auto* pick = g->create_node<ccl::MixClosureNode>();
+        g->connect(path->output("Is Camera Ray"), pick->input("Fac"));
+        g->connect(bgn->output("Background"), pick->input("Closure1"));
+        g->connect(white->output("Background"), pick->input("Closure2"));
+        g->connect(pick->output("Closure"), g->output()->input("Surface"));
+    } else {
+        g->connect(bgn->output("Background"), g->output()->input("Surface"));
+    }
     ccl::float3 sun_rgb = ccl::zero_float3();
     ccl::float3 sun_dir = ccl::make_float3(0, 0, 1);
 
@@ -1912,6 +1977,12 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, const RenderSetting
             else
                 shader = variant_shader(glazing ? VariantKind::Glass : VariantKind::Material, it.inst->material_id,
                                         !known, mat);
+        } else if (mode == ModeClass::Resin) {
+            // Every object in resin, glass and cut-outs included (ghosts stay
+            // ghost glass, below). It is lit, so objects stay visible to every ray.
+            if (!ghost)
+                shader = variant_shader(glazing ? VariantKind::Glass : VariantKind::Material, it.inst->material_id,
+                                        !known, mat);
         } else if (st.surface != RS_SURFACE_MATERIAL && !ghost && !keeps_own_shader(mat)) {
             // Photo white model: opaque surfaces take the override colour;
             // glass, cut-outs and emitters keep their own shader.
@@ -1951,9 +2022,12 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, const RenderSetting
         const ccl::float3 col = !it.layer ? ccl::make_float3(0.8f, 0.8f, 0.8f) : f3(it.layer->color);
         uint32_t vis = ccl::PATH_RAY_VISIBILITY_ALL;
         // AO mode is all occlusion: the no-shadows flag does not flatten it.
-        // X-ray has no light to cast shadows.
+        // X-ray has no light to cast shadows. Resin casts none: light soaks
+        // through a resin cast, and every object is see-through, so each shadow
+        // ray would cross and shade dozens of layers (five times the render time
+        // of a house interior).
         const bool casts = mode == ModeClass::Ao ? it.inst->cast_shadows && !see_through
-                         : mode == ModeClass::Xray ? false
+                         : mode == ModeClass::Xray || mode == ModeClass::Resin ? false
                                                    : shadows && it.inst->cast_shadows && !see_through;
         if (!casts) vis &= ~uint32_t(ccl::PATH_RAY_VISIBILITY_SHADOW);
         // Stylised modes: Cycles still traces one BSDF bounce at max_bounce 0
@@ -2056,9 +2130,12 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
     desired.shadows = st.shadows;
     const ModeClass mode = mode_class(st.mode);
     const bool photo = st.mode == RS_MODE_PHOTO;
-    // Document lamps light Photo and Clay. Line-like modes are unlit; the
-    // stylised modes have their own light (none, or the toon key light).
-    const bool lit = (mode == ModeClass::Photo && st.mode != RS_MODE_MUTED) || mode == ModeClass::Clay;
+    // Document lamps light Photo, Resin and Clay. Line-like modes are unlit; the
+    // stylised modes have their own light (none, or the toon key light). Resin
+    // has no ground and no portals: its objects cast no shadows, so nothing
+    // falls on a ground and no wall keeps the sky out.
+    const bool lit = (mode == ModeClass::Photo && st.mode != RS_MODE_MUTED) || mode == ModeClass::Resin ||
+                     mode == ModeClass::Clay;
     // AO and Toon: the ground flag alone adds a ground under the model that
     // takes the occlusion / cast shadow and otherwise matches the background.
     const bool stylised_ground = (mode == ModeClass::Ao || mode == ModeClass::Toon) && st.ground;
@@ -2311,6 +2388,7 @@ int env_class(ModeClass m) {
     case ModeClass::Ao: return 2;
     case ModeClass::Toon: return 3;
     case ModeClass::Xray: return 4;
+    case ModeClass::Resin: return 5; // its world is white to the camera over a transparent film
     default: return 0;
     }
 }
@@ -2405,18 +2483,23 @@ void CyclesBackend::sync(const SceneSnapshot& scene, const RenderSettings& st, b
     }
     if (first || env || env_changed || !same(light, synced_env_) || st.transparent != synced_transparent_) {
         session_->scene->background->set_transparent(st.transparent);
-        sync_environment(light, mode);
+        sync_environment(light, mode, transmit_pass_mask(st) != 0);
         synced_env_ = light;
     }
     sync_key_light(scene, st, mode);
     synced_transparent_ = st.transparent;
     synced_shadows_ = st.shadows;
     synced_surface_ = st.surface;
-    sync_passes(desired_pass_mask(st) | overlay_pass_mask(st));
+    sync_passes(desired_pass_mask(st) | overlay_pass_mask(st) | transmit_pass_mask(st));
     // Cycles writes depth, normal and object id at the first surface at least
     // half opaque. X-ray shells are nearly clear but are what the outlines and
-    // depth must follow; elsewhere glass and cut-outs pass them on (default).
-    session_->scene->film->set_pass_alpha_threshold(mode == ModeClass::Xray ? 0.0f : 0.5f);
+    // depth must follow. So are the outer resin shells: the clearest one (white
+    // glass at the lowest opacity) still holds back 0.5% (cut-outs, fully
+    // clear, still pass them on). Elsewhere glass and cut-outs pass them on
+    // (default).
+    session_->scene->film->set_pass_alpha_threshold(mode == ModeClass::Xray    ? 0.0f
+                                                    : mode == ModeClass::Resin ? 0.004f
+                                                                               : 0.5f);
     sync_integrator(mode, st);
     synced_mode_ = mode;
     synced_once_ = true;

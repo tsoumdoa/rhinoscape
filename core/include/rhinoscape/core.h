@@ -109,14 +109,20 @@ typedef enum rs_mode {
                             * shadows, the surface colour (rs_surface), ink outlines */
     RS_MODE_SKETCH = 7,    /* pencil on paper: hatching from tone, hand-drawn outlines */
     RS_MODE_BLUEPRINT = 8, /* white linework on blueprint blue with a faint grid */
-    RS_MODE_XRAY = 9       /* see-through shells whose edges glow, on a dark ground */
+    RS_MODE_XRAY = 9,      /* see-through shells whose edges glow, on a dark ground */
+    RS_MODE_RESIN = 10     /* lit like RS_MODE_PHOTO, every object cast in tinted, frosted,
+                            * translucent resin; resin_opacity applies. Objects cast no
+                            * shadows, and RS_RENDER_GROUND, RS_RENDER_NO_SHADOWS and
+                            * RS_RENDER_NO_PORTALS do nothing */
 } rs_mode;
 
-/* API 0.7: what colours the surfaces in RS_MODE_PHOTO, RS_MODE_AO and RS_MODE_TOON
- * (other modes ignore it). Glass and cut-outs stay see-through in every case. */
+/* API 0.7: what colours the surfaces in RS_MODE_PHOTO, RS_MODE_AO, RS_MODE_TOON,
+ * RS_MODE_XRAY and RS_MODE_RESIN (other modes ignore it). Glass and cut-outs stay
+ * see-through in every case. */
 typedef enum rs_surface {
     RS_SURFACE_MATERIAL = 0, /* the assigned material's base colour and texture */
-    RS_SURFACE_CLAY = 1,     /* one matte colour, rs_render_settings.clay_color */
+    RS_SURFACE_CLAY = 1,     /* one matte colour, rs_render_settings.clay_color (in
+                              * RS_MODE_RESIN: one resin tint) */
     RS_SURFACE_LAYER = 2     /* the layer colour, rs_layer_desc.color */
 } rs_surface;
 
@@ -379,7 +385,9 @@ typedef struct rs_look_desc {
     uint32_t backdrop;            /* rs_backdrop. The display image is composited over the
                                    * backdrop wherever the render is not opaque and comes out
                                    * opaque, so render with RS_RENDER_TRANSPARENT. The linear
-                                   * readback and the passes are unchanged */
+                                   * readback and the passes are unchanged. In RS_MODE_RESIN
+                                   * the backdrop takes the colour of the resin it is seen
+                                   * through; alpha alone holds no colour */
     float backdrop_color[3];      /* linear Rec.709; shown exactly (sRGB-encoded, no view
                                    * transform, exposure, haze or grain) */
     float backdrop_color2[3];     /* RS_BACKDROP_GRADIENT: the colour at the bottom */
@@ -423,6 +431,10 @@ typedef struct rs_render_settings {
                                    * colour shows over the clay colour (clay_color), blended
                                    * like a layer's opacity in display values; 1 = full colour,
                                    * small values approach the clay model; 0 = default 1 [0] */
+    float resin_opacity;          /* RS_MODE_RESIN: 0..1, how solid the resin is; low values
+                                   * are clear jelly, 1 is solid matte plastic. A material's
+                                   * transmission lowers it further, so glass stays clearer;
+                                   * 0 = default 0.5 [0] */
 } rs_render_settings;
 
 typedef struct rs_frame_info {

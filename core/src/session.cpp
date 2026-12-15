@@ -89,6 +89,7 @@ void rs_session::on_frame(rs::FrameBuffers& fb, bool reusable, const std::shared
         spare.depth.assign(fb.depth.begin(), fb.depth.end());
         spare.ao.assign(fb.ao.begin(), fb.ao.end());
         spare.object_id.assign(fb.object_id.begin(), fb.object_id.end());
+        spare.transmit.assign(fb.transmit.begin(), fb.transmit.end());
     }
     if (!settings.shadows) std::fill(incoming->ao.begin(), incoming->ao.end(), 1.f);
     if (settings.transparent && incoming->albedo.size() == incoming->color.size())
@@ -173,7 +174,11 @@ void rs_session::ensure_display_locked() {
     }
     // Last: the plain backdrop behind whatever is not opaque. The drawn
     // styles have already made it their sheet.
-    if (!drawn) rs::stylize::backdrop(display, w, h, look);
+    // Resin: the backdrop takes the colour of the resin it is seen through.
+    if (!drawn) {
+        const bool tinted = mode == RS_MODE_RESIN && frame.transmit.size() == count * 3;
+        rs::stylize::backdrop(display, w, h, look, tinted ? frame.transmit.data() : nullptr);
+    }
     display_valid = true;
 }
 

@@ -55,6 +55,7 @@ enum class ModeShading {
     Ao,            // unlit: surface colour x occlusion^strength
     Toon,          // cel bands from the key light (the scene's sun lamp) with cast shadows
     Xray,          // see-through shells whose grazing edges glow
+    Resin,         // lit: tinted, frosted see-through resin over a matte plastic body, by opacity
 };
 
 enum class VariantKind : uint32_t {
@@ -72,7 +73,8 @@ struct ModeGraphParams {
     float ao_distance = 1, ao_strength = 1;
     int ao_samples = 4;                          // occlusion rays per shading point and sample
     uint32_t bands = 3;
-    float bevel_radius = 0;                      // PhotoOverride soft edges, 0 = off
+    float bevel_radius = 0;                      // PhotoOverride and Resin soft edges, 0 = off
+    float resin_opacity = 1;                     // Resin: the global opacity (resin_opacity in backend.h)
     std::array<float, 3> ground{1, 1, 1};        // ground colour (AO, Toon)
     bool ground_cutout = false;                  // AO + transparent film: ground keeps only the occlusion
     bool operator==(const ModeGraphParams&) const = default;

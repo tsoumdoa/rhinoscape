@@ -180,8 +180,15 @@ public static class Presets
             return new LookData((float)userExposureEv, AutoExposure: false, View: RsViewTransform.Standard);
         if (mode == ViewMode.Muted)
             return new LookData((float)userExposureEv + 0.35f, Contrast: 1.0f);
-        return preset.Look with { ExposureEv = preset.Look.ExposureEv + (float)userExposureEv };
+        var look = preset.Look with { ExposureEv = preset.Look.ExposureEv + (float)userExposureEv };
+        // Resin is a model on a studio sheet: no aerial haze or vignette, and a little more
+        // colour, which is what the resin is about.
+        if (mode == ViewMode.Resin) look = look with { Haze = 0f, Vignette = 0f, Saturation = look.Saturation * ResinSaturation };
+        return look;
     }
+
+    /// <summary>Resin's saturation over the lighting preset's own.</summary>
+    public const float ResinSaturation = 1.15f;
 }
 
 /// <summary>

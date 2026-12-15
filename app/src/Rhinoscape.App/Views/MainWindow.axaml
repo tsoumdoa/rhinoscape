@@ -323,6 +323,22 @@
                                        Minimum="0.1" Maximum="1" SmallChange="0.05" LargeChange="0.1" TickFrequency="0.05" IsSnapToTickEnabled="True"
                                        Value="{Binding ColorAmount}" AutomationProperties.Name="Colour amount"
                                        ToolTip.Tip="How strongly the material or layer colour shows over the clay model, like a layer’s opacity." />
+                    <views:SliderField Label="Opacity" ValueText="{Binding ResinOpacityText}" IsVisible="{Binding IsResin}"
+                                       Minimum="0.05" Maximum="1" SmallChange="0.05" LargeChange="0.1" TickFrequency="0.05" IsSnapToTickEnabled="True"
+                                       Value="{Binding ResinOpacity}" AutomationProperties.Name="Resin opacity"
+                                       ToolTip.Tip="How solid the resin is: clear jelly at the low end, solid matte plastic at 100%. Glass stays clearer." />
+                    <Grid ColumnDefinitions="58,*" IsVisible="{Binding ShowResinColours}">
+                      <TextBlock Text="Resin" VerticalAlignment="Center" />
+                      <ListBox Grid.Column="1" Classes="chips" AutomationProperties.Name="Resin colour"
+                               ItemsSource="{Binding ResinSwatches}" SelectedItem="{Binding SelectedResinSwatch}">
+                        <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="3" /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                        <ListBox.ItemTemplate>
+                          <DataTemplate x:DataType="vm:SwatchItem">
+                            <Border Classes="chip" Background="{Binding Brush}" ToolTip.Tip="{Binding ToolTip}" />
+                          </DataTemplate>
+                        </ListBox.ItemTemplate>
+                      </ListBox>
+                    </Grid>
                     <Grid ColumnDefinitions="58,*" IsVisible="{Binding ShowClayColours}">
                       <TextBlock Text="Clay" VerticalAlignment="Center" />
                       <ListBox Grid.Column="1" Classes="chips" AutomationProperties.Name="Clay colour"

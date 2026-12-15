@@ -1141,6 +1141,7 @@ TEST_CASE("cycles modes: every mode and surface gives a distinct picture and swi
                           {RS_MODE_AO, RS_SURFACE_MATERIAL},    {RS_MODE_AO, RS_SURFACE_CLAY},
                           {RS_MODE_TOON, RS_SURFACE_MATERIAL},  {RS_MODE_TOON, RS_SURFACE_LAYER},
                           {RS_MODE_XRAY, RS_SURFACE_MATERIAL},  {RS_MODE_SKETCH, RS_SURFACE_MATERIAL},
+                          {RS_MODE_RESIN, RS_SURFACE_MATERIAL}, {RS_MODE_RESIN, RS_SURFACE_CLAY},
                           {RS_MODE_PHOTO, RS_SURFACE_MATERIAL}};
     std::vector<Frame> frames;
     for (const V& v : variants) {
@@ -1161,7 +1162,7 @@ TEST_CASE("cycles modes: every mode and surface gives a distinct picture and swi
             CAPTURE(j);
             CHECK(diff(frames[i], frames[j]) > 0.02);
         }
-    // Photo after every other mode renders like the first Photo frame.
+    // Photo after every other mode (Resin last) renders like the first Photo frame.
     CHECK(diff(frames.front(), frames.back()) < 0.03);
     rs_session_destroy(s);
 }
@@ -1250,6 +1251,193 @@ TEST_CASE("cycles modes: colour amount lays the material or layer colour over th
     rs_session_destroy(s);
 }
 
+// ---- RS_MODE_RESIN ----
+
+namespace {
+
+// A green wall (left half: an opaque material; right half: the same colour as
+// glass) in front of a white box, lit by sun and sky. Returns the camera.
+rs_camera_desc resin_wall_scene(rs_session* s) {
+    MeshData wall, pane, box;
+    wall.add_box(-3, -2.05f, 0, 0, -2, 3);
+    pane.add_box(0, -2.05f, 0, 3, -2, 3);
+    box.add_box(-2.5f, -1, 0, -0.5f, 1, 2);
+    auto wd = wall.desc(), pd = pane.desc(), bd = box.desc();
+    rs_mesh_set(s, 1, &wd);
+    rs_mesh_set(s, 2, &pd);
+    rs_mesh_set(s, 3, &bd);
+    auto green = material(0.25f, 0.75f, 0.35f), glass = material(0.25f, 0.75f, 0.35f, 0.05f, 0, 1.0f),
+         white = material(0.9f, 0.9f, 0.9f);
+    rs_material_set(s, 1, &green);
+    rs_material_set(s, 2, &glass);
+    rs_material_set(s, 3, &white);
+    auto wi = instance(1, 0, 0, 0, 1, 1, 1), pi = instance(2, 0, 0, 0, 2, 1, 2), bi = instance(3, 0, 0, 0, 3, 1, 3);
+    rs_instance_set(s, 1, &wi);
+    rs_instance_set(s, 2, &pi);
+    rs_instance_set(s, 3, &bi);
+    const auto cam = perspective({0, -8, 1.5}, {0, 0, 1.5}, 40);
+    rs_camera_set(s, &cam);
+    auto env = sun_sky(0.3, -0.7, 0.65);
+    rs_environment_set(s, &env);
+    return cam;
+}
+
+double mean_alpha(const Frame& f, uint32_t W, std::pair<int, int> px, int r = 1) {
+    double a = 0;
+    int n = 0;
+    for (int y = px.second - r; y <= px.second + r; ++y)
+        for (int x = px.first - r; x <= px.first + r; ++x, ++n) a += f.color[(size_t(y) * W + size_t(x)) * 4 + 3];
+    return a / n;
+}
+
+} // namespace
+
+TEST_CASE("cycles modes: resin lets the view through by its opacity, clearer for glass, tinted by the resin") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    const auto cam = resin_wall_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const uint32_t W = 160, H = 120;
+    const auto wall_sky = project(cam, W, H, {-2.0, -2.06, 2.7});  // opaque material, sky behind
+    const auto glass_sky = project(cam, W, H, {2.0, -2.06, 2.7});  // glass, sky behind
+    const auto wall_box = project(cam, W, H, {-1.5, -2.06, 1.0});  // opaque material, the box behind
+    // Over a transparent film, alpha is what the resin holds back.
+    double last_wall = -1, last_glass = -1;
+    for (float opacity : {0.2f, 0.5f, 0.8f, 1.0f}) {
+        CAPTURE(opacity);
+        auto rset = settings(W, H, RS_MODE_RESIN, 16);
+        rset.flags = RS_RENDER_TRANSPARENT;
+        rset.resin_opacity = opacity;
+        const Frame f = render_with(s, w, 1, rset);
+        for (float c : f.color) REQUIRE(std::isfinite(c));
+        const double wall = mean_alpha(f, W, wall_sky), glass = mean_alpha(f, W, glass_sky);
+        MESSAGE("resin opacity " << opacity << ": wall holds back " << wall << ", glass " << glass);
+        CHECK(wall > last_wall + 0.05); // lower opacity lets more through
+        CHECK(glass > last_glass);
+        CHECK(glass < wall);            // glass is clearer at every opacity,
+        if (opacity >= 0.5f) CHECK(glass < wall - 0.15); // clearly so once the resin is dense
+        if (opacity < 1.0f) CHECK(wall < 0.95); // some of the view always comes through below 1
+        if (opacity == 1.0f) {
+            CHECK(wall > 0.98);         // solid plastic hides what is behind
+            CHECK(glass < 0.6);         // glass still lets the view through
+        }
+        last_wall = wall, last_glass = glass;
+    }
+    // On the sky background: the white box seen through the wall is green.
+    auto rset = settings(W, H, RS_MODE_RESIN, 16);
+    rset.resin_opacity = 0.3f;
+    Frame f = render_with(s, w, 1, rset);
+    const auto box = mean_rgb(f, W, wall_box), sky = mean_rgb(f, W, wall_sky);
+    MESSAGE("resin 0.3: box through the wall " << box[0] << "," << box[1] << "," << box[2] << ", sky through it " << sky[0]
+                                                << "," << sky[1] << "," << sky[2]);
+    CHECK(box[1] > 1.2 * box[0]);
+    CHECK(box[1] > 1.2 * box[2]);
+    rset.resin_opacity = 1.0f;
+    f = render_with(s, w, 1, rset);
+    const auto solid_box = mean_rgb(f, W, wall_box), solid_sky = mean_rgb(f, W, wall_sky);
+    MESSAGE("resin 1: wall over the box " << lum(solid_box) << ", over the sky " << lum(solid_sky));
+    // The solid wall looks the same over the box and over the sky. (How much
+    // of the box shows at lower opacity is measured through alpha, above and in
+    // the frosted case below: a white box and the sky are too alike in colour.)
+    CHECK(lum(solid_box) == doctest::Approx(lum(solid_sky)).epsilon(0.1));
+    rs_session_destroy(s);
+}
+
+TEST_CASE("cycles modes: resin is frosted, so an edge seen through it is soft") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    const auto cam = resin_wall_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const uint32_t W = 160, H = 120;
+    // The top front edge of the box, a metre behind the wall. Over a transparent
+    // film the rows below it hold back more (wall and box) than the rows above
+    // (wall only).
+    const auto left = project(cam, W, H, {-2.1, -1.0, 2.0}), right = project(cam, W, H, {-0.9, -1.0, 2.0});
+    REQUIRE(left.second == right.second);
+    REQUIRE(right.first - left.first >= 20);
+    auto row_alpha = [&](const Frame& f, int dy) {
+        double a = 0;
+        for (int x = left.first; x <= right.first; ++x) a += f.color[(size_t(left.second + dy) * W + size_t(x)) * 4 + 3];
+        return a / (right.first - left.first + 1);
+    };
+    auto rset = settings(W, H, RS_MODE_RESIN, 128);
+    rset.flags = RS_RENDER_TRANSPARENT;
+    rset.resin_opacity = 0.3f;
+    const Frame f = render_with(s, w, 1, rset);
+    // Image rows grow downwards: +dy is below the edge, over the box. The haze
+    // (kResinHaze through both faces of the wall) reaches about 9 rows.
+    const double above = (row_alpha(f, -13) + row_alpha(f, -12)) / 2, below = row_alpha(f, 3);
+    const double step = below - above, centre = row_alpha(f, 1) - row_alpha(f, -1);
+    const double tail = (row_alpha(f, -4) + row_alpha(f, -3)) / 2 - above;
+    MESSAGE("resin 0.3: the box edge through the wall steps " << step << ", " << centre << " of it in the 2 rows at the edge and "
+                                                             << tail << " more than 3 rows above it");
+    CHECK(step > 0.08);
+    // A sharp edge would make nearly the whole step at the edge and none above it.
+    CHECK(centre < 0.6 * step);
+    CHECK(tail > 0.1 * step);
+    rs_session_destroy(s);
+}
+
+TEST_CASE("cycles modes: a backdrop seen through resin takes the resin's colour") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    const auto cam = resin_wall_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const uint32_t W = 160, H = 120;
+    const auto wall = project(cam, W, H, {-2.0, -2.06, 2.7}); // the wall, nothing behind it
+    const std::pair<int, int> empty{int(W / 2), 4};           // above the wall
+    auto rset = settings(W, H, RS_MODE_RESIN, 32);
+    rset.flags = RS_RENDER_TRANSPARENT;
+    rset.surface = RS_SURFACE_CLAY;
+    rset.clay_color[0] = 0.871f, rset.clay_color[1] = 0.352f, rset.clay_color[2] = 0.030f; // amber
+    rset.resin_opacity = 0.5f;
+    const Frame f = render_with(s, w, 1, rset);
+    for (float c : f.color) REQUIRE(std::isfinite(c));
+    // The same frame without and with a white backdrop (the look does not restart the render).
+    auto display = [&](rs_backdrop backdrop) {
+        rs_look_desc look = rs::default_look();
+        look.backdrop = backdrop;
+        for (int c = 0; c < 3; ++c) look.backdrop_color[c] = 1.f;
+        REQUIRE(rs_look_set(s, &look) == RS_OK);
+        std::vector<uint8_t> px(size_t(W) * H * 4);
+        rs_frame_info fi{};
+        fi.struct_size = sizeof fi;
+        REQUIRE(rs_frame_read_display(s, px.data(), W * 4, &fi) == RS_OK);
+        return px;
+    };
+    auto mean = [&](const std::vector<uint8_t>& px, std::pair<int, int> at) {
+        std::array<double, 4> m{};
+        for (int y = at.second - 1; y <= at.second + 1; ++y)
+            for (int x = at.first - 1; x <= at.first + 1; ++x)
+                for (int c = 0; c < 4; ++c) m[size_t(c)] += px[(size_t(y) * W + size_t(x)) * 4 + size_t(c)] / 9.0;
+        return m;
+    };
+    const auto bare = mean(display(RS_BACKDROP_NONE), wall);
+    const auto sheet = display(RS_BACKDROP_SOLID);
+    const auto on_sheet = mean(sheet, wall), open = mean(sheet, empty);
+    MESSAGE("amber resin on white: " << on_sheet[0] << "," << on_sheet[1] << "," << on_sheet[2] << "; alone "
+                                     << bare[0] << "," << bare[1] << "," << bare[2] << " alpha " << bare[3]);
+    for (int c = 0; c < 4; ++c) CHECK(open[size_t(c)] > 254.9); // nothing in front: the sheet itself
+    CHECK(on_sheet[3] > 254.9);
+    CHECK(bare[3] > 60);  // the wall holds part of the sheet back,
+    CHECK(bare[3] < 235); // and lets part of it through
+    // That part is amber: red most, blue least, and blue well below the grey an
+    // alpha-only composite would add (bare + 255 x (1 - alpha)).
+    const double grey_blue = bare[2] + (255.0 - bare[3]);
+    CHECK(on_sheet[0] > on_sheet[1] + 15);
+    CHECK(on_sheet[1] > on_sheet[2] + 30);
+    CHECK(on_sheet[2] + 15 < grey_blue);
+    // The sheet adds to the wall's own colour instead of greying it.
+    CHECK(on_sheet[0] - on_sheet[2] > bare[0] - bare[2] + 20);
+    rs_session_destroy(s);
+}
+
 // ---- RS_RENDER_AO_OVERLAY ----
 
 TEST_CASE("cycles: the AO overlay reaches preview renders and leaves the render itself unchanged") {
@@ -1312,14 +1500,6 @@ TEST_CASE("cycles: the AO overlay reaches preview renders and leaves the render 
 // ---- shadow-only ground over a transparent background ----
 
 namespace {
-
-double mean_alpha(const Frame& f, uint32_t W, std::pair<int, int> px, int r = 1) {
-    double s = 0;
-    int n = 0;
-    for (int y = px.second - r; y <= px.second + r; ++y)
-        for (int x = px.first - r; x <= px.first + r; ++x, ++n) s += f.color[(size_t(y) * W + size_t(x)) * 4 + 3];
-    return s / n;
-}
 
 // Mean colour over the pixels that show the sphere (object 3) in both frames.
 std::array<double, 3> model_mean(const Frame& f, const Frame& other) {

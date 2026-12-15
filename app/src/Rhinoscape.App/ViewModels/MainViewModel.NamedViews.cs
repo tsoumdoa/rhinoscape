@@ -122,7 +122,7 @@ public partial class MainViewModel
         Mode = SelectedMode.Id(),
         // A transparent background travels as TransparentBackground, as it always has.
         Style = (CurrentStyle is { Background.Kind: BackgroundKind.Transparent } style
-            ? style with { Background = Look.Background.Scene } : CurrentStyle).ToStyleString(),
+            ? style with { Background = Look.Background.Scene } : CurrentStyle).ToStyleString(SelectedMode),
         PresetId = SelectedPreset.Id,
         Lighting = Lighting.Id,
         RotationDeg = Rotation,
@@ -155,6 +155,12 @@ public partial class MainViewModel
         else skipped.Add($"mode '{s.Mode}'");
         // Settings saved before backgrounds existed only know the transparent switch.
         if (!styleKeys.Contains("bg") && s.TransparentBackground) style = style with { Background = Look.Background.Transparent };
+        // Only a view saved in Resin carries the resin opacity and colour, and only one saved in
+        // another mode the clay colour (ToStyleString): a view keeps the current values of the
+        // settings its mode does not store.
+        if (!styleKeys.Contains("op") && SelectedMode != ViewMode.Resin) style = style with { ResinOpacity = ResinOpacity };
+        if (!styleKeys.Contains("rc") && SelectedMode != ViewMode.Resin) style = style with { ResinColor = ResinColor };
+        if (!styleKeys.Contains("clay") && SelectedMode == ViewMode.Resin) style = style with { ClayColor = ClayColor };
 
         if (LightingSources.FirstOrDefault(l => l.Id == s.Lighting) is { } lighting) Lighting = lighting;
         else skipped.Add($"lighting '{s.Lighting}'");

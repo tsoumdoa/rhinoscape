@@ -233,8 +233,78 @@ struct RenderSettings {
     bool soft_edges = false;
     float edge_radius = 0.004f;               // metres, (0, 0.1]
     float color_amount = 1.0f;                // (0, 1]: material/layer colour over clay
+    float resin_opacity = 0.5f;               // (0, 1]: RS_MODE_RESIN, see resin_opacity()
     bool ao_overlay = false;                  // RS_RENDER_AO_OVERLAY
 };
+
+// RS_MODE_RESIN. The opacity of an object is the eased global opacity times
+// (1 - kResinTransmissionShare x transmission), so glass stays clearer than an
+// opaque material at any setting and still lets the view through at 1. Both
+// backends use it; the Cycles graph builds the same formula from nodes.
+constexpr float kDefaultResinOpacity = 0.5f;
+// The resin colour of the clay surface when clay_color is all zero (linear).
+constexpr std::array<float, 3> kDefaultResinTint{0.036f, 0.480f, 0.434f}; // sRGB #35B8B0, aqua
+constexpr float kResinTransmissionShare = 0.8f;
+// The setting is eased by kResinOpacityCurve first: a ray through a detailed
+// model crosses many surfaces, so the middle of the slider has to stay clear
+// enough to see in.
+constexpr float kResinOpacityCurve = 2.0f;
+inline float resin_density(float global) { return std::pow(std::clamp(global, 0.0f, 1.0f), kResinOpacityCurve); }
+inline float resin_opacity(float global, float transmission) {
+    const float t = std::clamp(transmission, 0.0f, 1.0f);
+    return resin_density(global) * (1.0f - kResinTransmissionShare * t);
+}
+// The opacity of one surface of an object of `opacity`: a ray through a closed
+// solid crosses two, so each holds back 1 - sqrt(1 - opacity).
+inline float resin_layer_opacity(float opacity) {
+    return 1.0f - std::sqrt(1.0f - std::clamp(opacity, 0.0f, 1.0f));
+}
+// Denser towards grazing angles: opacity + (1 - opacity) x kResinEdge x facing^kResinEdgePower,
+// facing = 1 - |cos| between the view and the normal.
+constexpr float kResinEdge = 0.85f, kResinEdgePower = 3.0f;
+inline float resin_edge_opacity(float opacity, float facing) {
+    return opacity + (1.0f - opacity) * kResinEdge * std::pow(std::clamp(facing, 0.0f, 1.0f), kResinEdgePower);
+}
+// Frost: a camera ray that passes a resin surface goes on in its direction plus
+// an offset of up to kResinHaze per axis (the sum of two uniform numbers, so a
+// tent), then normalised. What lies behind blurs more the further back it is.
+// Light rays pass straight through.
+constexpr float kResinHaze = 0.2f;
+// What one see-through surface lets pass, as a pigment would: the colour's hue
+// at full brightness (the colour over its largest channel) raised to
+// resin_tint_power, darkened by kResinTintBase + kResinTintDark x (1 - value).
+// Light through a solid crosses two surfaces, so at the default opacity one
+// solid is tinted close to the hue itself and the colour deepens where solids
+// stack: that saturation is what makes the cast read as resin and not as a
+// faded picture. kResinTintBase darkens every colour a little per surface, so
+// deep stacks are darker as well as more saturated and a one-colour cast keeps
+// its depth. The darkening stays gentle, because a model has many stacked
+// surfaces and a dark material should be a smoky resin, not an opaque one.
+// kResinTintEps keeps black (no hue) neutral. A clearer cast holds less pigment:
+// all terms grow with the global opacity.
+constexpr float kResinTintPowerMin = 0.12f, kResinTintPowerGain = 0.56f;
+constexpr float kResinTintBase = 0.05f, kResinTintDark = 0.12f, kResinTintEps = 0.02f;
+// The pigment a material holds: the global opacity lowered by its transmission
+// like the opacity itself, so glass is tinted lightly at any setting. It is the
+// `global` of the tint functions below.
+inline float resin_pigment(float global, float transmission) {
+    return std::clamp(global, 0.0f, 1.0f) * (1.0f - kResinTransmissionShare * std::clamp(transmission, 0.0f, 1.0f));
+}
+inline float resin_tint_power(float global) {
+    return kResinTintPowerMin + kResinTintPowerGain * std::clamp(global, 0.0f, 1.0f);
+}
+inline float resin_tint_dark(float global, float value) {
+    return 1.0f - std::sqrt(std::clamp(global, 0.0f, 1.0f)) *
+                      (kResinTintBase + kResinTintDark * (1.0f - std::clamp(value, 0.0f, 1.0f)));
+}
+inline std::array<float, 3> resin_tint(const std::array<float, 3>& c, float global) {
+    const float v = (std::max)({c[0], c[1], c[2], 0.0f});
+    const float k = 1.0f / (v + kResinTintEps), power = resin_tint_power(global), dark = resin_tint_dark(global, v);
+    std::array<float, 3> t{};
+    for (int i = 0; i < 3; ++i)
+        t[i] = std::pow((std::min)(((std::max)(c[i], 0.0f) + kResinTintEps) * k, 1.0f), power) * dark;
+    return t;
+}
 
 // color_amount: one channel of `colour` laid over `clay` at `amount`, like a
 // layer's opacity in an image editor, so blended in display values (gamma
@@ -257,6 +327,12 @@ struct FrameBuffers {
     std::vector<float> depth;     // 1 channel, camera distance, optional
     std::vector<float> ao;        // 1 channel, optional
     std::vector<float> object_id; // 1 channel, optional
+    // RGB, optional (Resin over a transparent film): the share of what is
+    // behind the picture that each channel lets through. Alpha holds only its
+    // mean (1 - alpha), which would turn a backdrop seen through amber resin
+    // grey; the display stage tints the backdrop with this instead
+    // (stylize::backdrop). Not denoised.
+    std::vector<float> transmit;
 };
 
 // Thrown by Backend::start when no device can render (maps to RS_ERR_DEVICE).

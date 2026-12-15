@@ -43,8 +43,8 @@ public sealed class AppOptions
                                  its camera and viewport shape start the view
           --save-scene <file>    save the current scene as .rsscene; with --pipe after every
                                  Rhino update (env RHINOSCAPE_SAVE_SCENE does the same)
-          --mode <mode>          photo | muted | ao | toon | line | sketch | blueprint | xray
-                                 (default photo)
+          --mode <mode>          photo | muted | ao | toon | line | sketch | blueprint | xray |
+                                 resin (default photo)
           --lighting <source>    preset | rhino (pipe only) | scene (--scene only: the file's
                                  own lighting) | cloudy | midday | sunset | dusk | studio | warehouse
           --preset <id>          overcast-soft | morning-sun | golden-hour | gallery-white |
@@ -56,21 +56,25 @@ public sealed class AppOptions
           --core <dir>           folder containing rhinoscape_core.dll
           --backend <b>          auto | reference | cycles
           --device <d>           auto | cpu | hip | hiprt | cuda | optix | oneapi | metal
-          --surface <s>          photo, ao and toon: material | clay | layer (default material)
-          --clay-color <hex>     clay colour, e.g. #EFEBE4 (implies --surface clay; a --surface
+          --surface <s>          photo, ao, toon, xray and resin: material | clay | layer
+                                 (default material)
+          --clay-color <hex>     clay colour, e.g. #EFEBE4; with --mode resin the resin colour
+                                 (default #35B8B0 aqua) (implies --surface clay; a --surface
                                  after it keeps material or layer over this clay)
           --color-amount <x>     ao and toon with material or layer: how strongly that colour
                                  shows over the clay colour, 0.1 to 1 (default 0.5; 1 = full)
+          --opacity <x>          resin: how solid the resin is, 0.05 (clear jelly) to 1 (solid
+                                 plastic) (default 0.5); glass stays clearer
           --ao-distance <m>      ao: occlusion distance in metres, 0.05 to 20, or auto
                                  (default auto: follows the model's size)
           --ao-strength <x>      ao: 0.25 to 4, higher is darker (default 1.2)
           --toon-bands <n>       toon: tone steps, 2 to 5 (default 3)
           --toon-light <l>       toon and sketch key light: sun (follows --hour) | camera
                                  (default camera)
-          --outline              ink outlines in photo, muted and ao (always on in line, toon,
-                                 sketch and blueprint)
+          --outline              ink outlines in photo, muted, ao and resin (always on in line,
+                                 toon, sketch and blueprint)
           --line-weight <x>      outline weight, 0.25 to 4 (default 1)
-          --soft-edges           photo: round hard edges so they catch the light
+          --soft-edges           photo and resin: round hard edges so they catch the light
           --ground               photo: use the Rhino ground plane of the scene; over a colour,
                                  gradient or transparent background only its shadow shows
           --no-ground            ao and toon: no ground under the model (default on)
@@ -95,6 +99,7 @@ public sealed class AppOptions
     {
         var o = new AppOptions();
         string? backgroundPreset = null;
+        Srgb8? clayArg = null;
         for (int i = 0; i < args.Count; i++)
         {
             string a = args[i];
@@ -138,15 +143,15 @@ public sealed class AppOptions
                     break;
                 case "--clay-color" or "--clay-colour":
                     var clay = Next();
-                    o.Style = o.Style with
-                    {
-                        Surface = SurfaceKind.Clay,
-                        ClayColor = Srgb8.TryParse(clay, out var clayColour) ? clayColour
-                            : throw new ArgumentException($"--clay-color expects a colour such as #EFEBE4 (got '{clay}')"),
-                    };
+                    clayArg = Srgb8.TryParse(clay, out var clayColour) ? clayColour
+                        : throw new ArgumentException($"--clay-color expects a colour such as #EFEBE4 (got '{clay}')");
+                    o.Style = o.Style with { Surface = SurfaceKind.Clay, ClayColor = clayColour };
                     break;
                 case "--color-amount" or "--colour-amount":
                     o.Style = o.Style with { ColorAmount = Number(Next(), a, RenderStyle.MinColorAmount, RenderStyle.MaxColorAmount) };
+                    break;
+                case "--opacity":
+                    o.Style = o.Style with { ResinOpacity = Number(Next(), a, RenderStyle.MinResinOpacity, RenderStyle.MaxResinOpacity) };
                     break;
                 case "--ao-distance":
                     var aoDistance = Next();
@@ -206,6 +211,9 @@ public sealed class AppOptions
                 default: throw new ArgumentException($"unknown argument '{a}'");
             }
         }
+        // Resin keeps its colour apart from the clay colour; the mode may come after the colour.
+        if (o.Mode == ViewMode.Resin && clayArg is { } resin)
+            o.Style = o.Style with { ResinColor = resin, ClayColor = RenderStyle.Default.ClayColor };
         if (backgroundPreset is { } presetName)
             o.Style = o.Style with
             {
@@ -238,7 +246,7 @@ public sealed class AppOptions
         if (!double.IsFinite(o.Rotation) || o.Rotation is < 0 or > 360 || (o.Rotation != 0 && o.Lighting.Asset == null))
             throw new ArgumentException("Use --rotation 0 to 360 with a panorama");
         if (o.Lighting != LightingSource.Local && !o.Mode.UsesLighting())
-            throw new ArgumentException("Lighting selection applies to Photo");
+            throw new ArgumentException("Lighting selection applies to Photo and Resin");
         return o;
     }
 

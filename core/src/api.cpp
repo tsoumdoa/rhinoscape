@@ -646,7 +646,7 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: unsupported flags");
         if (d->width == 0 || d->height == 0 || d->width > 16384 || d->height > 16384)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: width/height must be 1..16384");
-        if (d->mode < RS_MODE_PHOTO || d->mode > RS_MODE_XRAY || d->mode == 3)
+        if (d->mode < RS_MODE_PHOTO || d->mode > RS_MODE_RESIN || d->mode == 3)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: unknown mode");
         // Trailing 0.7 fields: zero (the defaults) for callers whose struct ends earlier.
         rs_render_settings v{};
@@ -655,7 +655,7 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
                                  {offsetof(rs_render_settings, surface), offsetof(rs_render_settings, clay_color),
                                   offsetof(rs_render_settings, ao_strength), offsetof(rs_render_settings, toon_bands),
                                   offsetof(rs_render_settings, toon_light), offsetof(rs_render_settings, edge_radius),
-                                  offsetof(rs_render_settings, color_amount)}));
+                                  offsetof(rs_render_settings, color_amount), offsetof(rs_render_settings, resin_opacity)}));
         if (v.surface > RS_SURFACE_LAYER) return fail(RS_ERR_INVALID_ARG, "rs_render_start: unknown surface");
         if (v.toon_light > RS_TOON_LIGHT_CAMERA)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: unknown toon_light");
@@ -670,6 +670,8 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: edge_radius must be in [0, 0.1] (0 = default)");
         if (!std::isfinite(v.color_amount) || v.color_amount < 0 || v.color_amount > 1)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: color_amount must be in [0, 1] (0 = default)");
+        if (!std::isfinite(v.resin_opacity) || v.resin_opacity < 0 || v.resin_opacity > 1)
+            return fail(RS_ERR_INVALID_ARG, "rs_render_start: resin_opacity must be in [0, 1] (0 = default)");
         if (!std::isfinite(d->preview_scale) || d->preview_scale < 0 || d->preview_scale > 1)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: preview_scale must be in [0, 1] (0 = full)");
         if (!std::isfinite(d->ao_distance) || d->ao_distance < 0)
@@ -696,6 +698,7 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
         s->settings.soft_edges = (flags & RS_RENDER_SOFT_EDGES) != 0;
         s->settings.edge_radius = v.edge_radius > 0 ? v.edge_radius : 0.004f;
         s->settings.color_amount = v.color_amount > 0 ? v.color_amount : 1.0f;
+        s->settings.resin_opacity = v.resin_opacity > 0 ? v.resin_opacity : rs::kDefaultResinOpacity;
         s->settings.ao_overlay = (flags & RS_RENDER_AO_OVERLAY) != 0;
         s->render_active = true;
         try {

@@ -362,6 +362,9 @@ struct PixelSample {
     // Transparent film: coverage of a camera ray that left the scene through
     // see-through surfaces (glass, cut-outs, x-ray shells); -1 = not such a ray.
     float alpha = -1;
+    // Resin over a transparent film: what such a ray lets through of the
+    // backdrop, per channel (FrameBuffers::transmit).
+    Vec3 transmit{};
 };
 
 Vec3 random_unit(Rng& rng) {
@@ -386,7 +389,10 @@ Vec3 mode_background(rs_mode m) {
     return {1, 1, 1};
 }
 
-Vec3 default_clay(rs_mode m) { return m == RS_MODE_XRAY ? Vec3{0.62f, 0.80f, 1.0f} : Vec3{0.80f, 0.77f, 0.71f}; }
+Vec3 default_clay(rs_mode m) {
+    if (m == RS_MODE_RESIN) return v3(kDefaultResinTint);
+    return m == RS_MODE_XRAY ? Vec3{0.62f, 0.80f, 1.0f} : Vec3{0.80f, 0.77f, 0.71f};
+}
 
 // Toon tone of band k per channel (key_light.h, as the Cycles backend).
 Vec3 toon_level(uint32_t bands, uint32_t k) {
@@ -440,7 +446,8 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
     }
     if (cancel_.load()) return;
     if (st.mode == RS_MODE_MUTED) world_->setup_environment(muted_sky());
-    world_->shadows = st.shadows || st.mode == RS_MODE_AO; // AO mode is all occlusion
+    // AO mode is all occlusion. Resin casts no shadows: light soaks through the cast.
+    world_->shadows = (st.shadows || st.mode == RS_MODE_AO) && st.mode != RS_MODE_RESIN;
     const World& world = *world_;
 
     const float scale = (st.preview_scale > 0 && st.preview_scale <= 1) ? st.preview_scale : 1.0f;
@@ -454,10 +461,13 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
     const bool photo = mode == RS_MODE_PHOTO;
     const bool ao_mode = mode == RS_MODE_AO, toon = mode == RS_MODE_TOON, xray = mode == RS_MODE_XRAY;
     const bool stylised = ao_mode || toon || xray;
+    // Resin: Photo's light, every surface a resin layer (cycles_materials.cpp resin_surface).
+    const bool resin = mode == RS_MODE_RESIN;
+    const float resin_global = std::clamp(st.resin_opacity, 0.0f, 1.0f);
     // Sketch and Blueprint shade like Line (the display stage draws them).
     const bool line_like = mode == RS_MODE_LINE || mode == RS_MODE_SKETCH || mode == RS_MODE_BLUEPRINT;
-    // Stylised modes: every loop step is a surface layer (glass, cut-outs, x-ray shells).
-    const int max_depth = photo ? 8 : xray ? 96 : stylised ? 24 : 3;
+    // Stylised modes and Resin: every loop step is a surface layer (glass, cut-outs, x-ray shells).
+    const int max_depth = photo ? 8 : resin ? 64 : xray ? 96 : stylised ? 24 : 3;
     const float ao_dist = st.ao_distance > 0 ? st.ao_distance : 1.0f;
     const float ao_strength = std::clamp(st.ao_strength > 0 ? st.ao_strength : 1.0f, 0.25f, 4.0f);
     const uint32_t bands = std::clamp(st.toon_bands ? st.toon_bands : 3u, 2u, 5u);
@@ -502,10 +512,14 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
         return Vec3{fade_over_clay(clay.x, c.x, color_amount), fade_over_clay(clay.y, c.y, color_amount),
                     fade_over_clay(clay.z, c.z, color_amount)};
     };
+    const Vec3 ghost_colour{.68f, .84f, .94f};
     auto surface_colour = [&](const InstRec& ir, const MatRec& m) {
+        // Resin: a ghosted layer stays its pale glass whatever the surface, as
+        // in the Cycles backend, which keeps its ghost material there.
+        if (resin && ir.ghost) return ghost_colour;
         if (st.surface == RS_SURFACE_CLAY) return clay;
         if (st.surface == RS_SURFACE_LAYER) return faded(ir.layer_color);
-        return ir.ghost ? Vec3{.68f, .84f, .94f} : faded(m.base);
+        return ir.ghost ? ghost_colour : faded(m.base);
     };
 
     FrameBuffers fb;
@@ -519,6 +533,9 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
     std::vector<float> acc(npix * 4, 0.0f);   // rgb + ao
     std::vector<float> acc_aux(npix * 6, 0.0f); // albedo rgb + normal xyz
     std::vector<float> coverage(st.transparent ? npix : 0);
+    const bool tinted = resin && st.transparent; // FrameBuffers::transmit
+    std::vector<float> acc_transmit(tinted ? npix * 3 : 0, 0.0f);
+    if (tinted) fb.transmit.assign(npix * 3, 0.0f);
 
     auto trace = [&](uint32_t x, uint32_t y, uint32_t sample) {
         Rng rng((uint64_t(sample) << 32) ^ (uint64_t(y) * W + x));
@@ -596,12 +613,19 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
                 }
             }
             if (!hit_scene) {
-                if (depth == 0 && st.transparent) break;
+                if (depth == 0 && st.transparent) {
+                    out.transmit = {1, 1, 1};
+                    break;
+                }
                 if (camera_ray && st.transparent) {
                     // Through glass, a cut-out or x-ray shells and out of the scene:
                     // no background here either, and only what those surfaces hold
                     // back counts as coverage, so a backdrop shows through them.
-                    out.alpha = std::clamp(1.0f - max_comp(T), 0.0f, 1.0f);
+                    // Resin layers are tinted: coverage is the mean they hold back
+                    // (as Cycles' film), and the tint goes to the transmit buffer.
+                    const float through = resin ? (T.x + T.y + T.z) / 3.0f : max_comp(T);
+                    out.alpha = std::clamp(1.0f - through, 0.0f, 1.0f);
+                    out.transmit = T;
                     break;
                 }
                 Vec3 bg = line_like ? Vec3{1, 1, 1} : stylised ? bg_colour : world.sky(ray.d, last_specular);
@@ -623,7 +647,7 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
             // matte diffuse; glass, cut-outs, emitters and ghosts keep their own.
             const bool override_surface = photo && st.surface != RS_SURFACE_MATERIAL && !m.own_shader && !ir.ghost;
             Vec3 albedo = line_like ? ir.layer_color
-                          : (stylised || override_surface) ? surface_colour(ir, m)
+                          : (stylised || resin || override_surface) ? surface_colour(ir, m)
                           : (photo ? m.base : Vec3{0.8f, 0.8f, 0.8f});
             if (depth == 0) {
                 out.albedo = albedo;
@@ -682,6 +706,34 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
                 }
                 break;
             }
+            if (resin) {
+                // Cut-outs pass straight through; otherwise the tinted
+                // see-through part or the matte plastic body, by the same
+                // opacity as the Cycles graph (backend.h). The body's
+                // translucency is left out.
+                const Ray through{p - ng * eps, ray.d, 0.0f, kInf};
+                if (!ir.ghost && m.alpha < 1.0f && rng.uniform() >= m.alpha) {
+                    ray = through;
+                    continue;
+                }
+                const float facing = 1.0f - std::fabs(dot(ns, ray.d));
+                const float transmission = ir.ghost || ir.glazing ? 1.0f : m.transmission;
+                const float opacity =
+                    resin_edge_opacity(resin_layer_opacity(resin_opacity(resin_global, transmission)), facing);
+                if (rng.uniform() >= opacity) {
+                    T *= v3(resin_tint({albedo.x, albedo.y, albedo.z}, resin_pigment(resin_global, transmission)));
+                    ray = through;
+                    if (camera_ray) {
+                        // Frost (kResinHaze): scattered about the view direction,
+                        // unless that would turn the ray back out of the surface.
+                        auto tent = [&] { return (rng.uniform() + rng.uniform() - 1.0f) * kResinHaze; };
+                        const float hx = tent(), hy = tent(), hz = tent();
+                        const Vec3 onward = normalize(ray.d + Vec3{hx, hy, hz});
+                        if (dot(onward, ng) < 0) ray.d = onward;
+                    }
+                    continue;
+                }
+            }
             if (photo && !override_surface) {
                 out.color += T * m.emission;
                 if (m.alpha < 1.0f && rng.uniform() >= m.alpha) { // cut-out: pass through
@@ -711,7 +763,7 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
                 }
             }
             // Diffuse: next-event estimation towards the sun, then a cosine bounce.
-            out.color += T * albedo * world.sun_light(p_out, ns, rng, photo);
+            out.color += T * albedo * world.sun_light(p_out, ns, rng, photo || resin);
             Vec3 dir = cosine_hemisphere(ns, rng.uniform(), rng.uniform());
             if (dot(dir, ng) <= 0) break;
             T *= albedo;
@@ -745,6 +797,14 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
                 const size_t i = size_t(y) * W + x;
                 const PixelSample s = trace(x, y, sample);
                 if (st.transparent) coverage[i] += s.alpha >= 0 ? s.alpha : s.id >= 0 ? 1.0f : s.matte;
+                if (tinted) {
+                    float* t = &acc_transmit[i * 3];
+                    t[0] += s.transmit.x, t[1] += s.transmit.y, t[2] += s.transmit.z;
+                    if (resolve) {
+                        float* o = &fb.transmit[i * 3];
+                        o[0] = t[0] * inv_n, o[1] = t[1] * inv_n, o[2] = t[2] * inv_n;
+                    }
+                }
                 float* a = &acc[i * 4];
                 a[0] += s.color.x, a[1] += s.color.y, a[2] += s.color.z, a[3] += s.ao;
                 float* b = &acc_aux[i * 6];

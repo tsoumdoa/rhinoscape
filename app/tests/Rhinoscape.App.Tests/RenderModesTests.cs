@@ -52,6 +52,7 @@ public class RenderModesTests
     [InlineData(ViewMode.Sketch, false, true, false, true, true, false, true, false)]
     [InlineData(ViewMode.Blueprint, false, true, false, false, true, false, false, false)]
     [InlineData(ViewMode.XRay, false, true, true, false, false, false, false, false)]
+    [InlineData(ViewMode.Resin, true, false, true, false, false, true, false, true)]
     public void Mode_capabilities(ViewMode mode, bool lighting, bool stylised, bool surface, bool keyLight,
                                   bool outlines, bool ink, bool shadows, bool ghost)
     {
@@ -74,7 +75,8 @@ public class RenderModesTests
         Assert.Equal(mode == ViewMode.Ao, vm.IsAo);
         Assert.Equal(ink, vm.ShowInkSwitch);
         Assert.Equal(outlines, vm.ShowLineWeight);
-        Assert.Equal(mode == ViewMode.Photo, vm.ShowSoftEdges);
+        Assert.Equal(mode is ViewMode.Photo or ViewMode.Resin, vm.ShowSoftEdges);
+        Assert.Equal(mode == ViewMode.Resin, vm.IsResin);
         Assert.Equal(shadows, vm.ShowShadows);
         Assert.True(vm.ShowStyleSection);
         Assert.Equal(mode is ViewMode.Ao or ViewMode.Toon, vm.ShowStyleGround);
@@ -156,13 +158,14 @@ public class RenderModesTests
             .ToRenderParams(ViewMode.Toon, 32, 1, RenderFlags.NoShadows);
         var s = rs_render_settings.Create();
         p.Fill(ref s);
-        Assert.Equal(68u, s.struct_size);
+        Assert.Equal(72u, s.struct_size);
         Assert.Equal(RsMode.Toon, s.mode);
         Assert.Equal(RenderFlags.NoShadows | RenderFlags.Transparent | RenderFlags.Ground, s.flags);
         Assert.Equal((uint)RsSurface.Layer, s.surface);
         Assert.Equal((4u, (uint)RsToonLight.Camera, 1f, 1f, 0f), (s.toon_bands, s.toon_light, s.ao_strength, s.ao_distance, s.edge_radius));
         // The layer colour laid over the default clay at the default amount.
         Assert.Equal(0.5f, s.color_amount);
+        Assert.Equal(1f, s.resin_opacity); // Resin only
         Assert.Equal(RenderStyle.Default.ClayColor.ToLinear().R, s.clay_color[0], 5);
 
         var clay = new RenderStyle { Surface = SurfaceKind.Clay, ClayColor = new Srgb8(255, 128, 0) }.ToRenderParams(ViewMode.Ao, 1, 1, 0);
@@ -192,7 +195,8 @@ public class RenderModesTests
         Assert.Equal(mode.OffersInk() ? 1f : 0f, on.Outline);
         Assert.Equal(mode.DrawsOutlines() ? 2.5f : 1f, off.LineWeight);
         Assert.Equal(mode.DrawsOutlines() || mode.OffersInk() ? 2.5f : 1f, on.LineWeight);
-        Assert.Equal(RsBackdrop.None, off.Backdrop);
+        // Resin shows its own white sheet behind the model; every other mode leaves the backdrop off.
+        Assert.Equal(mode == ViewMode.Resin ? RsBackdrop.Solid : RsBackdrop.None, off.Backdrop);
     }
 
     [Fact]
@@ -495,6 +499,226 @@ public class RenderModesTests
         Assert.Equal(0.7, vm.CurrentStyle.ColorAmount);
     }
 
+    // ---- resin: opacity, tints and its own sheet ----
+
+    [Theory]
+    [MemberData(nameof(AllModes))]
+    public void Resin_opacity_reaches_only_resin(ViewMode mode)
+    {
+        foreach (var surface in Enum.GetValues<SurfaceKind>())
+        {
+            var style = new RenderStyle { Surface = surface, ResinOpacity = 0.3 };
+            var p = style.ToRenderParams(mode, 1, 1, 0);
+            Assert.Equal(mode == ViewMode.Resin ? 0.3f : 1f, p.ResinOpacity, 5);
+            // Elsewhere a change of the opacity never changes the render settings (no restart).
+            if (mode != ViewMode.Resin) Assert.Equal(p, (style with { ResinOpacity = 0.8 }).ToRenderParams(mode, 1, 1, 0));
+        }
+        // Clamped to the slider's range.
+        Assert.Equal(0.05f, new RenderStyle { ResinOpacity = 0 }.ToRenderParams(ViewMode.Resin, 1, 1, 0).ResinOpacity);
+        Assert.Equal(1f, new RenderStyle { ResinOpacity = 3 }.ToRenderParams(ViewMode.Resin, 1, 1, 0).ResinOpacity);
+    }
+
+    [Fact]
+    public void Resin_clay_takes_the_resin_colour_always_as_chosen()
+    {
+        var clay = new RenderStyle { Surface = SurfaceKind.Clay };
+        Assert.Equal(Swatches.Resin[0].Top, clay.ResinColor);
+        // The default resin colour is sent as itself: aqua (backend.h kDefaultResinTint), not zero.
+        var p = clay.ToRenderParams(ViewMode.Resin, 1, 1, 0);
+        Assert.Equal(SurfaceKind.Clay, p.Surface);
+        Assert.Equal(0.036f, p.ClayColor.R, 2);
+        Assert.Equal(0.480f, p.ClayColor.G, 2);
+        Assert.Equal(0.434f, p.ClayColor.B, 2);
+        var amber = clay with { ResinColor = Swatches.Resin[2].Top };
+        Assert.Equal(Swatches.Resin[2].Top.ToLinear(), amber.ToRenderParams(ViewMode.Resin, 1, 1, 0).ClayColor);
+        // The default clay colour is no longer a stand-in: an off-white resin stays off-white.
+        var offWhite = clay with { ResinColor = Srgb8.Parse("#EFEBE4") };
+        Assert.Equal(Srgb8.Parse("#EFEBE4").ToLinear(), offWhite.ToRenderParams(ViewMode.Resin, 1, 1, 0).ClayColor);
+        // Resin never uses the clay colour, and the other modes never use the resin colour.
+        Assert.Equal(p, (clay with { ClayColor = Swatches.Clay[3].Top }).ToRenderParams(ViewMode.Resin, 1, 1, 0));
+        foreach (var mode in ViewModes.All.Where(m => m != ViewMode.Resin))
+            foreach (var surface in Enum.GetValues<SurfaceKind>())
+            {
+                var style = new RenderStyle { Surface = surface };
+                Assert.Equal(style.ToRenderParams(mode, 1, 1, 0), (style with { ResinColor = Swatches.Resin[3].Top }).ToRenderParams(mode, 1, 1, 0));
+            }
+        // The material and layer surfaces carry their own colours in Resin.
+        Assert.Equal(default(Rgb), (amber with { Surface = SurfaceKind.Material }).ToRenderParams(ViewMode.Resin, 1, 1, 0).ClayColor);
+        Assert.Equal(default(Rgb), (amber with { Surface = SurfaceKind.Layer }).ToRenderParams(ViewMode.Resin, 1, 1, 0).ClayColor);
+        Assert.Equal(6, Swatches.Resin.Count);
+        Assert.Equal(Swatches.Resin.Count, Swatches.Resin.Select(s => s.Top).Distinct().Count());
+        // The first chip is the default (backend.h kDefaultResinTint, in sRGB).
+        Assert.Equal(0.036f, Swatches.Resin[0].Top.ToLinear().R, 2);
+        Assert.Equal(0.480f, Swatches.Resin[0].Top.ToLinear().G, 2);
+        Assert.Equal(0.434f, Swatches.Resin[0].Top.ToLinear().B, 2);
+    }
+
+    [Fact]
+    public void Resin_colour_is_stored_only_for_resin_views_and_resin_views_store_no_clay()
+    {
+        var style = RenderStyle.Default with { Surface = SurfaceKind.Clay, ClayColor = Swatches.Clay[3].Top, ResinColor = Srgb8.Parse("#EFEBE4") };
+        Assert.Equal("sf=clay&clay=c47e62&rc=efebe4", style.ToStyleString());
+        Assert.Equal("sf=clay&rc=efebe4", style.ToStyleString(ViewMode.Resin));
+        Assert.Equal("sf=clay&clay=c47e62", style.ToStyleString(ViewMode.Ao));
+        Assert.Equal("sf=clay", (style with { ResinColor = RenderStyle.Default.ResinColor }).ToStyleString(ViewMode.Resin));
+        Assert.Equal(style, RenderStyle.FromStyleString(style.ToStyleString()));
+        Assert.Equal(Srgb8.Parse("#EFEBE4"), RenderStyle.FromStyleString(style.ToStyleString(ViewMode.Resin)).ResinColor);
+        Assert.Equal(new Srgb8(0xF0, 0xA0, 0x30), RenderStyle.FromStyleString("rc=#F0A030").ResinColor);
+        var skipped = new List<string>();
+        Assert.Equal(RenderStyle.Default, RenderStyle.FromStyleString("rc=amber", skipped));
+        Assert.Equal(["rc 'amber'"], skipped);
+    }
+
+    [Fact]
+    public void Resin_shows_its_own_white_sheet_and_has_no_ground_or_shadow_switch()
+    {
+        var p = RenderStyle.Default.ToRenderParams(ViewMode.Resin, 1, 1, RenderFlags.Ground | RenderFlags.NoShadows);
+        // The model is rendered over a transparent film and the look puts the mode's white sheet
+        // behind it. Resin casts no shadows, so it takes neither the ground nor the shadow switch.
+        Assert.Equal(RenderFlags.Transparent, p.Flags);
+        var look = RenderStyle.Default.ComposeLook(Presets.Default, ViewMode.Resin, 0);
+        Assert.Equal(RsBackdrop.Solid, look.Backdrop);
+        Assert.Equal(BackgroundPresets.ResinSheet.ToLinear(), look.BackdropColor);
+        // Photo keeps the scene's own sky.
+        Assert.Equal(RenderFlags.Ground, RenderStyle.Default.ToRenderParams(ViewMode.Photo, 1, 1, RenderFlags.Ground).Flags);
+        Assert.Equal(RsBackdrop.None, RenderStyle.Default.ComposeLook(Presets.Default, ViewMode.Photo, 0).Backdrop);
+        // Resin is lit like Photo: the preset's own look and exposure metering.
+        Assert.Equal(Presets.ComposeLook(Presets.Default, ViewMode.Photo, 0).AutoExposure, look.AutoExposure);
+    }
+
+    [Fact]
+    public void Resin_opacity_is_stored_only_for_resin_views()
+    {
+        Assert.Equal(0.5, RenderStyle.Default.ResinOpacity);
+        var style = RenderStyle.Default with { ResinOpacity = 0.3 };
+        Assert.Equal("op=0.3", style.ToStyleString());
+        Assert.Equal("op=0.3", style.ToStyleString(ViewMode.Resin));
+        Assert.Equal("", style.ToStyleString(ViewMode.Toon)); // it does nothing there
+        Assert.Equal("", RenderStyle.Default.ToStyleString(ViewMode.Resin));
+        Assert.Equal(style, RenderStyle.FromStyleString("op=0.3"));
+        Assert.Equal(RenderStyle.MinResinOpacity, RenderStyle.FromStyleString("op=0").ResinOpacity);
+        Assert.Equal(1.0, RenderStyle.FromStyleString("op=7").ResinOpacity);
+        var skipped = new List<string>();
+        Assert.Equal(RenderStyle.Default, RenderStyle.FromStyleString("op=clear", skipped));
+        Assert.Equal(["op 'clear'"], skipped);
+    }
+
+    [Fact]
+    public void Resin_named_views_keep_their_opacity_and_others_leave_it_alone()
+    {
+        var (vm, _) = Create(SyncStatus.Connected);
+        vm.SelectedMode = ViewMode.Resin;
+        vm.ResinOpacity = 0.35;
+        vm.Surface = SurfaceKind.Clay;
+        vm.SelectedResinSwatch = vm.ResinSwatches[2];
+        var saved = vm.CaptureViewSettings();
+        Assert.Equal("Resin", saved.Mode);
+        Assert.Equal("sf=clay&op=0.35&rc=f0a030", saved.Style);
+
+        var other = Create(SyncStatus.Connected).Vm;
+        other.ResinOpacity = 0.8;
+        Assert.Empty(other.ApplyViewSettings(saved));
+        Assert.Equal((ViewMode.Resin, 0.35), (other.SelectedMode, other.ResinOpacity));
+        Assert.Equal(vm.CurrentStyle, other.CurrentStyle);
+
+        // A Toon view says nothing about the opacity: the one in use stays.
+        vm.SelectedMode = ViewMode.Toon;
+        var toon = vm.CaptureViewSettings();
+        Assert.DoesNotContain("op=", toon.Style);
+        Assert.Empty(other.ApplyViewSettings(toon));
+        Assert.Equal((ViewMode.Toon, 0.35), (other.SelectedMode, other.ResinOpacity));
+    }
+
+    [Fact]
+    public void Resin_views_leave_the_clay_colour_alone_and_others_the_resin_colour()
+    {
+        var (vm, _) = Create(SyncStatus.Connected);
+        vm.SelectedMode = ViewMode.Resin;
+        vm.Surface = SurfaceKind.Clay;
+        vm.SelectedResinSwatch = vm.ResinSwatches[4];
+        vm.ClayColor = Swatches.Clay[5].Top; // not stored by a Resin view
+        var resin = vm.CaptureViewSettings();
+        Assert.Equal("sf=clay&rc=5fd09a", resin.Style);
+
+        var other = Create(SyncStatus.Connected).Vm;
+        other.SelectedMode = ViewMode.Ao;
+        other.SelectedClaySwatch = other.ClaySwatches[3];
+        Assert.Empty(other.ApplyViewSettings(resin));
+        Assert.Equal((ViewMode.Resin, Swatches.Resin[4].Top), (other.SelectedMode, other.ResinColor));
+        Assert.Equal(Swatches.Clay[3].Top, other.ClayColor);
+
+        // An AO view says nothing about the resin colour: the one in use stays.
+        vm.SelectedMode = ViewMode.Ao;
+        vm.SelectedResinSwatch = vm.ResinSwatches[1]; // not stored by an AO view
+        var ao = vm.CaptureViewSettings();
+        Assert.Equal("sf=clay&clay=7f8c99", ao.Style);
+        Assert.Empty(other.ApplyViewSettings(ao));
+        Assert.Equal((ViewMode.Ao, Swatches.Clay[5].Top, Swatches.Resin[4].Top), (other.SelectedMode, other.ClayColor, other.ResinColor));
+    }
+
+    [Fact]
+    public void Resin_shows_the_opacity_slider_and_resin_chips_and_keeps_the_clay_colours_apart()
+    {
+        var (vm, host) = Create();
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        Assert.False(vm.IsResin);
+        vm.SelectedMode = ViewMode.Ao;
+        vm.Surface = SurfaceKind.Clay;
+        changed.Clear();
+        vm.SelectedClaySwatch = vm.ClaySwatches[3];
+        var aoClay = vm.ClayColor;
+        // The clay chips leave the resin chips alone.
+        Assert.DoesNotContain(nameof(MainViewModel.SelectedResinSwatch), changed);
+        Assert.Equal(RenderStyle.Default.ResinColor, vm.ResinColor);
+
+        vm.SelectedMode = ViewMode.Resin;
+        Assert.True(vm.IsResin);
+        Assert.Equal("50%", vm.ResinOpacityText);
+        Assert.True(vm.ShowResinColours);
+        Assert.False(vm.ShowClayColours);
+        Assert.False(vm.ShowColorAmount);
+        // The resin starts from its default colour, not the AO clay, which stays as it is.
+        Assert.Equal(aoClay, vm.ClayColor);
+        Assert.Same(vm.ResinSwatches[0], vm.SelectedResinSwatch);
+        Assert.Equal(Swatches.Resin[0].Top.ToLinear(), host.Options[^1].ClayColor);
+        changed.Clear();
+        vm.SelectedResinSwatch = vm.ResinSwatches[3];
+        Assert.Equal(Swatches.Resin[3].Top, vm.ResinColor);
+        Assert.Equal(Swatches.Resin[3].Top.ToLinear(), host.Options[^1].ClayColor);
+        // The resin chips leave the clay chips alone.
+        Assert.Contains(nameof(MainViewModel.SelectedResinSwatch), changed);
+        Assert.DoesNotContain(nameof(MainViewModel.SelectedClaySwatch), changed);
+        Assert.Equal(aoClay, vm.ClayColor);
+        Assert.Same(vm.ClaySwatches[3], vm.SelectedClaySwatch);
+
+        host.Reset();
+        vm.ResinOpacity = 0.25;
+        Assert.Equal("25%", vm.ResinOpacityText);
+        Assert.Equal(0.25f, Assert.Single(host.Options).ResinOpacity);
+
+        // Back to AO: its clay is sent, and the resin colour waits for the next visit.
+        vm.SelectedMode = ViewMode.Ao;
+        Assert.Equal(aoClay, vm.ClayColor);
+        Assert.Equal(aoClay.ToLinear(), host.Options[^1].ClayColor);
+        Assert.False(vm.IsResin);
+        Assert.False(vm.ShowResinColours);
+        vm.SelectedClaySwatch = vm.ClaySwatches[4];
+        Assert.Equal(Swatches.Resin[3].Top, vm.ResinColor);
+        vm.SelectedMode = ViewMode.Resin;
+        Assert.Equal(Swatches.Resin[3].Top, vm.ResinColor);
+        Assert.Equal(Swatches.Clay[4].Top, vm.ClayColor);
+        Assert.Equal(Swatches.Resin[3].Top.ToLinear(), host.Options[^1].ClayColor);
+
+        vm.Surface = SurfaceKind.Material;
+        Assert.False(vm.ShowResinColours);
+        // Outside Resin the opacity restarts nothing.
+        vm.SelectedMode = ViewMode.Photo;
+        host.Reset();
+        vm.ResinOpacity = 0.6;
+        Assert.Empty(host.Options);
+    }
+
     [Fact]
     public void Style_string_reading_is_tolerant()
     {
@@ -635,6 +859,16 @@ public class RenderModesTests
         Assert.False(AppOptions.Parse(["--no-ground"]).Style.Ground);
         Assert.True(AppOptions.Parse(["--ao-distance", "2", "--ao-distance", "auto"]).Style.AoDistanceIsAuto);
         Assert.Equal(0.3, AppOptions.Parse(["--mode", "ao", "--color-amount", "0.3"]).Style.ColorAmount);
+        Assert.Equal(0.3, AppOptions.Parse(["--mode", "resin", "--opacity", "0.3"]).Style.ResinOpacity);
+        Assert.Equal(ViewMode.Resin, AppOptions.Parse(["--mode", "resin", "--lighting", "cloudy"]).Mode);
+        // In Resin the clay colour option sets the resin colour, before or after the mode.
+        var amber = AppOptions.Parse(["--mode", "resin", "--surface", "clay", "--clay-color", "#F0A030"]).Style;
+        Assert.Equal((SurfaceKind.Clay, Srgb8.Parse("#F0A030"), RenderStyle.Default.ClayColor), (amber.Surface, amber.ResinColor, amber.ClayColor));
+        Assert.Equal(Srgb8.Parse("#F0A030").ToLinear(), amber.ToRenderParams(ViewMode.Resin, 1, 1, 0).ClayColor);
+        var offWhite = AppOptions.Parse(["--clay-color", "#EFEBE4", "--mode", "resin"]).Style;
+        Assert.Equal((SurfaceKind.Clay, Srgb8.Parse("#EFEBE4")), (offWhite.Surface, offWhite.ResinColor));
+        Assert.Equal(Srgb8.Parse("#EFEBE4").ToLinear(), offWhite.ToRenderParams(ViewMode.Resin, 1, 1, 0).ClayColor);
+        Assert.Equal(RenderStyle.Default.ResinColor, clay.Style.ResinColor);
         // A surface after the clay colour keeps the material over that clay.
         var sand = AppOptions.Parse(["--mode", "ao", "--clay-color", "#D8C6A5", "--surface", "material"]).Style;
         Assert.Equal((SurfaceKind.Material, Srgb8.Parse("#D8C6A5")), (sand.Surface, sand.ClayColor));
@@ -653,6 +887,8 @@ public class RenderModesTests
     [InlineData("--line-weight", "NaN")]
     [InlineData("--color-amount", "0.05")]
     [InlineData("--color-amount", "1.5")]
+    [InlineData("--opacity", "0.01")]
+    [InlineData("--opacity", "1.5")]
     [InlineData("--background", "#12,#34")]
     public void Command_line_rejects_bad_style_values(string option, string value) =>
         Assert.Throws<ArgumentException>(() => AppOptions.Parse([option, value]));

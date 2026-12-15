@@ -286,6 +286,41 @@ TEST_CASE("stylize: backdrop is the exact sRGB encoding behind a transparent ren
     CHECK(none == std::vector<uint8_t>{1, 2, 3, 0});
 }
 
+TEST_CASE("stylize: a backdrop seen through tinted resin takes its colour, by the display's alpha") {
+    rs_look_desc look = rs::default_look();
+    look.backdrop = RS_BACKDROP_SOLID;
+    for (int c = 0; c < 3; ++c) look.backdrop_color[c] = 1.f;
+    // Four pixels: empty, half covered by amber resin, the same without any
+    // transmittance recorded, and opaque.
+    const std::vector<uint8_t> src = {0, 0, 0, 0, 40, 20, 5, 128, 40, 20, 5, 128, 10, 20, 30, 255};
+    const std::vector<float> transmit = {1, 1, 1, 0.9f, 0.5f, 0.1f, 0, 0, 0, 0, 0, 0};
+    std::vector<uint8_t> px = src, plain = src;
+    rs::stylize::backdrop(px, 4, 1, look, transmit.data());
+    rs::stylize::backdrop(plain, 4, 1, look);
+    for (size_t i = 3; i < px.size(); i += 4) CHECK(px[i] == 255);
+    // Nothing in front: the backdrop itself. Opaque: untouched.
+    CHECK(std::vector<uint8_t>(px.begin(), px.begin() + 4) == std::vector<uint8_t>{255, 255, 255, 255});
+    CHECK(std::vector<uint8_t>(px.begin() + 12, px.end()) == std::vector<uint8_t>{10, 20, 30, 255});
+    // Amber: red comes through most, blue least, and blue well below the grey
+    // an alpha-only composite gives.
+    CHECK(px[4] > px[5] + 20);
+    CHECK(px[5] > px[6] + 40);
+    CHECK(px[6] + 30 < plain[6]);
+    // The amount follows alpha, the hue the transmittance: (0.9, 0.5, 0.1) of
+    // mean 0.5 over the half that alpha leaves open (127 / 255), in linear light.
+    auto expect = [](int own8, float t) {
+        auto lin = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+        const float own = lin(float((own8 * 255 + 64) / 128) / 255.f);
+        const float share = std::min(1.f, t / 0.5f * (127.f / 255.f));
+        return int(rs::stylize::encode_srgb8(own * (1.f - share) + share));
+    };
+    CHECK(std::abs(int(px[4]) - expect(40, 0.9f)) <= 1);
+    CHECK(std::abs(int(px[5]) - expect(20, 0.5f)) <= 1);
+    CHECK(std::abs(int(px[6]) - expect(5, 0.1f)) <= 1);
+    // No transmittance recorded for a pixel: the plain composite.
+    CHECK(std::vector<uint8_t>(px.begin() + 8, px.begin() + 12) == std::vector<uint8_t>(plain.begin() + 8, plain.begin() + 12));
+}
+
 TEST_CASE("stylize: gradient backdrop runs top to bottom, dithered, without banding steps") {
     rs_look_desc look = rs::default_look();
     look.backdrop = RS_BACKDROP_GRADIENT;

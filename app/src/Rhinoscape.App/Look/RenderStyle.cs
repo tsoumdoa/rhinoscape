@@ -103,6 +103,20 @@ public static class Swatches
         new("Slate", "#7F8C99"),
     ];
 
+    /// <summary>
+    /// Resin colours for the clay surface in Resin. The first is the default
+    /// (<see cref="RenderStyle.ResinColor"/>), the same as the core's default resin tint.
+    /// </summary>
+    public static IReadOnlyList<Swatch> Resin { get; } =
+    [
+        new("Aqua", "#35B8B0"),
+        new("Milky white", "#F2F0EA"),
+        new("Amber", "#F0A030"),
+        new("Rose", "#EE6A8A"),
+        new("Mint", "#5FD09A"),
+        new("Violet", "#8F74E6"),
+    ];
+
     /// <summary>Plain backdrops. The first is the default.</summary>
     public static IReadOnlyList<Swatch> Solid { get; } =
     [
@@ -139,6 +153,7 @@ public sealed record RenderStyle
     public const double MinLineWeight = 0.25, MaxLineWeight = 4;
     public const double DefaultAoStrength = 1.2;
     public const double MinColorAmount = 0.1, MaxColorAmount = 1, DefaultColorAmount = 0.5;
+    public const double MinResinOpacity = 0.05, MaxResinOpacity = 1, DefaultResinOpacity = 0.5;
     /// <summary>Automatic AO distance: this share of the model's diagonal, within the limits below.</summary>
     public const double AutoAoShare = 0.125, MinAutoAoDistance = 0.1, MaxAutoAoDistance = 5;
 
@@ -179,6 +194,16 @@ public sealed record RenderStyle
     public bool FadesColour(ViewMode mode) =>
         UsesColorAmount(mode, Surface) && Math.Clamp(ColorAmount, MinColorAmount, MaxColorAmount) < MaxColorAmount;
     /// <summary>
+    /// Resin: how solid the resin is, from clear jelly (low) to solid matte plastic (1). A
+    /// material's transmission makes it clearer still, so glass stays see-through.
+    /// </summary>
+    public double ResinOpacity { get; init; } = DefaultResinOpacity;
+    /// <summary>
+    /// Resin with the clay surface: the resin's colour. Its own setting, apart from
+    /// <see cref="ClayColor"/> (the matte clay of the other modes), and always sent as chosen.
+    /// </summary>
+    public Srgb8 ResinColor { get; init; } = Swatches.Resin[0].Top;
+    /// <summary>
     /// AO: how far occlusion reaches, in metres. 0 (the default) follows the model's size,
     /// see <see cref="AutoAoDistance"/>.
     /// </summary>
@@ -190,10 +215,10 @@ public sealed record RenderStyle
     public KeyLight KeyLight { get; init; } = KeyLight.Camera;
     /// <summary>AO and Toon: a ground under the model that takes its occlusion or cast shadow.</summary>
     public bool Ground { get; init; } = true;
-    /// <summary>Ink outlines over Photo, Muted and AO. Line, Toon, Sketch and Blueprint always draw them.</summary>
+    /// <summary>Ink outlines over Photo, Muted, AO and Resin. Line, Toon, Sketch and Blueprint always draw them.</summary>
     public bool InkOutlines { get; init; }
     public double LineWeight { get; init; } = 1;
-    /// <summary>Photo: round hard edges in shading so they catch the light.</summary>
+    /// <summary>Photo and Resin: round hard edges in shading so they catch the light.</summary>
     public bool SoftEdges { get; init; }
     public Background Background { get; init; } = Background.Scene;
     /// <summary>Photo, Muted and Toon: soft contact shading over the picture (AO distance and strength apply).</summary>
@@ -216,8 +241,8 @@ public sealed record RenderStyle
         flags &= ~(RenderFlags.Transparent | RenderFlags.SoftEdges | RenderFlags.Preview | RenderFlags.Motion | RenderFlags.AoOverlay);
         bool aoOverlay = AoOverlay && mode.OffersAoOverlay();
         if (aoOverlay) flags |= RenderFlags.AoOverlay;
-        if (Background.Kind != BackgroundKind.Scene) flags |= RenderFlags.Transparent;
-        if (mode == ViewMode.Photo && SoftEdges) flags |= RenderFlags.SoftEdges;
+        if (ShownBackground(mode).Kind != BackgroundKind.Scene) flags |= RenderFlags.Transparent;
+        if (mode.OffersSoftEdges() && SoftEdges) flags |= RenderFlags.SoftEdges;
         if (!mode.UsesShadows()) flags &= ~RenderFlags.NoShadows;
         // Photo: the document's ground. AO and Toon: the style's own ground. Elsewhere none.
         if (mode is ViewMode.Ao or ViewMode.Toon) flags = Ground ? flags | RenderFlags.Ground : flags & ~RenderFlags.Ground;
@@ -228,17 +253,29 @@ public sealed record RenderStyle
         return new RenderParams(mode, maxSamples, resolutionScale, flags)
         {
             Surface = surface ? Surface : SurfaceKind.Material,
-            // X-ray's default clay is its own cool glow (zero asks the core for it). When the
-            // colour is faded, the clay colour is the base it is laid over.
-            ClayColor = (surface && Surface == SurfaceKind.Clay && !(mode == ViewMode.XRay && ClayColor == Default.ClayColor)) || fades
-                ? ExplicitClay(ClayColor) : default,
+            // Resin's clay surface takes the resin colour, always as chosen. X-ray's default clay
+            // is its own cool glow (zero asks the core for it). When the colour is faded, the
+            // clay colour is the base it is laid over.
+            ClayColor = mode == ViewMode.Resin
+                ? (Surface == SurfaceKind.Clay ? ExplicitClay(ResinColor) : default)
+                : (surface && Surface == SurfaceKind.Clay && !(mode == ViewMode.XRay && ClayColor == Default.ClayColor)) || fades
+                    ? ExplicitClay(ClayColor) : default,
             ColorAmount = fades ? (float)Math.Clamp(ColorAmount, MinColorAmount, MaxColorAmount) : 1f,
+            ResinOpacity = mode == ViewMode.Resin ? (float)Math.Clamp(ResinOpacity, MinResinOpacity, MaxResinOpacity) : 1f,
             AoDistance = mode == ViewMode.Ao || aoOverlay ? (float)EffectiveAoDistance(extents) : 1f,
             AoStrength = mode == ViewMode.Ao || aoOverlay ? (float)Math.Clamp(AoStrength, MinAoStrength, MaxAoStrength) : 1f,
             ToonBands = mode == ViewMode.Toon ? (uint)Math.Clamp(ToonBands, MinToonBands, MaxToonBands) : 3u,
             KeyLight = mode.UsesKeyLight() ? KeyLight : KeyLight.Sun,
         };
     }
+
+    /// <summary>
+    /// What is behind the model in this mode. The mode's own background (Scene) is the render's
+    /// background, except in Resin, whose own background is a studio sheet shown as a backdrop
+    /// (the sky still lights the model).
+    /// </summary>
+    public Background ShownBackground(ViewMode mode) =>
+        Background.Kind == BackgroundKind.Scene && BackgroundPresets.OwnBackdrop(mode) is { } own ? own : Background;
 
     /// <summary>
     /// The clay colour as the core takes it. All zero asks the core for the mode's default clay,
@@ -272,7 +309,7 @@ public sealed record RenderStyle
         if (mode == ViewMode.Photo && Surface == SurfaceKind.Clay)
             look = look with { ExposureEv = look.ExposureEv + ClayExposureBias(ClayColor) };
         bool lines = DrawsOutlines(mode);
-        var b = Background;
+        var b = ShownBackground(mode);
         return look with
         {
             LineWeight = lines ? (float)Math.Clamp(LineWeight, MinLineWeight, MaxLineWeight) : 1f,
@@ -293,8 +330,13 @@ public sealed record RenderStyle
     // A compact key=value list joined with '&', defaults omitted. It travels after the mode in
     // the named-view settings (see ViewSettings.Style), so keep it short and readable.
 
-    /// <summary>The non-default settings as key=value pairs joined with '&amp;'. Empty for the defaults.</summary>
-    public string ToStyleString()
+    /// <summary>
+    /// The non-default settings as key=value pairs joined with '&amp;'. Empty for the defaults.
+    /// With a <paramref name="mode"/>, the resin opacity and colour are written only for Resin, the
+    /// one mode that uses them, and the clay colour (which Resin does not use) for every mode but
+    /// Resin: that keeps every mode's text within what an older plugin stores.
+    /// </summary>
+    public string ToStyleString(ViewMode? mode = null)
     {
         var d = Default;
         var b = new StringBuilder();
@@ -302,7 +344,7 @@ public sealed record RenderStyle
         static string N(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
         // Keys are short on purpose: an older plugin stores at most 128 characters of mode text.
         if (Surface != d.Surface) Add("sf", Surface.ToString().ToLowerInvariant());
-        if (ClayColor != d.ClayColor) Add("clay", ClayColor.Hex);
+        if (ClayColor != d.ClayColor && mode != ViewMode.Resin) Add("clay", ClayColor.Hex);
         if (ColorAmount != d.ColorAmount) Add("ca", N(ColorAmount));
         if (AoDistance != d.AoDistance) Add("ao", AoDistanceIsAuto ? "auto" : N(AoDistance));
         if (AoStrength != d.AoStrength) Add("aos", N(AoStrength));
@@ -314,6 +356,8 @@ public sealed record RenderStyle
         if (Background != d.Background) Add("bg", Background.Id);
         if (Ground != d.Ground) Add("gr", Ground ? "1" : "0");
         if (AoOverlay) Add("aoo", "1");
+        if (ResinOpacity != d.ResinOpacity && mode is null or ViewMode.Resin) Add("op", N(ResinOpacity));
+        if (ResinColor != d.ResinColor && mode is null or ViewMode.Resin) Add("rc", ResinColor.Hex);
         return b.ToString();
     }
 
@@ -350,6 +394,8 @@ public sealed record RenderStyle
                 case "gr" or "ground": ok = value is "0" or "1"; if (ok) s = s with { Ground = value == "1" }; break;
                 case "bg": ok = Background.TryParse(value, out var background); if (ok) s = s with { Background = background }; break;
                 case "aoo": ok = value is "0" or "1"; if (ok) s = s with { AoOverlay = value == "1" }; break;
+                case "rc": ok = Srgb8.TryParse(value, out var resin); if (ok) s = s with { ResinColor = resin }; break;
+                case "op": ok = TryNumber(value, MinResinOpacity, MaxResinOpacity, out var opacity); if (ok) s = s with { ResinOpacity = opacity }; break;
             }
             if (!ok) skipped?.Add($"{key} '{value}'");
         }

@@ -79,7 +79,16 @@ void ao_overlay(const SceneSnapshot& scene, const FrameBuffers& frame, float dis
 
 // Composites the display image over rs_look_desc.backdrop wherever alpha is
 // below 255; the output is opaque. No-op for RS_BACKDROP_NONE.
-void backdrop(std::vector<uint8_t>& display, uint32_t width, uint32_t height, const rs_look_desc& look);
+//
+// `transmit` (FrameBuffers::transmit: width x height RGB, or null) tints the
+// backdrop by what each channel lets through, so a sheet behind amber resin
+// shows amber. Its hue is used and its amount follows the display's alpha
+// (denoised, and reduced by ink): each channel takes transmit / mean(transmit)
+// of (1 - alpha), and the picture's own colour the rest of that channel. Those
+// pixels are blended in linear light, as the render tints a white object
+// behind the same resin.
+void backdrop(std::vector<uint8_t>& display, uint32_t width, uint32_t height, const rs_look_desc& look,
+              const float* transmit = nullptr);
 
 // sRGB 8-bit encoding of a linear value (IEC 61966-2-1, clamped, rounded).
 uint8_t encode_srgb8(float linear);

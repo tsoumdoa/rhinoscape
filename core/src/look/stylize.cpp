@@ -4,6 +4,7 @@
 #include "../key_light.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -1056,7 +1057,7 @@ void blueprint(const diagram::StrokeSet& strokes, const SceneSnapshot& scene, co
 
 // -------------------------------------------------------------- Backdrop ----
 
-void backdrop(std::vector<uint8_t>& out, uint32_t w, uint32_t h, const rs_look_desc& look) {
+void backdrop(std::vector<uint8_t>& out, uint32_t w, uint32_t h, const rs_look_desc& look, const float* transmit) {
     if (look.backdrop != RS_BACKDROP_SOLID && look.backdrop != RS_BACKDROP_GRADIENT) return;
     if (out.size() < size_t(w) * h * 4 || w == 0 || h == 0) return;
     auto enc = [](float v) {
@@ -1064,6 +1065,15 @@ void backdrop(std::vector<uint8_t>& out, uint32_t w, uint32_t h, const rs_look_d
         if (v >= 1.f) return 1.f;
         return v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.f / 2.4f) - 0.055f;
     };
+    // sRGB 8-bit -> linear, for the tinted blend.
+    static const std::array<float, 256> decode = [] {
+        std::array<float, 256> t{};
+        for (int i = 0; i < 256; ++i) {
+            const float v = float(i) / 255.f;
+            t[size_t(i)] = v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+        }
+        return t;
+    }();
     const bool gradient = look.backdrop == RS_BACKDROP_GRADIENT;
     float top[3], bottom[3];
     for (int c = 0; c < 3; ++c) {
@@ -1082,6 +1092,26 @@ void backdrop(std::vector<uint8_t>& out, uint32_t w, uint32_t h, const rs_look_d
             const int inv = 255 - a;
             // Dither only a gradient: a solid colour stays exactly its encoding.
             const float dither = gradient ? u01(hash2(x * 0x9E3779B1u, y)) - 0.5f : 0.f;
+            // Tinted: only where something holds part of the backdrop back
+            // (a pixel nothing covers shows the backdrop as it is).
+            const float* tr = transmit && a > 0 ? transmit + (size_t(y) * w + x) * 3 : nullptr;
+            const float mean = tr ? (tr[0] + tr[1] + tr[2]) * (1.f / 3.f) : 0.f;
+            if (tr && mean > 1e-4f && std::isfinite(mean)) {
+                const float through = float(inv) / (255.f * mean);
+                for (int c = 0; c < 3; ++c) {
+                    const int bg = std::clamp(int(std::floor(row[c] + dither + 0.5f)), 0, 255);
+                    // Each channel is covered by what it does not let through:
+                    // the picture's own colour there, the backdrop in the rest,
+                    // in linear light. With a grey transmittance this is the
+                    // plain "over"; it never leaves the range of the two.
+                    const float share = std::clamp(tr[c] * through, 0.f, 1.f);
+                    const float own = decode[size_t(std::min(255, (p[c] * 255 + a / 2) / a))];
+                    const float mixed = own * (1.f - share) + decode[size_t(bg)] * share;
+                    p[c] = uint8_t(std::clamp(int(enc(mixed) * 255.f + 0.5f), 0, 255));
+                }
+                p[3] = 255;
+                continue;
+            }
             for (int c = 0; c < 3; ++c) {
                 const int bg = std::clamp(int(std::floor(row[c] + dither + 0.5f)), 0, 255);
                 p[c] = uint8_t(std::min(255, p[c] + (bg * inv + 127) / 255));
