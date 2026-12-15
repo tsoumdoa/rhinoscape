@@ -38,6 +38,10 @@ public class BackgroundPresetsTests
         Assert.Equal(["Drawing paper", "Cream", "Kraft", "Grey pastel", "Black"], BackgroundPresets.For(ViewMode.Sketch).Select(p => p.Name));
         Assert.Equal(["Classic blue", "Dark navy", "Black", "White sheet"], BackgroundPresets.For(ViewMode.Blueprint).Select(p => p.Name));
         Assert.Equal("Sky", BackgroundPresets.For(ViewMode.Photo)[0].Name);
+        Assert.Equal(["Studio white", "Soft grey", "Black", "Pale studio", "Mist"], BackgroundPresets.For(ViewMode.Resin).Select(p => p.Name));
+        // Only Resin draws its own background as a sheet behind the model.
+        foreach (var mode in ViewModes.All)
+            Assert.Equal(mode == ViewMode.Resin, BackgroundPresets.OwnBackdrop(mode) is not null);
         // X-ray glows: every ground it offers is dark.
         foreach (var p in BackgroundPresets.For(ViewMode.XRay).Skip(1))
             Assert.True(Luma(p.Background.Top) < 0.2 && Luma(p.Background.Bottom) < 0.2, p.Name);
@@ -78,6 +82,29 @@ public class BackgroundPresetsTests
         Assert.False(vm.ShowCustomColour);
         Assert.Contains("sheet", vm.BackgroundHint);
         Assert.Equal(Background.Solid(Srgb8.Parse("#B89068")), vm.CurrentStyle.Background);
+    }
+
+    [Fact]
+    public void Resin_starts_on_its_white_sheet_and_its_presets_change_only_the_look()
+    {
+        var (vm, host) = Create();
+        vm.SelectedMode = ViewMode.Resin;
+        Assert.Equal("Studio white", vm.SelectedBackgroundOption!.Name);
+        Assert.True(host.Options[^1].Flags.HasFlag(RenderFlags.Transparent));
+        Assert.Equal(RsBackdrop.Solid, host.Looks[^1].Backdrop);
+        Assert.Equal(BackgroundPresets.ResinSheet.ToLinear(), host.Looks[^1].BackdropColor);
+        host.Reset();
+        // The render is already over a transparent film: a preset is a look change only.
+        vm.SelectedBackgroundOption = Option(vm, "Black");
+        Assert.Empty(host.Options);
+        Assert.Equal(Srgb8.Parse("#0B0C0E").ToLinear(), host.Looks[^1].BackdropColor);
+        vm.SelectedBackgroundOption = Option(vm, "Pale studio");
+        Assert.Empty(host.Options);
+        Assert.Equal(RsBackdrop.Gradient, host.Looks[^1].Backdrop);
+        vm.SelectedBackgroundOption = Option(vm, "Studio white");
+        Assert.Empty(host.Options);
+        Assert.Equal(Background.Scene, vm.CurrentStyle.Background);
+        Assert.Equal(BackgroundPresets.ResinSheet.ToLinear(), host.Looks[^1].BackdropColor);
     }
 
     [Fact]

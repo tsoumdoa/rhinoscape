@@ -26,7 +26,7 @@ public class StructLayoutTests
         { typeof(rs_environment_desc), 96 },
         { typeof(rs_light_desc), 128 },
         { typeof(rs_look_desc), 96 },       // 0.6 line_weight@60; 0.7 outline@64, backdrop@68, 2 x 3f@72/84
-        { typeof(rs_render_settings), 68 }, // 0.4: 8 x 4; 0.7 surface@32, 3f@36, f@48, u@52, u@56, f@60, f@64
+        { typeof(rs_render_settings), 72 }, // 0.4: 8 x 4; 0.7 surface@32, 3f@36, f@48, u@52, u@56, f@60, f@64, f@68
         { typeof(rs_render_status), 520 },
         { typeof(rs_frame_info), 40 },       // 6 x 4 + u64@24 + double@32
     };
@@ -120,6 +120,7 @@ public class StructLayoutTests
         { typeof(rs_render_settings), "toon_light", 56 },
         { typeof(rs_render_settings), "edge_radius", 60 },
         { typeof(rs_render_settings), "color_amount", 64 },
+        { typeof(rs_render_settings), "resin_opacity", 68 },
         { typeof(rs_render_status), "message", 8 },
         { typeof(rs_frame_info), "converged", 20 },
         { typeof(rs_frame_info), "scene_revision", 24 },
@@ -145,7 +146,7 @@ public class StructLayoutTests
         Assert.Equal(128u, rs_camera_desc.Create().struct_size);
         Assert.Equal(96u, rs_environment_desc.Create().struct_size);
         Assert.Equal(96u, rs_look_desc.Create().struct_size);
-        Assert.Equal(68u, rs_render_settings.Create().struct_size);
+        Assert.Equal(72u, rs_render_settings.Create().struct_size);
         Assert.Equal(520u, rs_render_status.Create().struct_size);
         Assert.Equal(40u, rs_frame_info.Create().struct_size);
     }

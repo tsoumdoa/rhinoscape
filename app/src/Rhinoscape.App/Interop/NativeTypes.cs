@@ -29,7 +29,7 @@ public enum RsDeviceKind : int { Auto = 0, Cpu = 1, Hip = 2, HipRt = 3, Cuda = 4
 
 public enum RsDenoiserDevice : int { Auto = 0, Off = 1, Cpu = 2, Gpu = 3 }
 
-public enum RsMode : int { Photo = 0, Clay = 1, Line = 2, Muted = 4, Ao = 5, Toon = 6, Sketch = 7, Blueprint = 8, XRay = 9 }
+public enum RsMode : int { Photo = 0, Clay = 1, Line = 2, Muted = 4, Ao = 5, Toon = 6, Sketch = 7, Blueprint = 8, XRay = 9, Resin = 10 }
 
 /// <summary>API 0.7: rs_surface.</summary>
 public enum RsSurface : int { Material = 0, Clay = 1, Layer = 2 }
@@ -293,6 +293,7 @@ public unsafe struct rs_render_settings
     public uint toon_light;            // rs_toon_light
     public float edge_radius;
     public float color_amount;         // 0..1, 0 = full colour
+    public float resin_opacity;        // 0..1, 0 = the core's default
 
     public static unsafe rs_render_settings Create() => new() { struct_size = (uint)sizeof(rs_render_settings) };
 }

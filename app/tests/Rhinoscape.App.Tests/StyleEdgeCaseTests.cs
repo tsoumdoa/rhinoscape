@@ -18,12 +18,23 @@ public class StyleEdgeCaseTests
             Surface = SurfaceKind.Layer, ClayColor = Srgb8.Parse("#987654"), ColorAmount = 0.987, AoDistance = 19.987, AoStrength = 3.987,
             ToonBands = 5, KeyLight = KeyLight.Sun, InkOutlines = true, LineWeight = 3.987, SoftEdges = true,
             Background = Background.Gradient(Srgb8.Parse("#112233"), Srgb8.Parse("#445566")), Ground = false, AoOverlay = true,
+            ResinOpacity = 0.987, ResinColor = Srgb8.Parse("#876543"),
         };
-        string text = longest.ToStyleString();
-        Assert.Equal(13, text.Split('&').Length); // a new key must be added here, and still fit
-        Assert.Equal(longest, RenderStyle.FromStyleString(text));
-        int longestMode = ViewModes.All.Max(m => m.Id().Length);
-        Assert.True(longestMode + 1 + text.Length <= 128, $"{longestMode + 1 + text.Length} characters: {text}");
+        Assert.Equal(15, longest.ToStyleString().Split('&').Length); // a new key must be added here, and still fit
+        Assert.Equal(longest, RenderStyle.FromStyleString(longest.ToStyleString()));
+        // A view stores the style it was saved in: the resin opacity and colour only for Resin,
+        // the clay colour for every other mode.
+        foreach (var mode in ViewModes.All)
+        {
+            string text = longest.ToStyleString(mode);
+            Assert.Equal(mode == ViewMode.Resin ? 14 : 13, text.Split('&').Length);
+            Assert.Equal(mode == ViewMode.Resin, text.Contains("rc="));
+            Assert.Equal(mode != ViewMode.Resin, text.Contains("clay="));
+            int length = mode.Id().Length + 1 + text.Length;
+            // Resin's text (no clay, opacity and resin colour) is 119 characters, every other 112.
+            Assert.Equal(mode == ViewMode.Resin ? 119 : 112, text.Length);
+            Assert.True(length <= 128, $"{mode}: {length} characters: {text}");
+        }
     }
 
     [Fact]

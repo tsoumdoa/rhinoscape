@@ -18,6 +18,12 @@ takes a preset id of the chosen mode, such as `--mode sketch --background kraft`
 | Sketch | Drawing paper, Cream, Kraft, Grey pastel, Black |
 | Blueprint | Classic blue, Dark navy, Black, White sheet |
 | X-ray | Dark navy, Black, Charcoal, Deep teal, Midnight (gradient) |
+| Resin | Studio white, Soft grey, Black, Pale studio (gradient), Mist (gradient) |
+
+Resin's own background, Studio white, is a white sheet behind the model, not the sky.
+The sky still lights the scene. In Resin a colour or gradient takes the colour of the
+resin it is seen through: the render keeps what each colour channel lets through
+(`FrameBuffers::transmit`), which alpha alone does not hold.
 
 ## Sheets in Sketch and Blueprint
 

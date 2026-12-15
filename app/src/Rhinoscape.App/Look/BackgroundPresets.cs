@@ -15,8 +15,8 @@ public sealed record BackgroundPreset(string Name, Background Background, Swatch
 
 /// <summary>
 /// The background presets of each mode, the mode's own background first. In Photo, Muted, AO,
-/// Toon, Line and X-ray a colour or gradient is a backdrop behind the model (the lighting is
-/// unchanged). In Sketch and Blueprint it is the sheet the drawing is made on, and the core
+/// Toon, Line, X-ray and Resin a colour or gradient is a backdrop behind the model (the lighting
+/// is unchanged); Resin's own background is one too (<see cref="OwnBackdrop"/>). In Sketch and Blueprint it is the sheet the drawing is made on, and the core
 /// picks the medium to suit it (graphite or chalk, white or blue ink).
 /// </summary>
 public static class BackgroundPresets
@@ -94,7 +94,26 @@ public static class BackgroundPresets
             Colour("Deep teal", "#0A2328"),
             Gradient("Midnight", "#1A2338", "#07090F"),
         ],
+        // A resin model photographed in a studio: its own background is a white sheet
+        // (ResinSheet, a backdrop).
+        [ViewMode.Resin] =
+        [
+            Own("Studio white", "#FFFFFF"), // ResinSheet
+            Colour("Soft grey", "#D9DCDF"),
+            Colour("Black", "#0B0C0E"),
+            Gradient("Pale studio", "#FFFFFF", "#DCE1E6"),
+            Gradient("Mist", "#E3ECF2", "#FAFBFB"),
+        ],
     };
+
+    /// <summary>The sheet behind a resin model: Resin's own background.</summary>
+    public static Srgb8 ResinSheet => new(0xFF, 0xFF, 0xFF);
+
+    /// <summary>
+    /// A mode whose own background is a backdrop rather than the render's background: Resin's
+    /// studio sheet. Null for the other modes.
+    /// </summary>
+    public static Background? OwnBackdrop(ViewMode mode) => mode == ViewMode.Resin ? Background.Solid(ResinSheet) : null;
 
     /// <summary>The presets of a mode, its own background first.</summary>
     public static IReadOnlyList<BackgroundPreset> For(ViewMode mode) =>

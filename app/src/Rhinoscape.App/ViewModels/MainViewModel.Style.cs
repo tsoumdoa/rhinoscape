@@ -65,12 +65,15 @@ public partial class MainViewModel
     public IReadOnlyList<KeyLight> KeyLights { get; } = Enum.GetValues<KeyLight>();
     public IReadOnlyList<BackgroundKind> BackgroundKinds { get; } = Enum.GetValues<BackgroundKind>();
     public IReadOnlyList<SwatchItem> ClaySwatches { get; } = Swatches.Clay.Select(s => new SwatchItem(s)).ToArray();
+    public IReadOnlyList<SwatchItem> ResinSwatches { get; } = Swatches.Resin.Select(s => new SwatchItem(s)).ToArray();
     public IReadOnlyList<SwatchItem> SolidSwatches { get; } = Swatches.Solid.Select(s => new SwatchItem(s)).ToArray();
     public IReadOnlyList<SwatchItem> GradientSwatches { get; } = Swatches.Gradients.Select(s => new SwatchItem(s)).ToArray();
 
     [ObservableProperty] private SurfaceKind _surface;
     [ObservableProperty] private Srgb8 _clayColor = RenderStyle.Default.ClayColor;
+    [ObservableProperty] private Srgb8 _resinColor = RenderStyle.Default.ResinColor;
     [ObservableProperty] private double _colorAmount = RenderStyle.Default.ColorAmount;
+    [ObservableProperty] private double _resinOpacity = RenderStyle.Default.ResinOpacity;
     // AO distance: automatic (from the model's size) until the slider is moved.
     [ObservableProperty] private bool _aoDistanceAuto = RenderStyle.Default.AoDistanceIsAuto;
     [ObservableProperty] private double _aoDistance = 1;
@@ -110,11 +113,18 @@ public partial class MainViewModel
     public string AoStrengthText => AoStrength.ToString("0.00", CultureInfo.InvariantCulture) + "×";
     public string ToonBandsText => ((int)Math.Round(ToonBands)).ToString(CultureInfo.InvariantCulture);
     public string ColorAmountText => Math.Round(ColorAmount * 100).ToString(CultureInfo.InvariantCulture) + "%";
+    public string ResinOpacityText => Math.Round(ResinOpacity * 100).ToString(CultureInfo.InvariantCulture) + "%";
 
     public SwatchItem? SelectedClaySwatch
     {
         get => ClaySwatches.FirstOrDefault(s => s.Swatch.Top == ClayColor);
         set { if (value is not null) ClayColor = value.Swatch.Top; }
+    }
+    /// <summary>The resin chip of the resin colour, its own setting apart from the clay colour.</summary>
+    public SwatchItem? SelectedResinSwatch
+    {
+        get => ResinSwatches.FirstOrDefault(s => s.Swatch.Top == ResinColor);
+        set { if (value is not null) ResinColor = value.Swatch.Top; }
     }
     public SwatchItem? SelectedSolidSwatch
     {
@@ -168,15 +178,18 @@ public partial class MainViewModel
     public bool ShowSurface => SelectedMode.UsesSurface();
     /// <summary>AO and Toon with material or layer: the Colour slider (how strongly that colour shows over the clay).</summary>
     public bool ShowColorAmount => RenderStyle.UsesColorAmount(SelectedMode, Surface);
-    /// <summary>The clay chips: for the clay surface, and for the base a faded colour is laid over.</summary>
-    public bool ShowClayColours => ShowSurface && (Surface == SurfaceKind.Clay || CurrentStyle.FadesColour(SelectedMode));
+    /// <summary>The clay chips: for the clay surface, and for the base a faded colour is laid over (not in Resin).</summary>
+    public bool ShowClayColours => ShowSurface && !IsResin && (Surface == SurfaceKind.Clay || CurrentStyle.FadesColour(SelectedMode));
+    /// <summary>Resin: the opacity slider, and resin tints for the clay surface.</summary>
+    public bool IsResin => SelectedMode == ViewMode.Resin;
+    public bool ShowResinColours => IsResin && Surface == SurfaceKind.Clay;
     public bool IsAo => SelectedMode == ViewMode.Ao;
     public bool ShowToonBands => SelectedMode == ViewMode.Toon;
     public bool ShowStyleGround => SelectedMode.UsesStyleGround();
     public bool ShowKeyLight => SelectedMode.UsesKeyLight();
     public bool ShowInkSwitch => SelectedMode.OffersInk();
     public bool ShowLineWeight => CurrentStyle.DrawsOutlines(SelectedMode);
-    public bool ShowSoftEdges => SelectedMode == ViewMode.Photo;
+    public bool ShowSoftEdges => SelectedMode.OffersSoftEdges();
     public bool ShowShadows => SelectedMode.UsesShadows();
     public bool ShowStyleSection => ShowSurface || IsAo || ShowToonBands || ShowKeyLight || ShowInkSwitch || ShowLineWeight;
     /// <summary>The style section is named after the mode; Photo and Muted call it Style.</summary>
@@ -197,7 +210,9 @@ public partial class MainViewModel
     {
         Surface = Surface,
         ClayColor = ClayColor,
+        ResinColor = ResinColor,
         ColorAmount = ColorAmount,
+        ResinOpacity = ResinOpacity,
         AoDistance = AoDistanceAuto ? 0 : AoDistance,
         AoStrength = AoStrength,
         ToonBands = (int)Math.Round(ToonBands),
@@ -224,7 +239,9 @@ public partial class MainViewModel
         {
             Surface = style.Surface;
             ClayColor = style.ClayColor;
+            ResinColor = style.ResinColor;
             ColorAmount = Math.Clamp(style.ColorAmount, RenderStyle.MinColorAmount, RenderStyle.MaxColorAmount);
+            ResinOpacity = Math.Clamp(style.ResinOpacity, RenderStyle.MinResinOpacity, RenderStyle.MaxResinOpacity);
             AoDistanceAuto = style.AoDistanceIsAuto;
             // The stored range is wider than the slider's: a view saved with 12 m keeps 12 m.
             if (!style.AoDistanceIsAuto) AoDistance = Math.Clamp(style.AoDistance, RenderStyle.MinAoDistance, RenderStyle.MaxAoDistance);
@@ -261,7 +278,7 @@ public partial class MainViewModel
         nameof(ShowSurface), nameof(ShowClayColours), nameof(ShowColorAmount), nameof(IsAo), nameof(ShowToonBands), nameof(ShowKeyLight),
         nameof(ShowInkSwitch), nameof(ShowLineWeight), nameof(ShowSoftEdges), nameof(ShowShadows), nameof(ShowStyleSection),
         nameof(StyleHeading), nameof(ShowTime), nameof(SelectedPinnedMode), nameof(IsMoreMode), nameof(MoreLabel),
-        nameof(ModeDescription), nameof(ShowStyleGround),
+        nameof(ModeDescription), nameof(ShowStyleGround), nameof(IsResin), nameof(ShowResinColours),
     ];
 
     /// <summary>A new scene can change the automatic AO distance.</summary>
@@ -284,7 +301,13 @@ public partial class MainViewModel
     partial void OnSurfaceChanged(SurfaceKind value)
     {
         OnPropertyChanged(nameof(ShowClayColours));
+        OnPropertyChanged(nameof(ShowResinColours));
         OnPropertyChanged(nameof(ShowColorAmount));
+        PushStyle();
+    }
+    partial void OnResinOpacityChanged(double value)
+    {
+        OnPropertyChanged(nameof(ResinOpacityText));
         PushStyle();
     }
     partial void OnColorAmountChanged(double value)
@@ -296,6 +319,11 @@ public partial class MainViewModel
     partial void OnClayColorChanged(Srgb8 value)
     {
         OnPropertyChanged(nameof(SelectedClaySwatch));
+        PushStyle();
+    }
+    partial void OnResinColorChanged(Srgb8 value)
+    {
+        OnPropertyChanged(nameof(SelectedResinSwatch));
         PushStyle();
     }
     partial void OnAoDistanceChanged(double value)

@@ -444,6 +444,78 @@ TEST_CASE("reference modes: AO, toon and x-ray approximate the Cycles modes") {
         MESSAGE("x-ray change " << xray << " photo change " << photo);
         CHECK(xray > 0.003);
         CHECK(xray > 5 * photo);
+
+        // Resin: less opacity shows more of what is behind; glass shows more
+        // than an opaque material; at 1 an opaque material hides it.
+        // The box alone over a transparent film: its alpha is what it holds back.
+        REQUIRE(rs_instance_remove(s, 1) == RS_OK); // the ground
+        REQUIRE(rs_scene_commit(s, 2) == RS_OK);
+        rset = settings(kW, kH, RS_MODE_RESIN, 32);
+        rset.flags = RS_RENDER_TRANSPARENT;
+        auto held_back = [&](float opacity) {
+            rset.resin_opacity = opacity;
+            const RefFrame f = ref_render(s, w, 2, rset);
+            double a = 0;
+            int n = 0;
+            for (size_t i = 0; i < f.id.size(); ++i)
+                if (f.id[i] == 2.0f) a += f.color[i * 4 + 3], ++n;
+            REQUIRE(n > 100);
+            return a / n;
+        };
+        const double r02 = held_back(0.2f), r06 = held_back(0.6f), r1 = held_back(1.0f);
+        {
+            // A white backdrop behind the red box at 0.3 shows through it red:
+            // it adds to the box's own colour, where an alpha-only composite
+            // would add the same grey to every channel.
+            held_back(0.3f);
+            auto mean_display = [&](rs_backdrop backdrop) {
+                rs_look_desc look = rs::default_look();
+                look.backdrop = backdrop;
+                for (int c = 0; c < 3; ++c) look.backdrop_color[c] = 1.f;
+                REQUIRE(rs_look_set(s, &look) == RS_OK);
+                std::vector<uint8_t> px(size_t(kW) * kH * 4);
+                std::vector<float> id(size_t(kW) * kH);
+                uint32_t ch = 0;
+                rs_frame_info fi{};
+                fi.struct_size = sizeof fi;
+                REQUIRE(rs_frame_read_display(s, px.data(), kW * 4, &fi) == RS_OK);
+                REQUIRE(rs_frame_read_pass(s, RS_PASS_OBJECT_ID, id.data(), kW * 4, &ch) == RS_OK);
+                std::array<double, 4> m{};
+                int n = 0;
+                for (size_t i = 0; i < id.size(); ++i)
+                    if (id[i] == 2.0f) {
+                        for (size_t c = 0; c < 4; ++c) m[c] += px[i * 4 + c];
+                        ++n;
+                    }
+                REQUIRE(n > 100);
+                for (double& v : m) v /= n;
+                return m;
+            };
+            const auto bare = mean_display(RS_BACKDROP_NONE), sheet = mean_display(RS_BACKDROP_SOLID);
+            rs_look_desc plain = rs::default_look();
+            REQUIRE(rs_look_set(s, &plain) == RS_OK);
+            MESSAGE("red resin on white: " << sheet[0] << "," << sheet[1] << "," << sheet[2] << "; alone " << bare[0] << ","
+                                           << bare[1] << "," << bare[2] << " alpha " << bare[3]);
+            CHECK(sheet[3] > 254.9);
+            CHECK(bare[3] < 235);
+            CHECK(sheet[0] > sheet[2] + 30);
+            CHECK(sheet[0] - sheet[2] > bare[0] - bare[2] + 15);
+        }
+        auto glass = material(0.7f, 0.3f, 0.2f, 0.05f, 0, 1.0f);
+        rs_material_set(s, 1, &glass);
+        REQUIRE(rs_scene_commit(s, 2) == RS_OK);
+        const double g06 = held_back(0.6f), g1 = held_back(1.0f);
+        auto red = material(0.7f, 0.3f, 0.2f);
+        rs_material_set(s, 1, &red);
+        auto g = instance(1, 0, 0, 0, 0, 1, 1);
+        rs_instance_set(s, 1, &g);
+        REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+        MESSAGE("resin holds back 0.2 " << r02 << " 0.6 " << r06 << " 1 " << r1 << "; glass 0.6 " << g06 << " 1 " << g1);
+        CHECK(r02 < r06 - 0.05);
+        CHECK(r06 < r1 - 0.05);
+        CHECK(r1 > 0.95); // solid at 1, but for the coat reflecting the empty film
+        CHECK(g06 < r06 - 0.1);
+        CHECK(g1 < 0.8); // glass still lets the view through at 1
     }
     SUBCASE("glass stays see-through under every surface in AO and toon") {
         MeshData pane;
