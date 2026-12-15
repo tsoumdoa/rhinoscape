@@ -1166,6 +1166,37 @@ TEST_CASE("cycles modes: every mode and surface gives a distinct picture and swi
     rs_session_destroy(s);
 }
 
+TEST_CASE("cycles modes: Photo renders the same after a clay or layer surface and back") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const uint32_t W = 64, H = 48;
+    auto photo = [&](rs_surface surface) {
+        auto rset = settings(W, H, RS_MODE_PHOTO, 8);
+        rset.surface = surface;
+        return render_with(s, w, 1, rset);
+    };
+    auto mean = [](const Frame& f) {
+        double d = 0;
+        for (size_t i = 0; i < f.color.size(); i += 4)
+            for (int k = 0; k < 3; ++k) d += f.color[i + k];
+        return d / double(f.color.size() / 4 * 3);
+    };
+    const double first = mean(photo(RS_SURFACE_MATERIAL));
+    REQUIRE(first > 0.01);
+    for (rs_surface other : {RS_SURFACE_CLAY, RS_SURFACE_LAYER}) {
+        CAPTURE(other);
+        photo(other);
+        const double back = mean(photo(RS_SURFACE_MATERIAL));
+        MESSAGE("photo material " << first << ", after surface " << int(other) << " and back " << back);
+        CHECK(back == doctest::Approx(first).epsilon(0.05));
+    }
+    rs_session_destroy(s);
+}
+
 TEST_CASE("cycles modes: colour amount lays the material or layer colour over the clay colour") {
     rs_session* s = cycles_session();
     REQUIRE(s);

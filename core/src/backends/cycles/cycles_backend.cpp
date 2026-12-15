@@ -1791,6 +1791,10 @@ ccl::Mesh* CyclesBackend::build_mesh(const Mesh& src, ccl::Shader* shader) {
 
 void CyclesBackend::fill_mesh(ccl::Mesh* m, const Mesh& src, ccl::Shader* shader) {
     const size_t nv = src.positions.size() / 3, nt = src.indices.size() / 3;
+    // Cycles skips compiling a shader nothing uses. One that lost its last mesh
+    // (a material while a clay or layer surface overrode it) must be compiled
+    // again before a mesh uses it, or its surfaces render black.
+    shader->tag_used(session_->scene.get());
     ccl::array<ccl::Node*> used;
     used.push_back_slow(shader);
     m->set_used_shaders(used);
