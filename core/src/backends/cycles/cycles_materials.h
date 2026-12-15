@@ -55,7 +55,7 @@ enum class ModeShading {
     Ao,            // unlit: surface colour x occlusion^strength
     Toon,          // cel bands from the key light (the scene's sun lamp) with cast shadows
     Xray,          // see-through shells whose grazing edges glow
-    Resin,         // lit: tinted see-through resin over a glossy plastic body, by opacity
+    Resin,         // lit: tinted, frosted see-through resin over a matte plastic body, by opacity
 };
 
 enum class VariantKind : uint32_t {

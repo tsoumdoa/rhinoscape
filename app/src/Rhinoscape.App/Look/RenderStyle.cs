@@ -194,7 +194,7 @@ public sealed record RenderStyle
     public bool FadesColour(ViewMode mode) =>
         UsesColorAmount(mode, Surface) && Math.Clamp(ColorAmount, MinColorAmount, MaxColorAmount) < MaxColorAmount;
     /// <summary>
-    /// Resin: how solid the resin is, from clear jelly (low) to solid glossy plastic (1). A
+    /// Resin: how solid the resin is, from clear jelly (low) to solid matte plastic (1). A
     /// material's transmission makes it clearer still, so glass stays see-through.
     /// </summary>
     public double ResinOpacity { get; init; } = DefaultResinOpacity;

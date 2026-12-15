@@ -265,6 +265,11 @@ constexpr float kResinEdge = 0.85f, kResinEdgePower = 3.0f;
 inline float resin_edge_opacity(float opacity, float facing) {
     return opacity + (1.0f - opacity) * kResinEdge * std::pow(std::clamp(facing, 0.0f, 1.0f), kResinEdgePower);
 }
+// Frost: a camera ray that passes a resin surface goes on in its direction plus
+// an offset of up to kResinHaze per axis (the sum of two uniform numbers, so a
+// tent), then normalised. What lies behind blurs more the further back it is.
+// Light rays pass straight through.
+constexpr float kResinHaze = 0.2f;
 // What one see-through surface lets pass, as a pigment would: the colour's hue
 // at full brightness (the colour over its largest channel) raised to
 // resin_tint_power, darkened by kResinTintBase + kResinTintDark x (1 - value).

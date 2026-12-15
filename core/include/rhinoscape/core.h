@@ -110,7 +110,7 @@ typedef enum rs_mode {
     RS_MODE_SKETCH = 7,    /* pencil on paper: hatching from tone, hand-drawn outlines */
     RS_MODE_BLUEPRINT = 8, /* white linework on blueprint blue with a faint grid */
     RS_MODE_XRAY = 9,      /* see-through shells whose edges glow, on a dark ground */
-    RS_MODE_RESIN = 10     /* lit like RS_MODE_PHOTO, every object cast in tinted, glossy,
+    RS_MODE_RESIN = 10     /* lit like RS_MODE_PHOTO, every object cast in tinted, frosted,
                             * translucent resin; resin_opacity applies. Objects cast no
                             * shadows, and RS_RENDER_GROUND, RS_RENDER_NO_SHADOWS and
                             * RS_RENDER_NO_PORTALS do nothing */
@@ -432,7 +432,7 @@ typedef struct rs_render_settings {
                                    * like a layer's opacity in display values; 1 = full colour,
                                    * small values approach the clay model; 0 = default 1 [0] */
     float resin_opacity;          /* RS_MODE_RESIN: 0..1, how solid the resin is; low values
-                                   * are clear jelly, 1 is solid glossy plastic. A material's
+                                   * are clear jelly, 1 is solid matte plastic. A material's
                                    * transmission lowers it further, so glass stays clearer;
                                    * 0 = default 0.5 [0] */
 } rs_render_settings;

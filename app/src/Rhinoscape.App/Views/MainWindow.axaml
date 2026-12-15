@@ -326,7 +326,7 @@
                     <views:SliderField Label="Opacity" ValueText="{Binding ResinOpacityText}" IsVisible="{Binding IsResin}"
                                        Minimum="0.05" Maximum="1" SmallChange="0.05" LargeChange="0.1" TickFrequency="0.05" IsSnapToTickEnabled="True"
                                        Value="{Binding ResinOpacity}" AutomationProperties.Name="Resin opacity"
-                                       ToolTip.Tip="How solid the resin is: clear jelly at the low end, solid glossy plastic at 100%. Glass stays clearer." />
+                                       ToolTip.Tip="How solid the resin is: clear jelly at the low end, solid matte plastic at 100%. Glass stays clearer." />
                     <Grid ColumnDefinitions="58,*" IsVisible="{Binding ShowResinColours}">
                       <TextBlock Text="Resin" VerticalAlignment="Center" />
                       <ListBox Grid.Column="1" Classes="chips" AutomationProperties.Name="Resin colour"

@@ -2493,11 +2493,12 @@ void CyclesBackend::sync(const SceneSnapshot& scene, const RenderSettings& st, b
     sync_passes(desired_pass_mask(st) | overlay_pass_mask(st) | transmit_pass_mask(st));
     // Cycles writes depth, normal and object id at the first surface at least
     // half opaque. X-ray shells are nearly clear but are what the outlines and
-    // depth must follow. So are the outer resin shells, whose clear coat alone
-    // holds back 4% (cut-outs, fully clear, still pass them on). Elsewhere glass
-    // and cut-outs pass them on (default).
+    // depth must follow. So are the outer resin shells: the clearest one (white
+    // glass at the lowest opacity) still holds back 0.5% (cut-outs, fully
+    // clear, still pass them on). Elsewhere glass and cut-outs pass them on
+    // (default).
     session_->scene->film->set_pass_alpha_threshold(mode == ModeClass::Xray    ? 0.0f
-                                                    : mode == ModeClass::Resin ? 0.02f
+                                                    : mode == ModeClass::Resin ? 0.004f
                                                                                : 0.5f);
     sync_integrator(mode, st);
     synced_mode_ = mode;

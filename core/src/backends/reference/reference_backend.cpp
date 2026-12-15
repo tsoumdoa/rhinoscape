@@ -707,8 +707,8 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
                 break;
             }
             if (resin) {
-                // Cut-outs pass straight through; otherwise the clear coat, the
-                // tinted see-through part or the plastic body, by the same
+                // Cut-outs pass straight through; otherwise the tinted
+                // see-through part or the matte plastic body, by the same
                 // opacity as the Cycles graph (backend.h). The body's
                 // translucency is left out.
                 const Ray through{p - ng * eps, ray.d, 0.0f, kInf};
@@ -717,22 +717,20 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
                     continue;
                 }
                 const float facing = 1.0f - std::fabs(dot(ns, ray.d));
-                constexpr float kCoatF0 = 0.04f; // IOR 1.5, as the Cycles coat
-                if (rng.uniform() < kCoatF0 + (1.0f - kCoatF0) * std::pow(facing, 5.0f)) {
-                    const Vec3 refl = ray.d - ns * (2.0f * dot(ray.d, ns));
-                    const Vec3 dir = normalize(refl + random_unit(rng) * 0.0036f); // roughness 0.06
-                    if (dot(dir, ng) <= 0) break;
-                    ray = {p_out, dir, 0.0f, kInf};
-                    last_specular = true;
-                    camera_ray = false;
-                    continue;
-                }
                 const float transmission = ir.ghost || ir.glazing ? 1.0f : m.transmission;
                 const float opacity =
                     resin_edge_opacity(resin_layer_opacity(resin_opacity(resin_global, transmission)), facing);
                 if (rng.uniform() >= opacity) {
                     T *= v3(resin_tint({albedo.x, albedo.y, albedo.z}, resin_pigment(resin_global, transmission)));
                     ray = through;
+                    if (camera_ray) {
+                        // Frost (kResinHaze): scattered about the view direction,
+                        // unless that would turn the ray back out of the surface.
+                        auto tent = [&] { return (rng.uniform() + rng.uniform() - 1.0f) * kResinHaze; };
+                        const float hx = tent(), hy = tent(), hz = tent();
+                        const Vec3 onward = normalize(ray.d + Vec3{hx, hy, hz});
+                        if (dot(onward, ng) < 0) ray.d = onward;
+                    }
                     continue;
                 }
             }

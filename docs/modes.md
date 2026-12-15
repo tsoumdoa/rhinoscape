@@ -14,7 +14,7 @@ mode keeps its own controls in the **Look** panel, and its own background (see
 | Sketch | Pencil hatching and loose lines on paper | Key light, Line weight |
 | Blueprint | White linework on blueprint blue | Line weight |
 | X-ray | See-through shells with glowing edges | Surface |
-| Resin | The model cast in glossy, tinted, translucent resin, in Photo's light | Lighting preset or panorama, Surface, Opacity, Soft edges, Ink outlines |
+| Resin | The model cast in frosted, tinted, translucent resin, in Photo's light | Lighting preset or panorama, Surface, Opacity, Soft edges, Ink outlines |
 
 Photo, Muted and Resin meter the exposure automatically. The other modes are display-ready
 pictures in plain sRGB, and **Exposure** is a brightness offset.
@@ -61,15 +61,18 @@ glowing edges.
 
 ## Resin
 
-Resin shows the model as if cast in coloured resin or acrylic, like a resin massing
-model. It is lit like Photo, with the same lighting presets, panoramas and exposure.
+Resin shows the model as if cast in coloured, frosted resin or acrylic, like a resin
+massing model. It is lit like Photo, with the same lighting presets, panoramas and
+exposure.
 
 - **Opacity** (5% to 100%, default 50%) sets how solid the resin is: clear jelly at the
-  low end, solid glossy plastic at 100%.
+  low end, solid matte plastic at 100%.
 - The colour works like a pigment. Each surface tints what is seen through it, so the
   colour deepens and darkens where parts stack, and edges seen at a glancing angle look
-  denser. A clear, glossy coat lies over everything, so highlights show on the clear
-  parts too.
+  denser.
+- The finish is matte and frosted. Surfaces have no gloss and no reflections, and what
+  is seen through the resin is hazy: the further behind a surface something lies, the
+  more it blurs.
 - **Surface**: Material tints each object by its material colour or texture, Layer by its
   layer colour, and Clay casts the whole model in one resin colour: Aqua (the default),
   Milky white, Amber, Rose, Mint or Violet. The resin colour is its own setting, apart
@@ -83,7 +86,7 @@ model. It is lit like Photo, with the same lighting presets, panoramas and expos
 - The default background is a plain white sheet behind the model. The other presets are
   soft grey, black and two pale gradients. A background colour or gradient takes the
   colour of the resin it is seen through, like an object behind it.
-- The picture has a little more colour than Photo's, and no haze or vignette.
+- The picture has a little more colour than Photo's, and no aerial haze or vignette.
 
 ## Sketch and Blueprint
 
@@ -121,13 +124,18 @@ Rhinoscape.App.exe --scene house.rsscene --mode toon --surface clay --background
 
 - The reference backend (no Cycles) approximates AO, Toon, X-ray and Resin. Use the
   Cycles backend for final pictures.
-- Resin shows what lies behind each surface but does not bend it: there is no
-  refraction and no thickness to the resin. A detailed model has many stacked surfaces,
-  so it looks denser than a simple massing model at the same opacity.
-- Resin takes about two to two and a half times Photo's render time for the same
-  number of samples, because every ray passes through many surfaces. On the test house
-  at 256 samples and 1280 x 720, the aerial view took 15 s against 6 s and the interior
-  39 s against 21 s.
+- Resin blurs what lies behind each surface but does not bend it like a lens: there is
+  no refraction and no thickness to the resin. A detailed model has many stacked
+  surfaces, so it looks denser than a simple massing model at the same opacity.
+- The frosted haze settles more slowly than the rest of the picture. At the default 256
+  samples a fine grain remains where a bright background shows through several resin
+  surfaces. More samples clear it.
+- Seen through a resin surface, objects beyond the camera's far clipping distance are
+  not cut off.
+- Resin takes about two to three times Photo's render time for the same number of
+  samples, because every ray passes through many surfaces. On the test house at 256
+  samples and 1280 x 720, the aerial view took 18 s against 6 s and the interior 48 s
+  against 21 s.
 - Ink outlines over Resin follow the outer surfaces only.
 - A Resin picture saved with a transparent background holds a plain alpha. Placed over
   another background elsewhere, that background shows through the resin without its

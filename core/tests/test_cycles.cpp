@@ -1325,8 +1325,7 @@ TEST_CASE("cycles modes: resin lets the view through by its opacity, clearer for
         }
         last_wall = wall, last_glass = glass;
     }
-    // On the sky background: the white box shows through the wall, green, and
-    // is hidden at opacity 1.
+    // On the sky background: the white box seen through the wall is green.
     auto rset = settings(W, H, RS_MODE_RESIN, 16);
     rset.resin_opacity = 0.3f;
     Frame f = render_with(s, w, 1, rset);
@@ -1335,17 +1334,51 @@ TEST_CASE("cycles modes: resin lets the view through by its opacity, clearer for
                                                 << "," << sky[1] << "," << sky[2]);
     CHECK(box[1] > 1.2 * box[0]);
     CHECK(box[1] > 1.2 * box[2]);
-    auto dist = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
-        return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
-    };
     rset.resin_opacity = 1.0f;
     f = render_with(s, w, 1, rset);
     const auto solid_box = mean_rgb(f, W, wall_box), solid_sky = mean_rgb(f, W, wall_sky);
     MESSAGE("resin 1: wall over the box " << lum(solid_box) << ", over the sky " << lum(solid_sky));
+    // The solid wall looks the same over the box and over the sky. (How much
+    // of the box shows at lower opacity is measured through alpha, above and in
+    // the frosted case below: a white box and the sky are too alike in colour.)
     CHECK(lum(solid_box) == doctest::Approx(lum(solid_sky)).epsilon(0.1));
-    // What lies behind changes the wall at 0.3, hardly at all at 1.
-    CHECK(dist(box, sky) > 0.04);
-    CHECK(dist(box, sky) > 3 * dist(solid_box, solid_sky));
+    rs_session_destroy(s);
+}
+
+TEST_CASE("cycles modes: resin is frosted, so an edge seen through it is soft") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    const auto cam = resin_wall_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const uint32_t W = 160, H = 120;
+    // The top front edge of the box, a metre behind the wall. Over a transparent
+    // film the rows below it hold back more (wall and box) than the rows above
+    // (wall only).
+    const auto left = project(cam, W, H, {-2.1, -1.0, 2.0}), right = project(cam, W, H, {-0.9, -1.0, 2.0});
+    REQUIRE(left.second == right.second);
+    REQUIRE(right.first - left.first >= 20);
+    auto row_alpha = [&](const Frame& f, int dy) {
+        double a = 0;
+        for (int x = left.first; x <= right.first; ++x) a += f.color[(size_t(left.second + dy) * W + size_t(x)) * 4 + 3];
+        return a / (right.first - left.first + 1);
+    };
+    auto rset = settings(W, H, RS_MODE_RESIN, 128);
+    rset.flags = RS_RENDER_TRANSPARENT;
+    rset.resin_opacity = 0.3f;
+    const Frame f = render_with(s, w, 1, rset);
+    // Image rows grow downwards: +dy is below the edge, over the box. The haze
+    // (kResinHaze through both faces of the wall) reaches about 9 rows.
+    const double above = (row_alpha(f, -13) + row_alpha(f, -12)) / 2, below = row_alpha(f, 3);
+    const double step = below - above, centre = row_alpha(f, 1) - row_alpha(f, -1);
+    const double tail = (row_alpha(f, -4) + row_alpha(f, -3)) / 2 - above;
+    MESSAGE("resin 0.3: the box edge through the wall steps " << step << ", " << centre << " of it in the 2 rows at the edge and "
+                                                             << tail << " more than 3 rows above it");
+    CHECK(step > 0.08);
+    // A sharp edge would make nearly the whole step at the edge and none above it.
+    CHECK(centre < 0.6 * step);
+    CHECK(tail > 0.1 * step);
     rs_session_destroy(s);
 }
 

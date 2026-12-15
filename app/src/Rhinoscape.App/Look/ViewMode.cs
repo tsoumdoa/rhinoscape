@@ -33,7 +33,7 @@ public static class ViewModes
         ViewMode.Sketch => "Pencil hatching and loose lines on paper.",
         ViewMode.Blueprint => "White linework on blueprint blue.",
         ViewMode.XRay => "See-through shells with glowing edges.",
-        ViewMode.Resin => "A model cast in glossy, translucent resin.",
+        ViewMode.Resin => "A model cast in frosted, translucent resin.",
         _ => "",
     };
 

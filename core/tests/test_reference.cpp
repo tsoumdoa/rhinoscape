@@ -513,7 +513,7 @@ TEST_CASE("reference modes: AO, toon and x-ray approximate the Cycles modes") {
         MESSAGE("resin holds back 0.2 " << r02 << " 0.6 " << r06 << " 1 " << r1 << "; glass 0.6 " << g06 << " 1 " << g1);
         CHECK(r02 < r06 - 0.05);
         CHECK(r06 < r1 - 0.05);
-        CHECK(r1 > 0.95); // solid at 1, but for the coat reflecting the empty film
+        CHECK(r1 > 0.95); // solid at 1
         CHECK(g06 < r06 - 0.1);
         CHECK(g1 < 0.8); // glass still lets the view through at 1
     }
