@@ -1236,6 +1236,10 @@ ModeGraphParams CyclesBackend::mode_params(ModeClass mode, const RenderSettings&
     // changes do not rebuild them.
     if (p.shading != ModeShading::Ao) p.ao_distance = 1, p.ao_strength = 1, p.ground_cutout = false;
     if (p.shading != ModeShading::Toon) p.bands = 3;
+    // The material or layer colour laid over the clay colour (AO, Toon).
+    const bool fades = (p.shading == ModeShading::Ao || p.shading == ModeShading::Toon) &&
+                       (p.surface == RS_SURFACE_MATERIAL || p.surface == RS_SURFACE_LAYER);
+    p.color_amount = fades ? std::clamp(st.color_amount, 0.0f, 1.0f) : 1.0f;
     return p;
 }
 

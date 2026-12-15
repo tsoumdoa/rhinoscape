@@ -492,10 +492,20 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
         ground_r = ground::half_size(b.hi.x - b.lo.x, b.hi.y - b.lo.y, b.hi.z - b.lo.z);
     }
     // The colour a surface takes in the override and stylised modes.
+    // AO and Toon lay the material or layer colour over the clay colour at
+    // color_amount (fade_over_clay, backend.h); ghosts keep their glass colour.
+    const float color_amount = (ao_mode || toon) && (st.surface == RS_SURFACE_MATERIAL || st.surface == RS_SURFACE_LAYER)
+                                   ? std::clamp(st.color_amount, 0.0f, 1.0f)
+                                   : 1.0f;
+    auto faded = [&](Vec3 c) {
+        if (color_amount >= 1.0f) return c;
+        return Vec3{fade_over_clay(clay.x, c.x, color_amount), fade_over_clay(clay.y, c.y, color_amount),
+                    fade_over_clay(clay.z, c.z, color_amount)};
+    };
     auto surface_colour = [&](const InstRec& ir, const MatRec& m) {
         if (st.surface == RS_SURFACE_CLAY) return clay;
-        if (st.surface == RS_SURFACE_LAYER) return ir.layer_color;
-        return ir.ghost ? Vec3{.68f, .84f, .94f} : m.base;
+        if (st.surface == RS_SURFACE_LAYER) return faded(ir.layer_color);
+        return ir.ghost ? Vec3{.68f, .84f, .94f} : faded(m.base);
     };
 
     FrameBuffers fb;

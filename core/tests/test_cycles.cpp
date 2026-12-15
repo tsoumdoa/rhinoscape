@@ -1166,6 +1166,59 @@ TEST_CASE("cycles modes: every mode and surface gives a distinct picture and swi
     rs_session_destroy(s);
 }
 
+TEST_CASE("cycles modes: colour amount lays the material or layer colour over the clay colour") {
+    rs_session* s = cycles_session();
+    REQUIRE(s);
+    FrameWaiter w;
+    w.attach(s);
+    box_scene(s);
+    REQUIRE(rs_scene_commit(s, 1) == RS_OK);
+    const uint32_t W = 160, H = 120;
+    // The box (material 1, layer 1; the ground slab has the default material).
+    const auto open = project(kBoxCamera, W, H, {0.3, -1.0, 1.2}); // the box face, mid height: unoccluded
+    // Material: a constant colour (folded in C++); layer: the object info
+    // colour (gamma nodes in the graph). Both use the same formula.
+    for (rs_surface surface : {RS_SURFACE_MATERIAL, RS_SURFACE_LAYER}) {
+        CAPTURE(int(surface));
+        auto rset = settings(W, H, RS_MODE_AO, 16);
+        rset.surface = surface;
+        const auto full = mean_rgb(render_with(s, w, 1, rset), W, open);
+        rset.color_amount = 1;
+        const auto one = mean_rgb(render_with(s, w, 1, rset), W, open);
+        rset.color_amount = 0.5f;
+        const auto half = mean_rgb(render_with(s, w, 1, rset), W, open);
+        rset.surface = RS_SURFACE_CLAY;
+        rset.color_amount = 0;
+        const auto clay = mean_rgb(render_with(s, w, 1, rset), W, open);
+        MESSAGE("full " << full[0] << "," << full[1] << "," << full[2] << " half " << half[0] << "," << half[1] << ","
+                        << half[2] << " clay " << clay[0] << "," << clay[1] << "," << clay[2]);
+        for (int k = 0; k < 3; ++k) {
+            CAPTURE(k);
+            CHECK(one[k] == doctest::Approx(full[k]).epsilon(0.01)); // 1 is the full colour, as before
+            // The occlusion scales clay and colour alike, and the display-value
+            // blend is homogeneous, so the fade of the two renders is the expectation.
+            CHECK(half[k] == doctest::Approx(rs::fade_over_clay(float(clay[k]), float(full[k]), 0.5f)).epsilon(0.04));
+            if (std::fabs(clay[k] - full[k]) > 0.2) {
+                CHECK(half[k] > std::min(full[k], clay[k]) + 0.05);
+                CHECK(half[k] < std::max(full[k], clay[k]) - 0.05);
+            }
+        }
+    }
+    // A change of the amount alone rebuilds the shaders; Photo ignores it.
+    auto rset = settings(W, H, RS_MODE_TOON, 8);
+    rset.color_amount = 0.3f;
+    const auto toon_faded = mean_rgb(render_with(s, w, 1, rset), W, open);
+    rset.color_amount = 1;
+    const auto toon_full = mean_rgb(render_with(s, w, 1, rset), W, open);
+    CHECK(toon_faded[1] > toon_full[1] + 0.1); // the red material's green rises towards the clay
+    rset = settings(W, H, RS_MODE_PHOTO, 4);
+    const auto photo = mean_rgb(render_with(s, w, 1, rset), W, open);
+    rset.color_amount = 0.3f;
+    const auto photo_faded = mean_rgb(render_with(s, w, 1, rset), W, open);
+    for (int k = 0; k < 3; ++k) CHECK(photo_faded[k] == doctest::Approx(photo[k]).epsilon(0.02));
+    rs_session_destroy(s);
+}
+
 // ---- RS_RENDER_AO_OVERLAY ----
 
 TEST_CASE("cycles: the AO overlay reaches preview renders and leaves the render itself unchanged") {

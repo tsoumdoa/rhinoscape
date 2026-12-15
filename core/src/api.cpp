@@ -654,7 +654,8 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
                     whole_fields(d->struct_size, sizeof(rs_render_settings),
                                  {offsetof(rs_render_settings, surface), offsetof(rs_render_settings, clay_color),
                                   offsetof(rs_render_settings, ao_strength), offsetof(rs_render_settings, toon_bands),
-                                  offsetof(rs_render_settings, toon_light), offsetof(rs_render_settings, edge_radius)}));
+                                  offsetof(rs_render_settings, toon_light), offsetof(rs_render_settings, edge_radius),
+                                  offsetof(rs_render_settings, color_amount)}));
         if (v.surface > RS_SURFACE_LAYER) return fail(RS_ERR_INVALID_ARG, "rs_render_start: unknown surface");
         if (v.toon_light > RS_TOON_LIGHT_CAMERA)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: unknown toon_light");
@@ -667,6 +668,8 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: toon_bands must be 2..5 (0 = default)");
         if (!std::isfinite(v.edge_radius) || v.edge_radius < 0 || v.edge_radius > 0.1f)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: edge_radius must be in [0, 0.1] (0 = default)");
+        if (!std::isfinite(v.color_amount) || v.color_amount < 0 || v.color_amount > 1)
+            return fail(RS_ERR_INVALID_ARG, "rs_render_start: color_amount must be in [0, 1] (0 = default)");
         if (!std::isfinite(d->preview_scale) || d->preview_scale < 0 || d->preview_scale > 1)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: preview_scale must be in [0, 1] (0 = full)");
         if (!std::isfinite(d->ao_distance) || d->ao_distance < 0)
@@ -692,6 +695,7 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
         s->settings.toon_light = rs_toon_light(v.toon_light);
         s->settings.soft_edges = (flags & RS_RENDER_SOFT_EDGES) != 0;
         s->settings.edge_radius = v.edge_radius > 0 ? v.edge_radius : 0.004f;
+        s->settings.color_amount = v.color_amount > 0 ? v.color_amount : 1.0f;
         s->settings.ao_overlay = (flags & RS_RENDER_AO_OVERLAY) != 0;
         s->render_active = true;
         try {

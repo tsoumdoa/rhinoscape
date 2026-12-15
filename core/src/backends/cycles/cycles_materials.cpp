@@ -522,6 +522,26 @@ struct ModeBuilder {
         if (!c.out) return {c.constant + (white.constant - c.constant) * t, nullptr};
         return {ccl::zero_float3(), b.mix({t, nullptr}, c, white)};
     }
+    // `c` laid over the clay colour at `amount`, blended in display values like
+    // a layer's opacity (fade_over_clay, backend.h); constants fold here.
+    Colour fade_over(const Colour& c, const std::array<float, 3>& clay, float amount) {
+        if (amount >= 1.0f) return c;
+        if (!c.out)
+            return {ccl::make_float3(fade_over_clay(clay[0], c.constant.x, amount),
+                                     fade_over_clay(clay[1], c.constant.y, amount),
+                                     fade_over_clay(clay[2], c.constant.z, amount)),
+                    nullptr};
+        auto gamma = [&](ccl::ShaderOutput* in, float exponent) {
+            auto* n = g->create_node<ccl::GammaNode>(); // pow per channel, for channels > 0
+            g->connect(in, n->input("Color"));
+            n->set_gamma(exponent);
+            return n->output("Color");
+        };
+        auto encode = [](float x) { return std::pow(std::max(x, 0.0f), 1.0f / kColorAmountGamma); };
+        const Colour clay_display{ccl::make_float3(encode(clay[0]), encode(clay[1]), encode(clay[2])), nullptr};
+        const Colour colour_display{ccl::zero_float3(), gamma(c.out, 1.0f / kColorAmountGamma)};
+        return {ccl::zero_float3(), gamma(b.mix({amount, nullptr}, clay_display, colour_display), kColorAmountGamma)};
+    }
     ccl::ShaderOutput* emission(const Colour& c) {
         auto* em = g->create_node<ccl::EmissionNode>();
         em->set_strength(1.0f);
@@ -593,6 +613,11 @@ std::unique_ptr<ccl::ShaderGraph> build_mode_graph(const Material& m, VariantKin
     } else {
         colour = b.blend_colour(f3(m.base_color), m, RS_TEX_BASE_COLOR);
     }
+    // AO and Toon lay the material or layer colour over the clay colour
+    // (color_amount); the ground, clay and ghosts keep theirs.
+    if (!ground && kind != VariantKind::Ghost && p.surface != RS_SURFACE_CLAY &&
+        (p.shading == ModeShading::Ao || p.shading == ModeShading::Toon))
+        colour = mb.fade_over(colour, p.clay, p.color_amount);
 
     // Cut-outs (alpha, alpha textures) and glass. Photo overrides only see
     // opaque materials (keeps_own_shader() keeps the rest on their own shader).

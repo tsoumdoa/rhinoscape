@@ -15,12 +15,12 @@ public class StyleEdgeCaseTests
         // of the mode text and would cut anything longer off without warning.
         var longest = new RenderStyle
         {
-            Surface = SurfaceKind.Layer, ClayColor = Srgb8.Parse("#987654"), AoDistance = 19.987, AoStrength = 3.987,
+            Surface = SurfaceKind.Layer, ClayColor = Srgb8.Parse("#987654"), ColorAmount = 0.987, AoDistance = 19.987, AoStrength = 3.987,
             ToonBands = 5, KeyLight = KeyLight.Sun, InkOutlines = true, LineWeight = 3.987, SoftEdges = true,
             Background = Background.Gradient(Srgb8.Parse("#112233"), Srgb8.Parse("#445566")), Ground = false, AoOverlay = true,
         };
         string text = longest.ToStyleString();
-        Assert.Equal(12, text.Split('&').Length); // a new key must be added here, and still fit
+        Assert.Equal(13, text.Split('&').Length); // a new key must be added here, and still fit
         Assert.Equal(longest, RenderStyle.FromStyleString(text));
         int longestMode = ViewModes.All.Max(m => m.Id().Length);
         Assert.True(longestMode + 1 + text.Length <= 128, $"{longestMode + 1 + text.Length} characters: {text}");

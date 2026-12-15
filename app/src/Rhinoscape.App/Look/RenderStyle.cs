@@ -138,6 +138,7 @@ public sealed record RenderStyle
     public const int MinToonBands = 2, MaxToonBands = 5;
     public const double MinLineWeight = 0.25, MaxLineWeight = 4;
     public const double DefaultAoStrength = 1.2;
+    public const double MinColorAmount = 0.1, MaxColorAmount = 1, DefaultColorAmount = 0.5;
     /// <summary>Automatic AO distance: this share of the model's diagonal, within the limits below.</summary>
     public const double AutoAoShare = 0.125, MinAutoAoDistance = 0.1, MaxAutoAoDistance = 5;
 
@@ -163,6 +164,20 @@ public sealed record RenderStyle
 
     public SurfaceKind Surface { get; init; } = SurfaceKind.Material;
     public Srgb8 ClayColor { get; init; } = Swatches.Clay[0].Top;
+    /// <summary>
+    /// AO and Toon with the material or layer surface: how strongly that colour shows over the
+    /// clay colour, like a layer's opacity (1 = full colour). See <see cref="FadesColour"/>.
+    /// </summary>
+    public double ColorAmount { get; init; } = DefaultColorAmount;
+    /// <summary>
+    /// True when the mode lays the material or layer colour over the clay colour at
+    /// <see cref="ColorAmount"/> (AO and Toon, material or layer surface).
+    /// </summary>
+    public static bool UsesColorAmount(ViewMode mode, SurfaceKind surface) =>
+        (mode is ViewMode.Ao or ViewMode.Toon) && (surface is SurfaceKind.Material or SurfaceKind.Layer);
+    /// <summary>True when <see cref="ColorAmount"/> applies to this mode and fades the colour (below 1).</summary>
+    public bool FadesColour(ViewMode mode) =>
+        UsesColorAmount(mode, Surface) && Math.Clamp(ColorAmount, MinColorAmount, MaxColorAmount) < MaxColorAmount;
     /// <summary>
     /// AO: how far occlusion reaches, in metres. 0 (the default) follows the model's size,
     /// see <see cref="AutoAoDistance"/>.
@@ -208,12 +223,16 @@ public sealed record RenderStyle
         if (mode is ViewMode.Ao or ViewMode.Toon) flags = Ground ? flags | RenderFlags.Ground : flags & ~RenderFlags.Ground;
         else if (mode != ViewMode.Photo) flags &= ~RenderFlags.Ground;
         bool surface = mode.UsesSurface();
+        // AO and Toon with material or layer: the colour is laid over the clay colour.
+        bool fades = surface && FadesColour(mode);
         return new RenderParams(mode, maxSamples, resolutionScale, flags)
         {
             Surface = surface ? Surface : SurfaceKind.Material,
-            // X-ray's default clay is its own cool glow (zero asks the core for it).
-            ClayColor = surface && Surface == SurfaceKind.Clay && !(mode == ViewMode.XRay && ClayColor == Default.ClayColor)
+            // X-ray's default clay is its own cool glow (zero asks the core for it). When the
+            // colour is faded, the clay colour is the base it is laid over.
+            ClayColor = (surface && Surface == SurfaceKind.Clay && !(mode == ViewMode.XRay && ClayColor == Default.ClayColor)) || fades
                 ? ExplicitClay(ClayColor) : default,
+            ColorAmount = fades ? (float)Math.Clamp(ColorAmount, MinColorAmount, MaxColorAmount) : 1f,
             AoDistance = mode == ViewMode.Ao || aoOverlay ? (float)EffectiveAoDistance(extents) : 1f,
             AoStrength = mode == ViewMode.Ao || aoOverlay ? (float)Math.Clamp(AoStrength, MinAoStrength, MaxAoStrength) : 1f,
             ToonBands = mode == ViewMode.Toon ? (uint)Math.Clamp(ToonBands, MinToonBands, MaxToonBands) : 3u,
@@ -284,6 +303,7 @@ public sealed record RenderStyle
         // Keys are short on purpose: an older plugin stores at most 128 characters of mode text.
         if (Surface != d.Surface) Add("sf", Surface.ToString().ToLowerInvariant());
         if (ClayColor != d.ClayColor) Add("clay", ClayColor.Hex);
+        if (ColorAmount != d.ColorAmount) Add("ca", N(ColorAmount));
         if (AoDistance != d.AoDistance) Add("ao", AoDistanceIsAuto ? "auto" : N(AoDistance));
         if (AoStrength != d.AoStrength) Add("aos", N(AoStrength));
         if (ToonBands != d.ToonBands) Add("tb", ToonBands.ToString(CultureInfo.InvariantCulture));
@@ -315,6 +335,7 @@ public sealed record RenderStyle
             {
                 case "sf" or "surface": ok = TryEnum(value, out SurfaceKind surface); if (ok) s = s with { Surface = surface }; break;
                 case "clay": ok = Srgb8.TryParse(value, out var clay); if (ok) s = s with { ClayColor = clay }; break;
+                case "ca": ok = TryNumber(value, MinColorAmount, MaxColorAmount, out var amount); if (ok) s = s with { ColorAmount = amount }; break;
                 case "ao":
                     if (value == "auto") { s = s with { AoDistance = 0 }; break; }
                     ok = TryNumber(value, MinAoDistance, MaxAoDistance, out var ao);

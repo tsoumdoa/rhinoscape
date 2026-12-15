@@ -22,6 +22,8 @@ public sealed record RenderParams(ViewMode Mode, uint MaxSamples, double Resolut
     public float AoStrength { get; init; } = 1f;
     public uint ToonBands { get; init; } = 3;
     public KeyLight KeyLight { get; init; } = KeyLight.Sun;
+    /// <summary>AO and Toon with material or layer: how strongly that colour shows over the clay colour, 0..1.</summary>
+    public float ColorAmount { get; init; } = 1f;
 
     /// <summary>Copies everything except size and samples into the core settings.</summary>
     public unsafe void Fill(ref rs_render_settings s)
@@ -37,6 +39,7 @@ public sealed record RenderParams(ViewMode Mode, uint MaxSamples, double Resolut
         s.toon_bands = ToonBands;
         s.toon_light = (uint)KeyLight;
         s.edge_radius = 0f; // the core's default rounding
+        s.color_amount = ColorAmount;
     }
 }
 

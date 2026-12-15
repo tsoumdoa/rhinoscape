@@ -409,14 +409,20 @@ typedef struct rs_render_settings {
     /* API 0.7. Read only when struct_size covers them; older callers (struct_size
      * 32) get the defaults in brackets. */
     uint32_t surface;             /* rs_surface [RS_SURFACE_MATERIAL] */
-    float clay_color[3];          /* RS_SURFACE_CLAY: linear Rec.709, each 0..1; all zero = the
-                                   * mode's default (a warm white) [0] */
+    float clay_color[3];          /* RS_SURFACE_CLAY, and the base under color_amount: linear
+                                   * Rec.709, each 0..1; all zero = the mode's default (a warm
+                                   * white) [0] */
     float ao_strength;            /* RS_MODE_AO: 0.25..4 exponent on the occlusion, so higher
                                    * is darker; 0 = default 1 [0] */
     uint32_t toon_bands;          /* RS_MODE_TOON: 2..5 tone steps; 0 = default 3 [0] */
     uint32_t toon_light;          /* rs_toon_light [RS_TOON_LIGHT_SUN] */
     float edge_radius;            /* RS_RENDER_SOFT_EDGES: rounding radius in world units
                                    * (metres), at most 0.1; 0 = default 0.004 [0] */
+    float color_amount;           /* RS_MODE_AO and RS_MODE_TOON with RS_SURFACE_MATERIAL or
+                                   * RS_SURFACE_LAYER: 0..1, how strongly the material or layer
+                                   * colour shows over the clay colour (clay_color), blended
+                                   * like a layer's opacity in display values; 1 = full colour,
+                                   * small values approach the clay model; 0 = default 1 [0] */
 } rs_render_settings;
 
 typedef struct rs_frame_info {

@@ -156,11 +156,14 @@ public class RenderModesTests
             .ToRenderParams(ViewMode.Toon, 32, 1, RenderFlags.NoShadows);
         var s = rs_render_settings.Create();
         p.Fill(ref s);
-        Assert.Equal(64u, s.struct_size);
+        Assert.Equal(68u, s.struct_size);
         Assert.Equal(RsMode.Toon, s.mode);
         Assert.Equal(RenderFlags.NoShadows | RenderFlags.Transparent | RenderFlags.Ground, s.flags);
         Assert.Equal((uint)RsSurface.Layer, s.surface);
         Assert.Equal((4u, (uint)RsToonLight.Camera, 1f, 1f, 0f), (s.toon_bands, s.toon_light, s.ao_strength, s.ao_distance, s.edge_radius));
+        // The layer colour laid over the default clay at the default amount.
+        Assert.Equal(0.5f, s.color_amount);
+        Assert.Equal(RenderStyle.Default.ClayColor.ToLinear().R, s.clay_color[0], 5);
 
         var clay = new RenderStyle { Surface = SurfaceKind.Clay, ClayColor = new Srgb8(255, 128, 0) }.ToRenderParams(ViewMode.Ao, 1, 1, 0);
         clay.Fill(ref s);
@@ -394,6 +397,104 @@ public class RenderModesTests
         Assert.Equal(Swatches.Clay[4].Top.ToLinear(), sage.ToRenderParams(ViewMode.XRay, 1, 1, 0).ClayColor);
     }
 
+    // ---- colour amount: the material or layer colour over the clay model ----
+
+    [Theory]
+    [MemberData(nameof(AllModes))]
+    public void Colour_amount_reaches_only_ao_and_toon_with_material_or_layer(ViewMode mode)
+    {
+        foreach (var surface in Enum.GetValues<SurfaceKind>())
+        {
+            var style = new RenderStyle { Surface = surface, ColorAmount = 0.35 };
+            var p = style.ToRenderParams(mode, 1, 1, 0);
+            bool fades = (mode is ViewMode.Ao or ViewMode.Toon) && (surface is SurfaceKind.Material or SurfaceKind.Layer);
+            Assert.Equal(fades ? 0.35f : 1f, p.ColorAmount, 5);
+            Assert.Equal(fades, style.FadesColour(mode));
+            // Elsewhere a change of the amount never changes the render settings (no restart).
+            if (!fades) Assert.Equal(p, (style with { ColorAmount = 0.8 }).ToRenderParams(mode, 1, 1, 0));
+        }
+    }
+
+    [Fact]
+    public void A_faded_colour_sends_the_clay_colour_it_is_laid_over()
+    {
+        var sand = Srgb8.Parse("#D8C6A5");
+        var style = new RenderStyle { Surface = SurfaceKind.Material, ClayColor = sand, ColorAmount = 0.5 };
+        Assert.Equal(sand.ToLinear(), style.ToRenderParams(ViewMode.Ao, 1, 1, 0).ClayColor);
+        Assert.Equal(sand.ToLinear(), (style with { Surface = SurfaceKind.Layer }).ToRenderParams(ViewMode.Toon, 1, 1, 0).ClayColor);
+        // The default clay is sent too: the fade needs its base.
+        Assert.Equal(RenderStyle.Default.ClayColor.ToLinear(), RenderStyle.Default.ToRenderParams(ViewMode.Ao, 1, 1, 0).ClayColor);
+        // Full colour: no fade, so no clay (the render settings are as before).
+        var full = style with { ColorAmount = 1 };
+        Assert.Equal((default(Rgb), 1f), (full.ToRenderParams(ViewMode.Ao, 1, 1, 0).ClayColor, full.ToRenderParams(ViewMode.Ao, 1, 1, 0).ColorAmount));
+        Assert.Equal(default(Rgb), style.ToRenderParams(ViewMode.Photo, 1, 1, 0).ClayColor);
+        // Out-of-range amounts are clamped; a stored amount below the slider shows at its end.
+        Assert.Equal(0.1f, (style with { ColorAmount = 0 }).ToRenderParams(ViewMode.Ao, 1, 1, 0).ColorAmount);
+    }
+
+    [Fact]
+    public void Colour_amount_round_trips_in_the_style_string()
+    {
+        Assert.Equal(0.5, RenderStyle.Default.ColorAmount);
+        Assert.Equal("", RenderStyle.Default.ToStyleString());
+        var style = RenderStyle.Default with { ColorAmount = 0.35 };
+        Assert.Equal("ca=0.35", style.ToStyleString());
+        Assert.Equal(style, RenderStyle.FromStyleString("ca=0.35"));
+        Assert.Equal("ca=1", (RenderStyle.Default with { ColorAmount = 1 }).ToStyleString());
+        // Clamped like its neighbours; unreadable values keep the default.
+        Assert.Equal(RenderStyle.MinColorAmount, RenderStyle.FromStyleString("ca=0").ColorAmount);
+        Assert.Equal(1.0, RenderStyle.FromStyleString("ca=7").ColorAmount);
+        var skipped = new List<string>();
+        Assert.Equal(RenderStyle.Default, RenderStyle.FromStyleString("ca=lots", skipped));
+        Assert.Equal(["ca 'lots'"], skipped);
+    }
+
+    [Fact]
+    public void Colour_slider_and_clay_chips_show_where_the_colour_is_laid_over_clay()
+    {
+        var (vm, host) = Create();
+        Assert.False(vm.ShowColorAmount); // Photo
+        Assert.False(vm.ShowClayColours);
+        vm.SelectedMode = ViewMode.Ao;
+        Assert.True(vm.ShowColorAmount);
+        Assert.True(vm.ShowClayColours); // the default 50% fades over the clay
+        Assert.Equal("50%", vm.ColorAmountText);
+
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        host.Reset();
+        vm.ColorAmount = 1;
+        Assert.Equal("100%", vm.ColorAmountText);
+        Assert.False(vm.ShowClayColours); // full colour: the clay does not show
+        Assert.Contains(nameof(vm.ShowClayColours), changed);
+        Assert.Equal(1f, Assert.Single(host.Options).ColorAmount);
+        vm.ColorAmount = 0.25;
+        Assert.True(vm.ShowClayColours);
+        Assert.Equal(0.25f, host.Options[^1].ColorAmount);
+        Assert.Equal("ca=0.25", vm.CurrentStyle.ToStyleString());
+
+        vm.Surface = SurfaceKind.Layer;
+        Assert.True(vm.ShowColorAmount);
+        vm.Surface = SurfaceKind.Clay;
+        Assert.False(vm.ShowColorAmount);
+        Assert.True(vm.ShowClayColours);
+        vm.Surface = SurfaceKind.Material;
+        vm.SelectedMode = ViewMode.Toon;
+        Assert.True(vm.ShowColorAmount);
+        vm.SelectedMode = ViewMode.XRay;
+        Assert.False(vm.ShowColorAmount);
+        Assert.False(vm.ShowClayColours);
+
+        // Outside AO and Toon the amount restarts nothing.
+        host.Reset();
+        vm.ColorAmount = 0.6;
+        Assert.Empty(host.Options);
+
+        vm.ApplyStyle(RenderStyle.Default with { ColorAmount = 0.7 });
+        Assert.Equal(0.7, vm.ColorAmount);
+        Assert.Equal(0.7, vm.CurrentStyle.ColorAmount);
+    }
+
     [Fact]
     public void Style_string_reading_is_tolerant()
     {
@@ -533,6 +634,11 @@ public class RenderModesTests
         Assert.Equal(0u, (uint)(AppOptions.Parse(["--transparent"]).Flags & RenderFlags.Transparent));
         Assert.False(AppOptions.Parse(["--no-ground"]).Style.Ground);
         Assert.True(AppOptions.Parse(["--ao-distance", "2", "--ao-distance", "auto"]).Style.AoDistanceIsAuto);
+        Assert.Equal(0.3, AppOptions.Parse(["--mode", "ao", "--color-amount", "0.3"]).Style.ColorAmount);
+        // A surface after the clay colour keeps the material over that clay.
+        var sand = AppOptions.Parse(["--mode", "ao", "--clay-color", "#D8C6A5", "--surface", "material"]).Style;
+        Assert.Equal((SurfaceKind.Material, Srgb8.Parse("#D8C6A5")), (sand.Surface, sand.ClayColor));
+        Assert.Equal(Srgb8.Parse("#D8C6A5").ToLinear(), sand.ToRenderParams(ViewMode.Ao, 1, 1, 0).ClayColor);
     }
 
     [Theory]
@@ -545,6 +651,8 @@ public class RenderModesTests
     [InlineData("--toon-bands", "2.5")]
     [InlineData("--toon-light", "moon")]
     [InlineData("--line-weight", "NaN")]
+    [InlineData("--color-amount", "0.05")]
+    [InlineData("--color-amount", "1.5")]
     [InlineData("--background", "#12,#34")]
     public void Command_line_rejects_bad_style_values(string option, string value) =>
         Assert.Throws<ArgumentException>(() => AppOptions.Parse([option, value]));

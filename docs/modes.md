@@ -8,8 +8,8 @@ mode keeps its own controls in the **Look** panel, and its own background (see
 | --- | --- | --- |
 | Photo | Physical light, sky and materials | Lighting preset or panorama, Surface, Soft edges, Ambient occlusion, Ink outlines |
 | Muted | Material colours under soft, even light | Ambient occlusion, Ink outlines |
-| AO | Contact shading only, without light | Surface, Distance, Strength, Ground, Ink outlines |
-| Toon | Flat tone steps from one key light, with ink outlines | Surface, Tone steps, Key light, Ground, Ambient occlusion, Line weight |
+| AO | Contact shading only, without light | Surface, Colour, Distance, Strength, Ground, Ink outlines |
+| Toon | Flat tone steps from one key light, with ink outlines | Surface, Colour, Tone steps, Key light, Ground, Ambient occlusion, Line weight |
 | Line | Layer colours and crisp outlines for diagrams | Line weight |
 | Sketch | Pencil hatching and loose lines on paper | Key light, Line weight |
 | Blueprint | White linework on blueprint blue | Line weight |
@@ -29,6 +29,14 @@ Photo, AO, Toon and X-ray have a **Surface** choice (`rs_surface` in
   white to slate. A light clay in Photo gets up to +0.8 EV, so a white model looks white
   and not grey.
 - **Layer** uses the Rhino layer colour.
+
+In AO and Toon, Material and Layer lay their colour over the clay colour, like a
+collage: the clay model with the colour on top at the **Colour** amount, as a layer's
+opacity in an image editor. The default is 50%; 100% is the full colour. The Clay chips
+then pick the base colour. The blend is done in display values, so dark materials fade
+evenly and do not wash out (`color_amount` in `rs_render_settings`). Photo, Muted, X-ray,
+Line, Sketch and Blueprint ignore it. Glass stays see-through (its faint tint follows the
+faded colour), and cut-outs and the ground are unchanged.
 
 Glass and cut-outs stay see-through in all three. In X-ray the surface colour tints the
 glowing edges.

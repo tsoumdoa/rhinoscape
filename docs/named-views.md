@@ -102,7 +102,8 @@ that does not know a style key or value skips it and names it on the status line
 | Style key | Values | Default | Modes |
 | --- | --- | --- | --- |
 | `sf` | surface: `material`, `clay`, `layer` | `material` | Photo, AO, Toon, X-ray |
-| `clay` | sRGB hex `rrggbb` | `efebe4` | with a clay surface |
+| `clay` | sRGB hex `rrggbb` | `efebe4` | with a clay surface, and as the base under a faded colour |
+| `ca` | colour amount (0.1–1): how strongly the material or layer colour shows over the clay colour | `0.5` | AO, Toon with a material or layer surface |
 | `ao` | AO distance, metres (0.05–20), or `auto` | `auto` (from the model's size) | AO, and the overlay |
 | `aos` | AO strength (0.25–4) | `1.2` | AO, and the overlay |
 | `aoo` | `1` = ambient occlusion overlay on | off | Photo, Muted, Toon |

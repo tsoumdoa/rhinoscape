@@ -7,7 +7,9 @@
 
 #include <rhinoscape/core.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -230,8 +232,19 @@ struct RenderSettings {
     rs_toon_light toon_light = RS_TOON_LIGHT_SUN;
     bool soft_edges = false;
     float edge_radius = 0.004f;               // metres, (0, 0.1]
+    float color_amount = 1.0f;                // (0, 1]: material/layer colour over clay
     bool ao_overlay = false;                  // RS_RENDER_AO_OVERLAY
 };
+
+// color_amount: one channel of `colour` laid over `clay` at `amount`, like a
+// layer's opacity in an image editor, so blended in display values (gamma
+// 2.2), not linear ones. The Cycles graphs build the same formula from nodes.
+constexpr float kColorAmountGamma = 2.2f;
+inline float fade_over_clay(float clay, float colour, float amount) {
+    const float c = std::pow((std::max)(clay, 0.0f), 1.0f / kColorAmountGamma);
+    const float m = std::pow((std::max)(colour, 0.0f), 1.0f / kColorAmountGamma);
+    return std::pow((std::max)(c + (m - c) * amount, 0.0f), kColorAmountGamma);
+}
 
 // Linear output of one progressive step. Buffers are width*height*channels,
 // top row first.

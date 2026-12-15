@@ -319,6 +319,10 @@
                         <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ListBox.ItemsPanel>
                       </ListBox>
                     </Grid>
+                    <views:SliderField Label="Colour" ValueText="{Binding ColorAmountText}" IsVisible="{Binding ShowColorAmount}"
+                                       Minimum="0.1" Maximum="1" SmallChange="0.05" LargeChange="0.1" TickFrequency="0.05" IsSnapToTickEnabled="True"
+                                       Value="{Binding ColorAmount}" AutomationProperties.Name="Colour amount"
+                                       ToolTip.Tip="How strongly the material or layer colour shows over the clay model, like a layer’s opacity." />
                     <Grid ColumnDefinitions="58,*" IsVisible="{Binding ShowClayColours}">
                       <TextBlock Text="Clay" VerticalAlignment="Center" />
                       <ListBox Grid.Column="1" Classes="chips" AutomationProperties.Name="Clay colour"

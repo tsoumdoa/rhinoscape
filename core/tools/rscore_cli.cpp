@@ -130,7 +130,7 @@ const char* const kUsage =
     "  --timeout SECONDS            give up on a render after this long (default 600)\n"
     "Render settings:\n"
     "  --surface material|clay|layer  --clay-color r,g,b  --ao-distance D  --ao-strength S\n"
-    "  --toon-bands N  --toon-light sun|camera  --edge-radius R\n"
+    "  --toon-bands N  --toon-light sun|camera  --edge-radius R  --color-amount A\n"
     "  --transparent  --no-shadows  --no-lamps  --no-portals  --ground  --soft-edges  --preview\n"
     "  --ao-overlay                 contact shading over Photo, Muted and Toon (--ao-distance, --ao-strength)\n"
     "Look (defaults per mode when none is given; each one given overrides that default):\n"
@@ -472,6 +472,8 @@ int main(int argc, char** argv) {
             else return bad("sun|camera");
         } else if (a == "--edge-radius") {
             if (!value(v) || !parse_float(v, base_settings.edge_radius)) return bad("metres, at most 0.1");
+        } else if (a == "--color-amount") {
+            if (!value(v) || !parse_float(v, base_settings.color_amount)) return bad("0..1");
         } else if (a == "--transparent") base_settings.flags |= RS_RENDER_TRANSPARENT;
         else if (a == "--no-shadows") base_settings.flags |= RS_RENDER_NO_SHADOWS;
         else if (a == "--no-lamps") base_settings.flags |= RS_RENDER_NO_LAMPS;

@@ -68,6 +68,7 @@ struct ModeGraphParams {
     ModeShading shading = ModeShading::PhotoOverride;
     rs_surface surface = RS_SURFACE_MATERIAL;
     std::array<float, 3> clay{0.8f, 0.8f, 0.8f}; // resolved override colour (or x-ray glow)
+    float color_amount = 1;                      // AO, Toon with material/layer: colour over clay, 1 = full
     float ao_distance = 1, ao_strength = 1;
     int ao_samples = 4;                          // occlusion rays per shading point and sample
     uint32_t bands = 3;

@@ -292,6 +292,7 @@ public unsafe struct rs_render_settings
     public uint toon_bands;
     public uint toon_light;            // rs_toon_light
     public float edge_radius;
+    public float color_amount;         // 0..1, 0 = full colour
 
     public static unsafe rs_render_settings Create() => new() { struct_size = (uint)sizeof(rs_render_settings) };
 }

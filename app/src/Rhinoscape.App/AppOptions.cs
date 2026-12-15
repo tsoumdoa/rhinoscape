@@ -57,7 +57,10 @@ public sealed class AppOptions
           --backend <b>          auto | reference | cycles
           --device <d>           auto | cpu | hip | hiprt | cuda | optix | oneapi | metal
           --surface <s>          photo, ao and toon: material | clay | layer (default material)
-          --clay-color <hex>     clay colour, e.g. #EFEBE4 (implies --surface clay)
+          --clay-color <hex>     clay colour, e.g. #EFEBE4 (implies --surface clay; a --surface
+                                 after it keeps material or layer over this clay)
+          --color-amount <x>     ao and toon with material or layer: how strongly that colour
+                                 shows over the clay colour, 0.1 to 1 (default 0.5; 1 = full)
           --ao-distance <m>      ao: occlusion distance in metres, 0.05 to 20, or auto
                                  (default auto: follows the model's size)
           --ao-strength <x>      ao: 0.25 to 4, higher is darker (default 1.2)
@@ -141,6 +144,9 @@ public sealed class AppOptions
                         ClayColor = Srgb8.TryParse(clay, out var clayColour) ? clayColour
                             : throw new ArgumentException($"--clay-color expects a colour such as #EFEBE4 (got '{clay}')"),
                     };
+                    break;
+                case "--color-amount" or "--colour-amount":
+                    o.Style = o.Style with { ColorAmount = Number(Next(), a, RenderStyle.MinColorAmount, RenderStyle.MaxColorAmount) };
                     break;
                 case "--ao-distance":
                     var aoDistance = Next();

@@ -70,6 +70,7 @@ public partial class MainViewModel
 
     [ObservableProperty] private SurfaceKind _surface;
     [ObservableProperty] private Srgb8 _clayColor = RenderStyle.Default.ClayColor;
+    [ObservableProperty] private double _colorAmount = RenderStyle.Default.ColorAmount;
     // AO distance: automatic (from the model's size) until the slider is moved.
     [ObservableProperty] private bool _aoDistanceAuto = RenderStyle.Default.AoDistanceIsAuto;
     [ObservableProperty] private double _aoDistance = 1;
@@ -108,6 +109,7 @@ public partial class MainViewModel
     }
     public string AoStrengthText => AoStrength.ToString("0.00", CultureInfo.InvariantCulture) + "×";
     public string ToonBandsText => ((int)Math.Round(ToonBands)).ToString(CultureInfo.InvariantCulture);
+    public string ColorAmountText => Math.Round(ColorAmount * 100).ToString(CultureInfo.InvariantCulture) + "%";
 
     public SwatchItem? SelectedClaySwatch
     {
@@ -164,7 +166,10 @@ public partial class MainViewModel
     // ---- what the panel shows for the current mode ----
 
     public bool ShowSurface => SelectedMode.UsesSurface();
-    public bool ShowClayColours => ShowSurface && Surface == SurfaceKind.Clay;
+    /// <summary>AO and Toon with material or layer: the Colour slider (how strongly that colour shows over the clay).</summary>
+    public bool ShowColorAmount => RenderStyle.UsesColorAmount(SelectedMode, Surface);
+    /// <summary>The clay chips: for the clay surface, and for the base a faded colour is laid over.</summary>
+    public bool ShowClayColours => ShowSurface && (Surface == SurfaceKind.Clay || CurrentStyle.FadesColour(SelectedMode));
     public bool IsAo => SelectedMode == ViewMode.Ao;
     public bool ShowToonBands => SelectedMode == ViewMode.Toon;
     public bool ShowStyleGround => SelectedMode.UsesStyleGround();
@@ -192,6 +197,7 @@ public partial class MainViewModel
     {
         Surface = Surface,
         ClayColor = ClayColor,
+        ColorAmount = ColorAmount,
         AoDistance = AoDistanceAuto ? 0 : AoDistance,
         AoStrength = AoStrength,
         ToonBands = (int)Math.Round(ToonBands),
@@ -218,6 +224,7 @@ public partial class MainViewModel
         {
             Surface = style.Surface;
             ClayColor = style.ClayColor;
+            ColorAmount = Math.Clamp(style.ColorAmount, RenderStyle.MinColorAmount, RenderStyle.MaxColorAmount);
             AoDistanceAuto = style.AoDistanceIsAuto;
             // The stored range is wider than the slider's: a view saved with 12 m keeps 12 m.
             if (!style.AoDistanceIsAuto) AoDistance = Math.Clamp(style.AoDistance, RenderStyle.MinAoDistance, RenderStyle.MaxAoDistance);
@@ -251,7 +258,7 @@ public partial class MainViewModel
 
     private static readonly string[] StyleNames =
     [
-        nameof(ShowSurface), nameof(ShowClayColours), nameof(IsAo), nameof(ShowToonBands), nameof(ShowKeyLight),
+        nameof(ShowSurface), nameof(ShowClayColours), nameof(ShowColorAmount), nameof(IsAo), nameof(ShowToonBands), nameof(ShowKeyLight),
         nameof(ShowInkSwitch), nameof(ShowLineWeight), nameof(ShowSoftEdges), nameof(ShowShadows), nameof(ShowStyleSection),
         nameof(StyleHeading), nameof(ShowTime), nameof(SelectedPinnedMode), nameof(IsMoreMode), nameof(MoreLabel),
         nameof(ModeDescription), nameof(ShowStyleGround),
@@ -276,6 +283,13 @@ public partial class MainViewModel
 
     partial void OnSurfaceChanged(SurfaceKind value)
     {
+        OnPropertyChanged(nameof(ShowClayColours));
+        OnPropertyChanged(nameof(ShowColorAmount));
+        PushStyle();
+    }
+    partial void OnColorAmountChanged(double value)
+    {
+        OnPropertyChanged(nameof(ColorAmountText));
         OnPropertyChanged(nameof(ShowClayColours));
         PushStyle();
     }

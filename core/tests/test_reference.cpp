@@ -476,6 +476,48 @@ TEST_CASE("reference modes: AO, toon and x-ray approximate the Cycles modes") {
                 if (surface == RS_SURFACE_MATERIAL) CHECK(with_box[0] - with_box[2] > without[0] - without[2] + 0.05);
             }
     }
+    SUBCASE("colour amount lays the material or layer colour over the clay colour") {
+        const std::array<float, 3> clay_c{0.80f, 0.77f, 0.71f}, mat{0.7f, 0.3f, 0.2f}, lay{0.2f, 0.5f, 0.9f};
+        // The box face (material 1, layer 1; the ground slab has the default material).
+        const auto lit = face;
+        for (rs_surface surface : {RS_SURFACE_MATERIAL, RS_SURFACE_LAYER}) {
+            CAPTURE(int(surface));
+            const auto& col = surface == RS_SURFACE_MATERIAL ? mat : lay;
+            auto rset = settings(kW, kH, RS_MODE_TOON, 8);
+            rset.surface = surface;
+            const auto full = ref_render(s, w, 1, rset).at(lit, 0);
+            rset.color_amount = 1;
+            const auto one = ref_render(s, w, 1, rset).at(lit, 0);
+            rset.color_amount = 0.5f;
+            const auto half = ref_render(s, w, 1, rset).at(lit, 0);
+            for (int k = 0; k < 3; ++k) {
+                CAPTURE(k);
+                CHECK(one[k] == full[k]); // 1 is the full colour, as before
+                // The band's level multiplies the faded colour.
+                CHECK(half[k] == doctest::Approx(full[k] * rs::fade_over_clay(clay_c[k], col[k], 0.5f) / col[k]).epsilon(0.01));
+            }
+            // AO: the faded render lies between the clay render and the full colour.
+            rset = settings(kW, kH, RS_MODE_AO, 32);
+            rset.surface = surface;
+            const auto ao_full = ref_render(s, w, 1, rset).at(face);
+            rset.color_amount = 0.5f;
+            const auto ao_half = ref_render(s, w, 1, rset).at(face);
+            rset.surface = RS_SURFACE_CLAY;
+            const auto ao_clay = ref_render(s, w, 1, rset).at(face);
+            for (int k = 0; k < 3; ++k) {
+                if (std::fabs(clay_c[k] - col[k]) < 0.2f) continue; // too close to tell apart in the noise
+                CAPTURE(k);
+                CHECK(ao_half[k] > std::min(ao_full[k], ao_clay[k]) + 0.05);
+                CHECK(ao_half[k] < std::max(ao_full[k], ao_clay[k]) - 0.05);
+            }
+        }
+        // Photo ignores it.
+        auto rset = settings(kW, kH, RS_MODE_PHOTO, 4);
+        const auto photo = ref_render(s, w, 1, rset).at(face);
+        rset.color_amount = 0.3f;
+        const auto photo_faded = ref_render(s, w, 1, rset).at(face);
+        for (int k = 0; k < 3; ++k) CHECK(photo_faded[k] == doctest::Approx(photo[k]).epsilon(0.001));
+    }
     rs_session_destroy(s);
 }
 
