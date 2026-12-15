@@ -9,8 +9,9 @@ package hashes and the outstanding Raytraced comparison.
 ## Render the current view
 
 1. Run `RhinoscapeOpen` in Rhino. The app follows the active viewport.
-2. Choose **Photo**. Live sessions and the demo start with **Overcast soft**.
+2. Choose **Photo**. Live sessions and the demo start with **Morning sun**.
    Open **Look** to change the preset or follow **Rhino sun** in a live session. [Six panoramas](lighting.md) are included.
+   The toolbar also offers Line, AO and Toon, and **More** lists [all eight modes](modes.md).
 3. Use **Exposure** to adjust the automatic meter in EV. The [look pipeline](look.md) applies
    an AgX transform, white balance, depth haze, glare and grain according to the preset.
 4. Use **Advanced** to set maximum samples and resolution. Use **Export** to
@@ -115,10 +116,21 @@ discards thick, nearly horizontal or very small candidates and uses at most
 24 large openings. Paired portals handle reversed normals. Empty openings
 without a mesh are not detected. Their effect on noise varies with the scene.
 
-**Rhino ground plane** is opt-in for Photo. It follows the document's enabled
+**Ground plane** is opt-in for Photo. It follows the document's enabled
 state, manual elevation or automatic altitude and shadow-only setting. A
 transparent export uses a shadow catcher. The generated floor has a neutral
 finish and uses ID zero. Custom ground materials are not translated.
+
+With a transparent background, or a colour or gradient backdrop, the ground
+itself is invisible: only its shadow stays, as dark semi-transparent pixels in
+the frame's alpha, so it darkens the backdrop and a transparent PNG or EXR
+keeps it. The same holds for the ground of AO (its contact occlusion) and Toon
+(its hard cast shadow). The shadow fades out between about three and seven
+times the model's size from its centre, so it never ends at the plane's edge.
+In that case the switch also works without a Rhino ground plane: it puts a
+shadow-only ground at the model's base, so a model without a site does not
+float on the backdrop. The ground is in no pass: no depth, object ID, normal
+or outline.
 
 ## Verification and release boundaries
 

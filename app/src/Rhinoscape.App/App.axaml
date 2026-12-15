@@ -410,6 +410,93 @@
       <Setter Property="Padding" Value="2" />
     </Style>
 
+    <!-- Two or three choices in a row in the panel: one field, the choice filled. -->
+    <Style Selector="ListBox.segments">
+      <Setter Property="Background" Value="{DynamicResource RsField}" />
+      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="ClipToBounds" Value="True" />
+    </Style>
+    <Style Selector="ListBox.segments ListBoxItem">
+      <Setter Property="MinHeight" Value="20" />
+      <Setter Property="Height" Value="20" />
+      <Setter Property="Padding" Value="2,0" />
+      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ListBox.segments ListBoxItem:pointerover">
+      <Setter Property="Background" Value="{DynamicResource RsLine}" />
+    </Style>
+    <Style Selector="ListBox.segments ListBoxItem:selected">
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RsGrab}" />
+      <Setter Property="Padding" Value="1,0" />
+      <Setter Property="Background" Value="{DynamicResource RsFill}" />
+    </Style>
+
+    <!-- Colour chips: a row of small swatches, the chosen one ringed. -->
+    <Style Selector="Border.chip">
+      <Setter Property="Width" Value="20" />
+      <Setter Property="Height" Value="14" />
+      <Setter Property="CornerRadius" Value="2" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RsLine}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ListBox.chips ListBoxItem">
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Padding" Value="2" />
+      <Setter Property="CornerRadius" Value="3" />
+    </Style>
+    <Style Selector="ListBox.chips ListBoxItem:selected">
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RsAccent}" />
+      <Setter Property="Padding" Value="1" />
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+
+    <!-- A colour typed as #RRGGBB. -->
+    <Style Selector="TextBox.hex">
+      <Setter Property="FontFamily" Value="{StaticResource RsMono}" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinHeight" Value="20" />
+      <Setter Property="Height" Value="20" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="Padding" Value="5,0" />
+      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Background" Value="{DynamicResource RsField}" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBox.hex:pointerover /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="{DynamicResource RsLine}" />
+    </Style>
+    <Style Selector="TextBox.hex:focus /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="{DynamicResource RsPaper}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RsAccent}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+
+    <!-- More in the mode strip reads as a mode tab while one of its modes is current. -->
+    <Style Selector="Button.mode.current /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource RsFill}" />
+      <Setter Property="Foreground" Value="{DynamicResource RsAccent}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RsAccent}" />
+      <Setter Property="BorderThickness" Value="0,0,0,2" />
+      <Setter Property="Padding" Value="8,2,8,0" />
+    </Style>
+    <Style Selector="Button.modeChoice">
+      <Setter Property="Padding" Value="6,3" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="TextBlock.modeName">
+      <Setter Property="FontWeight" Value="Medium" />
+    </Style>
+    <Style Selector="TextBlock.modeHint">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="Normal" />
+      <Setter Property="Foreground" Value="{DynamicResource RsMuted}" />
+    </Style>
+
     <Style Selector="Border.hud Button.tool, Border.hud ListBoxItem">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="Foreground" Value="#F4F4EF" />

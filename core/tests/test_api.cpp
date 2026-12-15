@@ -3,7 +3,9 @@
 #include "backends/reference/reference_backend.h"
 #include "test_util.h"
 
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -153,6 +155,19 @@ TEST_CASE("session lifecycle and bad input never crash") {
     rs_render_settings rset = settings(0, 10, RS_MODE_CLAY, 1);
     CHECK(rs_render_start(s, &rset) == RS_ERR_INVALID_ARG);
     rset = settings(10, 10, rs_mode(17), 1);
+    CHECK(rs_render_start(s, &rset) == RS_ERR_INVALID_ARG);
+    for (float amount : {-0.1f, 1.01f, std::nanf(""), std::numeric_limits<float>::infinity()}) {
+        CAPTURE(amount);
+        rset = settings(10, 10, RS_MODE_AO, 1);
+        rset.color_amount = amount;
+        CHECK(rs_render_start(s, &rset) == RS_ERR_INVALID_ARG);
+        CHECK(std::string(rs_last_error()).find("color_amount") != std::string::npos);
+        rset = settings(10, 10, RS_MODE_RESIN, 1);
+        rset.resin_opacity = amount;
+        CHECK(rs_render_start(s, &rset) == RS_ERR_INVALID_ARG);
+        CHECK(std::string(rs_last_error()).find("resin_opacity") != std::string::npos);
+    }
+    rset = settings(10, 10, rs_mode(RS_MODE_RESIN + 1), 1); // the first mode past the last
     CHECK(rs_render_start(s, &rset) == RS_ERR_INVALID_ARG);
     rs_look_desc look = rs::default_look();
     look.white_balance_k = 0;
@@ -478,5 +493,92 @@ TEST_CASE("capacity-checked reads refuse frames that do not fit") {
     // Size query with null destination.
     CHECK(rs_frame_read_pass_into(s, RS_PASS_DEPTH, nullptr, 0, 0, 0, &ch, &fi) == RS_OK);
     CHECK(ch == 1);
+    rs_session_destroy(s);
+}
+
+TEST_CASE("a struct_size that ends inside an appended field does not read half of it") {
+    rs_session* s = make_session();
+    REQUIRE(s);
+
+    // Render settings: every byte of the 0.7 tail is 0xFF, which no field accepts.
+    auto rset = settings(16, 16, RS_MODE_TOON, 1);
+    std::memset(reinterpret_cast<unsigned char*>(&rset) + offsetof(rs_render_settings, surface), 0xFF,
+                sizeof rset - offsetof(rs_render_settings, surface));
+    rset.struct_size = sizeof rset;
+    CHECK(rs_render_start(s, &rset) == RS_ERR_INVALID_ARG); // whole fields are read and refused
+    rset.struct_size = uint32_t(offsetof(rs_render_settings, surface)); // the 0.6 struct
+    CHECK(rs_render_start(s, &rset) == RS_OK);
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+    for (size_t cut : {offsetof(rs_render_settings, surface) + 1, offsetof(rs_render_settings, surface) + 3}) {
+        CAPTURE(cut);
+        rset.struct_size = uint32_t(cut); // ends inside `surface`: taken as the 0.6 struct
+        CHECK(rs_render_start(s, &rset) == RS_OK);
+        CHECK(s->settings.surface == RS_SURFACE_MATERIAL);
+        CHECK(s->settings.toon_bands == 3);
+        REQUIRE(rs_render_cancel(s) == RS_OK);
+    }
+    // A whole field followed by half of the next: the whole one counts, the half does not.
+    rset.surface = RS_SURFACE_CLAY;
+    rset.struct_size = uint32_t(offsetof(rs_render_settings, clay_color) + 5);
+    CHECK(rs_render_start(s, &rset) == RS_OK);
+    CHECK(s->settings.surface == RS_SURFACE_CLAY);
+    CHECK(s->settings.clay_color[0] == 0.0f);
+    CHECK(s->settings.color_amount == 1.0f);
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+
+    // color_amount: zero is the default (full colour), a value is kept, and a
+    // struct that ends inside it does not read it.
+    rset = settings(16, 16, RS_MODE_AO, 1);
+    rset.color_amount = 0;
+    CHECK(rs_render_start(s, &rset) == RS_OK);
+    CHECK(s->settings.color_amount == 1.0f);
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+    rset.color_amount = 0.5f;
+    CHECK(rs_render_start(s, &rset) == RS_OK);
+    CHECK(s->settings.color_amount == 0.5f);
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+    std::memset(&rset.color_amount, 0xFF, sizeof rset.color_amount); // a NaN, refused when read
+    rset.struct_size = uint32_t(offsetof(rs_render_settings, color_amount) + 2);
+    CHECK(rs_render_start(s, &rset) == RS_OK);
+    CHECK(s->settings.color_amount == 1.0f);
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+    rset.struct_size = sizeof rset;
+    CHECK(rs_render_start(s, &rset) == RS_ERR_INVALID_ARG);
+
+    // resin_opacity: zero is the default, a value is kept, and a struct that
+    // ends inside it does not read it.
+    rset = settings(16, 16, RS_MODE_RESIN, 1);
+    rset.resin_opacity = 0;
+    CHECK(rs_render_start(s, &rset) == RS_OK);
+    CHECK(s->settings.mode == RS_MODE_RESIN);
+    CHECK(s->settings.resin_opacity == rs::kDefaultResinOpacity);
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+    rset.resin_opacity = 0.25f;
+    CHECK(rs_render_start(s, &rset) == RS_OK);
+    CHECK(s->settings.resin_opacity == 0.25f);
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+    rset.resin_opacity = 1;
+    CHECK(rs_render_start(s, &rset) == RS_OK);
+    CHECK(s->settings.resin_opacity == 1.0f);
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+    std::memset(&rset.resin_opacity, 0xFF, sizeof rset.resin_opacity); // a NaN, refused when read
+    rset.struct_size = uint32_t(offsetof(rs_render_settings, resin_opacity) + 3);
+    CHECK(rs_render_start(s, &rset) == RS_OK);
+    CHECK(s->settings.resin_opacity == rs::kDefaultResinOpacity);
+    REQUIRE(rs_render_cancel(s) == RS_OK);
+    rset.struct_size = sizeof rset;
+    CHECK(rs_render_start(s, &rset) == RS_ERR_INVALID_ARG);
+
+    // Look: a backdrop kind cut in half is not a backdrop.
+    rs_look_desc look = rs::default_look();
+    look.outline = 0.5f;
+    look.backdrop = RS_BACKDROP_GRADIENT;
+    look.struct_size = uint32_t(offsetof(rs_look_desc, backdrop) + 1);
+    CHECK(rs_look_set(s, &look) == RS_OK);
+    CHECK(s->look.outline == 0.5f);
+    CHECK(s->look.backdrop == RS_BACKDROP_NONE);
+    look.struct_size = sizeof look;
+    CHECK(rs_look_set(s, &look) == RS_OK);
+    CHECK(s->look.backdrop == RS_BACKDROP_GRADIENT);
     rs_session_destroy(s);
 }

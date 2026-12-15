@@ -89,7 +89,7 @@ public sealed unsafe class CoreSession : IDisposable
     }
 
     /// <summary>Older cores silently ignore the new material, lighting and look fields.</summary>
-    public static readonly (int Major, int Minor) MinimumApi = (0, 6);
+    public static readonly (int Major, int Minor) MinimumApi = (0, 7);
 
     public static CoreSession Create(SessionOptions? options = null)
     {

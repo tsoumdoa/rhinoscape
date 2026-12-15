@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <new>
 #include <string>
 
@@ -26,6 +27,21 @@ rs_status fail(rs_status st, const std::string& msg) noexcept {
 rs_status fail(rs_status st, const char* msg) noexcept {
     set_error(msg);
     return st;
+}
+
+// How many bytes of a caller's struct to read. `struct_size` versions the
+// struct: a caller built against an older header passes a shorter one. Fields
+// appended in the current version start at `starts`; a size that ends inside
+// one of them is cut back to where that field starts, so half a field is never
+// read as a value. Sizes up to the first of `starts` (older versions, checked
+// by the caller) are taken as they are.
+size_t whole_fields(size_t struct_size, size_t full, std::initializer_list<size_t> starts) noexcept {
+    if (struct_size >= full) return full;
+    if (starts.size() == 0 || struct_size <= *starts.begin()) return struct_size;
+    size_t n = *starts.begin();
+    for (size_t start : starts) // ascending: the last field that starts at or before the end
+        if (start <= struct_size) n = start;
+    return n;
 }
 
 template <class Fn>
@@ -622,15 +638,40 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
         // API 0.2/0.3 callers have no trailing flags word.
         if (!d || d->struct_size < offsetof(rs_render_settings, flags))
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: missing or truncated settings");
-        const uint32_t flags = d->struct_size >= sizeof(rs_render_settings) ? d->flags : 0;
+        // API 0.4..0.6 callers stop after flags (32 bytes); 0.7 appended the rest.
+        const uint32_t flags = d->struct_size >= offsetof(rs_render_settings, surface) ? d->flags : 0;
         if (flags & ~uint32_t(RS_RENDER_TRANSPARENT | RS_RENDER_NO_SHADOWS | RS_RENDER_NO_LAMPS |
                               RS_RENDER_NO_PORTALS | RS_RENDER_GROUND | RS_RENDER_PREVIEW |
-                              RS_RENDER_MOTION))
+                              RS_RENDER_MOTION | RS_RENDER_SOFT_EDGES | RS_RENDER_AO_OVERLAY))
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: unsupported flags");
         if (d->width == 0 || d->height == 0 || d->width > 16384 || d->height > 16384)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: width/height must be 1..16384");
-        if (d->mode < RS_MODE_PHOTO || (d->mode > RS_MODE_LINE && d->mode != RS_MODE_MUTED))
+        if (d->mode < RS_MODE_PHOTO || d->mode > RS_MODE_RESIN || d->mode == 3)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: unknown mode");
+        // Trailing 0.7 fields: zero (the defaults) for callers whose struct ends earlier.
+        rs_render_settings v{};
+        std::memcpy(&v, d,
+                    whole_fields(d->struct_size, sizeof(rs_render_settings),
+                                 {offsetof(rs_render_settings, surface), offsetof(rs_render_settings, clay_color),
+                                  offsetof(rs_render_settings, ao_strength), offsetof(rs_render_settings, toon_bands),
+                                  offsetof(rs_render_settings, toon_light), offsetof(rs_render_settings, edge_radius),
+                                  offsetof(rs_render_settings, color_amount), offsetof(rs_render_settings, resin_opacity)}));
+        if (v.surface > RS_SURFACE_LAYER) return fail(RS_ERR_INVALID_ARG, "rs_render_start: unknown surface");
+        if (v.toon_light > RS_TOON_LIGHT_CAMERA)
+            return fail(RS_ERR_INVALID_ARG, "rs_render_start: unknown toon_light");
+        for (float c : v.clay_color)
+            if (!std::isfinite(c) || c < 0 || c > 1)
+                return fail(RS_ERR_INVALID_ARG, "rs_render_start: clay_color must be in [0, 1]");
+        if (!std::isfinite(v.ao_strength) || (v.ao_strength != 0 && (v.ao_strength < 0.25f || v.ao_strength > 4)))
+            return fail(RS_ERR_INVALID_ARG, "rs_render_start: ao_strength must be in [0.25, 4] (0 = default)");
+        if (v.toon_bands != 0 && (v.toon_bands < 2 || v.toon_bands > 5))
+            return fail(RS_ERR_INVALID_ARG, "rs_render_start: toon_bands must be 2..5 (0 = default)");
+        if (!std::isfinite(v.edge_radius) || v.edge_radius < 0 || v.edge_radius > 0.1f)
+            return fail(RS_ERR_INVALID_ARG, "rs_render_start: edge_radius must be in [0, 0.1] (0 = default)");
+        if (!std::isfinite(v.color_amount) || v.color_amount < 0 || v.color_amount > 1)
+            return fail(RS_ERR_INVALID_ARG, "rs_render_start: color_amount must be in [0, 1] (0 = default)");
+        if (!std::isfinite(v.resin_opacity) || v.resin_opacity < 0 || v.resin_opacity > 1)
+            return fail(RS_ERR_INVALID_ARG, "rs_render_start: resin_opacity must be in [0, 1] (0 = default)");
         if (!std::isfinite(d->preview_scale) || d->preview_scale < 0 || d->preview_scale > 1)
             return fail(RS_ERR_INVALID_ARG, "rs_render_start: preview_scale must be in [0, 1] (0 = full)");
         if (!std::isfinite(d->ao_distance) || d->ao_distance < 0)
@@ -649,6 +690,16 @@ RS_API rs_status RS_CALL rs_render_start(rs_session* s, const rs_render_settings
         s->settings.ground = (flags & RS_RENDER_GROUND) != 0;
         s->settings.preview = (flags & RS_RENDER_PREVIEW) != 0;
         s->settings.motion = (flags & RS_RENDER_MOTION) != 0;
+        s->settings.surface = rs_surface(v.surface);
+        s->settings.clay_color = {v.clay_color[0], v.clay_color[1], v.clay_color[2]};
+        s->settings.ao_strength = v.ao_strength > 0 ? v.ao_strength : 1.0f;
+        s->settings.toon_bands = v.toon_bands ? v.toon_bands : 3;
+        s->settings.toon_light = rs_toon_light(v.toon_light);
+        s->settings.soft_edges = (flags & RS_RENDER_SOFT_EDGES) != 0;
+        s->settings.edge_radius = v.edge_radius > 0 ? v.edge_radius : 0.004f;
+        s->settings.color_amount = v.color_amount > 0 ? v.color_amount : 1.0f;
+        s->settings.resin_opacity = v.resin_opacity > 0 ? v.resin_opacity : rs::kDefaultResinOpacity;
+        s->settings.ao_overlay = (flags & RS_RENDER_AO_OVERLAY) != 0;
         s->render_active = true;
         try {
             s->restart_render(rs_session::clock::now());
@@ -690,12 +741,21 @@ RS_API rs_status RS_CALL rs_look_set(rs_session* s, const rs_look_desc* d) {
         if (!d || d->struct_size < offsetof(rs_look_desc, haze))
             return fail(RS_ERR_INVALID_ARG, "rs_look_set: look is null or its struct_size is too small");
         rs_look_desc l{};
-        std::memcpy(&l, d, std::min<size_t>(d->struct_size, sizeof(rs_look_desc)));
+        std::memcpy(&l, d,
+                    whole_fields(d->struct_size, sizeof(rs_look_desc),
+                                 {offsetof(rs_look_desc, outline), offsetof(rs_look_desc, backdrop),
+                                  offsetof(rs_look_desc, backdrop_color), offsetof(rs_look_desc, backdrop_color2)}));
         if (l.view != RS_VIEW_AGX && l.view != RS_VIEW_STANDARD)
             return fail(RS_ERR_INVALID_ARG, "rs_look_set: unknown view transform");
         const float vals[] = {l.exposure_ev, l.white_balance_k, l.contrast, l.saturation, l.grain, l.vignette,
-                              l.haze, l.haze_distance, l.haze_color[0], l.haze_color[1], l.haze_color[2], l.glare, l.line_weight};
+                              l.haze, l.haze_distance, l.haze_color[0], l.haze_color[1], l.haze_color[2], l.glare, l.line_weight,
+                              l.outline, l.backdrop_color[0], l.backdrop_color[1], l.backdrop_color[2],
+                              l.backdrop_color2[0], l.backdrop_color2[1], l.backdrop_color2[2]};
         if (!all_finite(std::begin(vals), std::end(vals))) return fail(RS_ERR_INVALID_ARG, "rs_look_set: non-finite value");
+        if (l.backdrop > RS_BACKDROP_GRADIENT) return fail(RS_ERR_INVALID_ARG, "rs_look_set: unknown backdrop");
+        for (int i = 0; i < 3; ++i)
+            if (l.backdrop_color[i] < 0 || l.backdrop_color2[i] < 0)
+                return fail(RS_ERR_INVALID_ARG, "rs_look_set: backdrop colours must be >= 0");
         if (l.line_weight == 0) l.line_weight = 1;
         if (l.line_weight < 0.25f || l.line_weight > 4)
             return fail(RS_ERR_INVALID_ARG, "rs_look_set: line weight must be in [0.25, 4]");
@@ -713,6 +773,7 @@ RS_API rs_status RS_CALL rs_look_set(rs_session* s, const rs_look_desc* d) {
         s->look.vignette = std::clamp(l.vignette, 0.0f, 1.0f);
         s->look.haze = std::clamp(l.haze, 0.0f, 1.0f);
         s->look.glare = std::clamp(l.glare, 0.0f, 1.0f);
+        s->look.outline = std::clamp(l.outline, -1.0f, 1.0f);
         s->display_valid = false;
         return RS_OK;
     });

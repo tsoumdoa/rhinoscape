@@ -161,6 +161,11 @@ public sealed class CoreSceneSink(CoreSession session) : ISceneSink
         var d = rs_layer_desc.Create();
         d.color[0] = l.Color.R; d.color[1] = l.Color.G; d.color[2] = l.Color.B;
         d.visible = l.Visible ? 1 : 0;
+        if (l.Flags is { } flags)
+        {
+            d.flags = flags;
+            return d;
+        }
         if (l.FullPath?.Contains("glass", StringComparison.OrdinalIgnoreCase) == true ||
             l.FullPath?.Contains("glazing", StringComparison.OrdinalIgnoreCase) == true) d.flags |= 1;
         if (l.Ghost) d.flags |= 2;

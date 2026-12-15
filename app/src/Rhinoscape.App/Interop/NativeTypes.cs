@@ -29,7 +29,16 @@ public enum RsDeviceKind : int { Auto = 0, Cpu = 1, Hip = 2, HipRt = 3, Cuda = 4
 
 public enum RsDenoiserDevice : int { Auto = 0, Off = 1, Cpu = 2, Gpu = 3 }
 
-public enum RsMode : int { Photo = 0, Line = 2, Muted = 4 }
+public enum RsMode : int { Photo = 0, Clay = 1, Line = 2, Muted = 4, Ao = 5, Toon = 6, Sketch = 7, Blueprint = 8, XRay = 9, Resin = 10 }
+
+/// <summary>API 0.7: rs_surface.</summary>
+public enum RsSurface : int { Material = 0, Clay = 1, Layer = 2 }
+
+/// <summary>API 0.7: rs_toon_light.</summary>
+public enum RsToonLight : int { Sun = 0, Camera = 1 }
+
+/// <summary>API 0.7: rs_backdrop.</summary>
+public enum RsBackdrop : int { None = 0, Solid = 1, Gradient = 2 }
 
 public enum RsProjection : int { Perspective = 0, Parallel = 1 }
 
@@ -251,15 +260,22 @@ public unsafe struct rs_look_desc
     public fixed float haze_color[3];
     public float glare;
     public float line_weight;
+    // API 0.7
+    public float outline;
+    public uint backdrop;              // rs_backdrop
+    public fixed float backdrop_color[3];
+    public fixed float backdrop_color2[3];
 
     public static unsafe rs_look_desc Create() => new() { struct_size = (uint)sizeof(rs_look_desc) };
 }
 
 [Flags]
-public enum RenderFlags : uint { None = 0, Transparent = 1, NoShadows = 2, NoLamps = 4, NoPortals = 8, Ground = 16, Preview = 32, Motion = 64 }
+public enum RenderFlags : uint { None = 0, Transparent = 1, NoShadows = 2, NoLamps = 4, NoPortals = 8, Ground = 16, Preview = 32, Motion = 64,
+    SoftEdges = 128 /* API 0.7 */,
+    AoOverlay = 256 /* API 0.7: RS_RENDER_AO_OVERLAY */ }
 
 [StructLayout(LayoutKind.Sequential)]
-public struct rs_render_settings
+public unsafe struct rs_render_settings
 {
     public uint struct_size;
     public uint width;
@@ -269,6 +285,15 @@ public struct rs_render_settings
     public float preview_scale;
     public float ao_distance;
     public RenderFlags flags;
+    // API 0.7
+    public uint surface;               // rs_surface
+    public fixed float clay_color[3];
+    public float ao_strength;
+    public uint toon_bands;
+    public uint toon_light;            // rs_toon_light
+    public float edge_radius;
+    public float color_amount;         // 0..1, 0 = full colour
+    public float resin_opacity;        // 0..1, 0 = the core's default
 
     public static unsafe rs_render_settings Create() => new() { struct_size = (uint)sizeof(rs_render_settings) };
 }

@@ -11,6 +11,8 @@ are pending review.
 
 **Private Windows 0.1.0 candidate.** [Photo](docs/photo.md) and
 [Line and Muted](docs/v0.md) render live in Rhino 8.
+The source after that candidate adds [AO, Toon, Sketch, Blueprint, X-ray and Resin](docs/modes.md),
+clay and layer surfaces, and [a background per mode](docs/backgrounds-and-ao-overlay.md).
 Save the preview, render a larger PNG or export
 a multi-channel OpenEXR. The [Windows packaging guide](packaging/README.md)
 covers the unsigned app installer and Rhino plugin. Review the

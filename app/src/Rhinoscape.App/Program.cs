@@ -27,6 +27,10 @@ internal static class Program
             Console.WriteLine(AppOptions.Usage);
             return 0;
         }
+        // The plugin starts the app with fixed arguments, so saving can be requested from the environment.
+        if (options.SaveScenePath is null &&
+            Environment.GetEnvironmentVariable(Sync.SceneCapture.EnvironmentVariable) is { Length: > 0 } saveScene)
+            options.SaveScenePath = saveScene;
 
         CoreLibrary.SetExplicitDirectory(options.CoreDir);
         CoreLibrary.InstallResolver();

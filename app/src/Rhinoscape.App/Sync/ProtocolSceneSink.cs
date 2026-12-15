@@ -160,9 +160,19 @@ public sealed class ProtocolSceneSink : P.ISceneSink
     public void SetEnvironment(P.EnvironmentMessage environment) => _batchEnvironment = environment;
 
     // Called under SceneLock for snapshots, sun changes and local lighting switches.
-    private EnvironmentData? ResolveEnvironment(P.EnvironmentMessage? remote)
+    private EnvironmentData? ResolveEnvironment(P.EnvironmentMessage? remote) => ResolveEnvironment(remote, FollowRhinoSun);
+
+    /// <summary>
+    /// Rhino's own lighting for the committed scene, as "Rhino sun" would apply it: the
+    /// document sun or sky colour with its lamps and ground. Null before Rhino sent an
+    /// environment. A document panorama falls back to the app's sky. Call after Commit.
+    /// </summary>
+    public EnvironmentData? DocumentEnvironment() =>
+        RemoteEnvironment is { } remote ? ResolveEnvironment(remote, followSun: true) : null;
+
+    private EnvironmentData? ResolveEnvironment(P.EnvironmentMessage? remote, bool followSun)
     {
-        var skyLight = ResolveSky(remote);
+        var skyLight = ResolveSky(remote, followSun);
         if (remote == null || skyLight == null || (remote.Lights.Length == 0 && remote.GroundMode == 0)) return skyLight;
         return skyLight with
         {
@@ -171,9 +181,9 @@ public sealed class ProtocolSceneSink : P.ISceneSink
         };
     }
 
-    private EnvironmentData? ResolveSky(P.EnvironmentMessage? remote)
+    private EnvironmentData? ResolveSky(P.EnvironmentMessage? remote, bool followSun)
     {
-        if (FollowRhinoSun && remote is { Kind: P.EnvironmentKind.Uniform or P.EnvironmentKind.SunSky })
+        if (followSun && remote is { Kind: P.EnvironmentKind.Uniform or P.EnvironmentKind.SunSky })
         {
             var sun = V(remote.SunDirection);
             var sky = remote.SkyColor;

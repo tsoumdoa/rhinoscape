@@ -40,7 +40,8 @@ public partial class MainViewModel : ObservableObject
     private readonly IRenderHost? _host;
     private bool _suppressPush;
 
-    public MainViewModel(IRenderHost? host, SyncStatus syncStatus, string? startupMessage = null)
+    /// <param name="sceneLighting">The saved lighting of a loaded scene file, offered as a lighting source.</param>
+    public MainViewModel(IRenderHost? host, SyncStatus syncStatus, string? startupMessage = null, LightingSource? sceneLighting = null)
     {
         _host = host;
         _syncStatus = syncStatus;
@@ -52,7 +53,7 @@ public partial class MainViewModel : ObservableObject
 
         var info = host?.SessionInfo;
         LightingSources = LightingSource.Available(syncStatus is SyncStatus.Connecting or SyncStatus.Connected,
-            info?.Backend == RsBackendKind.Cycles).ToArray();
+            info?.Backend == RsBackendKind.Cycles).Concat(sceneLighting is null ? [] : [sceneLighting]).ToArray();
         _deviceInfo = info;
 
         if (host is not null) host.FrameUpdated += OnFrameUpdated;
@@ -60,11 +61,11 @@ public partial class MainViewModel : ObservableObject
 
     // ---- render mode and look ----
 
-    public IReadOnlyList<ViewMode> Modes { get; } = Enum.GetValues<ViewMode>();
     public IReadOnlyList<PresetItem> PresetItems { get; }
 
     [ObservableProperty] private ViewMode _selectedMode = ViewMode.Photo;
-    public bool UsesLighting => SelectedMode is not (ViewMode.Line or ViewMode.Muted);
+    /// <summary>Sky, sun or panorama lighting applies (Photo). Toon and Sketch use the time of day for their key light.</summary>
+    public bool UsesLighting => SelectedMode.UsesLighting();
     public IReadOnlyList<LightingSource> LightingSources { get; }
     [ObservableProperty] private LightingSource _lighting = LightingSource.Local;
     [ObservableProperty] private double _rotation;
@@ -75,7 +76,6 @@ public partial class MainViewModel : ObservableObject
     public bool ShowRotation => UsesLighting && Lighting.Asset != null;
     public bool IsLine => SelectedMode == ViewMode.Line;
     public bool IsMuted => SelectedMode == ViewMode.Muted;
-    [ObservableProperty] private bool _transparentBackground;
     [ObservableProperty] private bool _shadows = true;
     [ObservableProperty] private bool _documentLights = true;
     [ObservableProperty] private bool _windowPortals = true;
@@ -164,7 +164,7 @@ public partial class MainViewModel : ObservableObject
     partial void OnLineWeightChanged(double value)
     {
         OnPropertyChanged(nameof(LineWeightText));
-        if (IsLine) PushLook();
+        PushStyle();
     }
     public CameraData? Camera => _host?.Camera;
     private double? _frameAspect;
@@ -276,7 +276,7 @@ public partial class MainViewModel : ObservableObject
     }
     public bool ShowRhinoLights => CanUseDocumentLighting && UsesLighting;
     public bool ShowPhotoOptions => CanUseDocumentLighting && SelectedMode == ViewMode.Photo;
-    public bool ShowGhost => CanUseDocumentLighting && !IsLine;
+    public bool ShowGhost => CanUseDocumentLighting && SelectedMode.UsesGhost();
 
     public void WaitForSnapshot(string message)
     {
@@ -295,6 +295,7 @@ public partial class MainViewModel : ObservableObject
         _hasSnapshot = true;
         StatusMessage = WaitingForPreview;
         NotifySession();
+        RefreshAutoAoDistance();
     }
 
     private void NotifySession()
@@ -426,6 +427,10 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowRhinoLights));
         OnPropertyChanged(nameof(ShowPhotoOptions));
         OnPropertyChanged(nameof(ShowGhost));
+        NotifyStyle();
+        if (_suppressPush) return;
+        // Toon and Sketch take their sun from the time of day, whatever Photo's lighting is.
+        PushEnvironmentIfChanged();
         PushRenderOptions();
         PushLook();
     }
@@ -436,11 +441,13 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowPresets));
         OnPropertyChanged(nameof(ShowSun));
         OnPropertyChanged(nameof(ShowRotation));
+        OnPropertyChanged(nameof(ShowTime));
     }
 
     partial void OnLightingChanged(LightingSource value)
     {
         NotifyLighting();
+        if (_suppressPush) return;
         PushEnvironment();
         PushLook();
     }
@@ -479,21 +486,45 @@ public partial class MainViewModel : ObservableObject
         NotifyCamera();
     }
 
-    partial void OnTransparentBackgroundChanged(bool value) => PushRenderOptions();
     partial void OnShadowsChanged(bool value) => PushRenderOptions();
     partial void OnDocumentLightsChanged(bool value) => PushRenderOptions();
     partial void OnWindowPortalsChanged(bool value) => PushRenderOptions();
     partial void OnDocumentGroundChanged(bool value) => PushRenderOptions();
-    public RenderParams CurrentRenderOptions => new(SelectedMode, (uint)Math.Clamp(Math.Round(MaxSamples ?? 0), 0, 1_000_000),
-        Math.Clamp(ResolutionScale, 0.1, 4), (TransparentBackground ? RenderFlags.Transparent : 0) |
+    /// <summary>The render settings for the current mode, style and scene switches (see <see cref="RenderStyle.ToRenderParams"/>).</summary>
+    public RenderParams CurrentRenderOptions => CurrentStyle.ToRenderParams(SelectedMode,
+        (uint)Math.Clamp(Math.Round(MaxSamples ?? 0), 0, 1_000_000), Math.Clamp(ResolutionScale, 0.1, 4),
         (Shadows ? 0 : RenderFlags.NoShadows) | (DocumentLights ? 0 : RenderFlags.NoLamps) |
-        (WindowPortals ? 0 : RenderFlags.NoPortals) | (DocumentGround ? RenderFlags.Ground : 0));
+        (WindowPortals ? 0 : RenderFlags.NoPortals) | (DocumentGround ? RenderFlags.Ground : 0), _host?.Extents);
 
-    private void PushEnvironment() => _host?.SetEnvironment(Lighting.Resolve(SelectedPreset, TimeOfDay, Rotation),
-        Lighting == LightingSource.Rhino);
-    private void PushLook() => _host?.SetLook(Presets.ComposeLook(
-        Lighting == LightingSource.Local ? SelectedPreset : Presets.Default, SelectedMode, ExposureEv) with { LineWeight = (float)LineWeight });
-    private void PushRenderOptions() => _host?.SetRenderOptions(CurrentRenderOptions);
+    /// <summary>
+    /// The sky and sun for the current mode. Photo uses the chosen lighting. Toon and Sketch
+    /// light the model from the preset sun at the time of day (or from the camera, which needs
+    /// no sky). Other modes keep the chosen lighting, which they do not draw.
+    /// </summary>
+    private (EnvironmentData Light, bool FollowSun) ModeEnvironment => SelectedMode.UsesKeyLight()
+        ? (LightingSource.Local.Resolve(SelectedPreset, TimeOfDay, 0), false)
+        : (Lighting.Resolve(SelectedPreset, TimeOfDay, Rotation), Lighting == LightingSource.Rhino);
+    private (EnvironmentData Light, bool FollowSun)? _pushedEnvironment;
+    private RenderParams? _pushedOptions;
+
+    private void PushEnvironment()
+    {
+        var env = ModeEnvironment;
+        _pushedEnvironment = env;
+        _host?.SetEnvironment(env.Light, env.FollowSun);
+    }
+    private void PushEnvironmentIfChanged()
+    {
+        if (!_suppressPush && ModeEnvironment != _pushedEnvironment) PushEnvironment();
+    }
+    private void PushLook() => _host?.SetLook(CurrentStyle.ComposeLook(
+        Presets.LookPreset(Lighting, SelectedPreset), SelectedMode, ExposureEv));
+    private void PushRenderOptions()
+    {
+        var options = CurrentRenderOptions;
+        _pushedOptions = options;
+        _host?.SetRenderOptions(options);
+    }
 
     // ---- commands ----
 

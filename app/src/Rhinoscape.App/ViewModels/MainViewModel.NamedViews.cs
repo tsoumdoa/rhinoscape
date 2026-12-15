@@ -113,17 +113,24 @@ public partial class MainViewModel
         if (NamedViewItems.FirstOrDefault(i => i.Name == name) is { } item) SelectedNamedView = item;
     }
 
-    /// <summary>The current mode, preset, lighting, rotation, time, exposure, scene toggles and advanced render settings.</summary>
+    /// <summary>
+    /// The current mode and its style (surface, AO, toon, outlines, soft edges, background),
+    /// preset, lighting, rotation, time, exposure, shadows and advanced render settings.
+    /// </summary>
     public ViewSettings CaptureViewSettings() => new()
     {
-        Mode = SelectedMode.ToString(),
+        Mode = SelectedMode.Id(),
+        // A transparent background travels as TransparentBackground, as it always has.
+        Style = (CurrentStyle is { Background.Kind: BackgroundKind.Transparent } style
+            ? style with { Background = Look.Background.Scene } : CurrentStyle).ToStyleString(SelectedMode),
         PresetId = SelectedPreset.Id,
         Lighting = Lighting.Id,
         RotationDeg = Rotation,
         TimeOfDay = TimeOfDay,
         ExposureEv = ExposureEv,
         Shadows = Shadows,
-        TransparentBackground = TransparentBackground,
+        // For apps that predate Style: only a transparent background is what they would show.
+        TransparentBackground = Background == BackgroundKind.Transparent,
         MaxSamples = CurrentRenderOptions.MaxSamples,
         ResolutionScale = ResolutionScale,
     };
@@ -136,8 +143,24 @@ public partial class MainViewModel
     public IReadOnlyList<string> ApplyViewSettings(ViewSettings s)
     {
         var skipped = new List<string>();
-        if (Enum.TryParse<ViewMode>(s.Mode, ignoreCase: false, out var mode) && Enum.IsDefined(mode)) SelectedMode = mode;
+        var style = RenderStyle.FromStyleString(s.Style, skipped);
+        var styleKeys = ViewSettings.SplitStyle(s.Style).Select(p => p.Key).ToHashSet();
+        if (ViewModes.TryParse(s.Mode, out var mode)) SelectedMode = mode;
+        else if (s.Mode == "Clay")
+        {
+            // Clay was a mode before 0.1.0. It is now Photo with a clay surface.
+            SelectedMode = ViewMode.Photo;
+            if (!styleKeys.Contains("surface")) style = style with { Surface = SurfaceKind.Clay };
+        }
         else skipped.Add($"mode '{s.Mode}'");
+        // Settings saved before backgrounds existed only know the transparent switch.
+        if (!styleKeys.Contains("bg") && s.TransparentBackground) style = style with { Background = Look.Background.Transparent };
+        // Only a view saved in Resin carries the resin opacity and colour, and only one saved in
+        // another mode the clay colour (ToStyleString): a view keeps the current values of the
+        // settings its mode does not store.
+        if (!styleKeys.Contains("op") && SelectedMode != ViewMode.Resin) style = style with { ResinOpacity = ResinOpacity };
+        if (!styleKeys.Contains("rc") && SelectedMode != ViewMode.Resin) style = style with { ResinColor = ResinColor };
+        if (!styleKeys.Contains("clay") && SelectedMode == ViewMode.Resin) style = style with { ClayColor = ClayColor };
 
         if (LightingSources.FirstOrDefault(l => l.Id == s.Lighting) is { } lighting) Lighting = lighting;
         else skipped.Add($"lighting '{s.Lighting}'");
@@ -151,7 +174,7 @@ public partial class MainViewModel
         Rotation = Math.Round(rotation < 0 ? rotation + 360 : rotation);
 
         Shadows = s.Shadows;
-        TransparentBackground = s.TransparentBackground;
+        ApplyStyle(style);
         MaxSamples = Math.Min(s.MaxSamples, 65536u);
         ResolutionScale = Math.Clamp(s.ResolutionScale, 0.25, 2);
         return skipped;

@@ -12,6 +12,16 @@ public sealed class LightingSource
 
     public static readonly LightingSource Local = new("preset", "Preset lighting");
     public static readonly LightingSource Rhino = new("rhino", "Rhino sun");
+
+    /// <summary>The lighting saved in a scene file (<c>--lighting scene</c>). Use <see cref="ForScene"/> for the loaded one.</summary>
+    public static readonly LightingSource Scene = new("scene", "Scene lighting");
+
+    private EnvironmentData? _scene;
+
+    /// <summary>The saved lighting of a loaded scene file.</summary>
+    public static LightingSource ForScene(EnvironmentData environment) => new(Scene.Id, Scene.Label) { _scene = environment };
+
+    public bool IsScene => Id == Scene.Id;
     public static IReadOnlyList<LightingSource> Panoramas { get; } =
     [
         new("cloudy", "Overcast sky", "kloofendal_overcast_puresky"),
@@ -35,7 +45,8 @@ public sealed class LightingSource
 
     public EnvironmentData Resolve(Preset preset, double hour, double rotation)
     {
-        if (this == Local) return preset.Environment(hour);
+        if (_scene != null) return _scene;
+        if (this == Local || this == Scene) return preset.Environment(hour);
         if (this == Rhino) return Presets.Default.Environment(Presets.Default.DefaultHour);
         return new(EnvironmentKind.Hdri, new Rgb(1, 1, 1), 1, Vec3.UnitZ, 0,
             HdriPath: PathOnDisk, HdriRotationDeg: (float)rotation);

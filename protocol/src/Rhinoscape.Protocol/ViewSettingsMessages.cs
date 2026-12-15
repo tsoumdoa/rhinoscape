@@ -11,9 +11,21 @@ namespace Rhinoscape.Protocol;
 /// stable string ids (e.g. "Photo", "overcast", "rhino"), so the protocol does not depend on the
 /// app's enums; the app ignores ids it does not know.
 /// </summary>
+/// <remarks>
+/// <see cref="Style"/> holds the mode's own settings (surface, outlines, background, ...) as
+/// <c>key=value</c> pairs joined with <c>&amp;</c>. On the wire it follows the mode in the same
+/// string, <c>Mode?Style</c>, so the payload layout and the protocol version are unchanged: a
+/// peer built before it existed reads and stores the combined string as the mode, and an app
+/// that does not know the mode skips just that setting.
+/// </remarks>
 public sealed class ViewSettings : IEquatable<ViewSettings>
 {
+    /// <summary>Separates <see cref="Mode"/> and <see cref="Style"/> on the wire.</summary>
+    public const char StyleSeparator = '?';
+
     public string Mode { get; set; } = "";
+    /// <summary>The mode's settings as <c>key=value&amp;key=value</c>; empty for the defaults.</summary>
+    public string Style { get; set; } = "";
     public string PresetId { get; set; } = "";
     /// <summary>Lighting source id: "preset" (local preset lighting), "rhino" (the Rhino sun) or a bundled panorama id.</summary>
     public string Lighting { get; set; } = "";
@@ -30,7 +42,7 @@ public sealed class ViewSettings : IEquatable<ViewSettings>
 
     internal void Write(PayloadWriter w)
     {
-        w.Str(Mode); w.Str(PresetId); w.Str(Lighting); w.F64(RotationDeg); w.F64(TimeOfDay); w.F64(ExposureEv);
+        w.Str(WireMode); w.Str(PresetId); w.Str(Lighting); w.F64(RotationDeg); w.F64(TimeOfDay); w.F64(ExposureEv);
         w.Bool(Shadows); w.Bool(TransparentBackground); w.U32(MaxSamples); w.F64(ResolutionScale);
     }
 
@@ -38,7 +50,7 @@ public sealed class ViewSettings : IEquatable<ViewSettings>
     {
         var s = new ViewSettings
         {
-            Mode = r.Str(), PresetId = r.Str(), Lighting = r.Str(), RotationDeg = r.F64(), TimeOfDay = r.F64(), ExposureEv = r.F64(),
+            WireMode = r.Str(), PresetId = r.Str(), Lighting = r.Str(), RotationDeg = r.F64(), TimeOfDay = r.F64(), ExposureEv = r.F64(),
             Shadows = r.Bool(), TransparentBackground = r.Bool(), MaxSamples = r.U32(), ResolutionScale = r.F64(),
         };
         if (!IsFinite(s.RotationDeg) || !IsFinite(s.TimeOfDay) || !IsFinite(s.ExposureEv) || !IsFinite(s.ResolutionScale))
@@ -46,18 +58,54 @@ public sealed class ViewSettings : IEquatable<ViewSettings>
         return s;
     }
 
+    /// <summary>Mode and style as one string, <c>Mode?Style</c> (just the mode when the style is empty).</summary>
+    public string WireMode
+    {
+        get => string.IsNullOrEmpty(Style) ? Mode : Mode + StyleSeparator + Style;
+        set
+        {
+            value ??= "";
+            int at = value.IndexOf(StyleSeparator);
+            Mode = at < 0 ? value : value.Substring(0, at);
+            Style = at < 0 ? "" : value.Substring(at + 1);
+        }
+    }
+
+    /// <summary>
+    /// The style's pairs in order. A pair without '=' has an empty value; empty pairs are dropped.
+    /// Values are not escaped: keys and values never contain '&amp;' or '='.
+    /// </summary>
+    public static List<KeyValuePair<string, string>> SplitStyle(string? style)
+    {
+        var pairs = new List<KeyValuePair<string, string>>();
+        if (string.IsNullOrEmpty(style)) return pairs;
+        foreach (var part in style!.Split('&'))
+        {
+            if (part.Length == 0) continue;
+            int eq = part.IndexOf('=');
+            pairs.Add(eq < 0 ? new KeyValuePair<string, string>(part, "")
+                             : new KeyValuePair<string, string>(part.Substring(0, eq), part.Substring(eq + 1)));
+        }
+        return pairs;
+    }
+
+    /// <summary>The inverse of <see cref="SplitStyle"/>.</summary>
+    public static string JoinStyle(IEnumerable<KeyValuePair<string, string>> pairs) =>
+        string.Join("&", pairs.Select(p => p.Key + "=" + p.Value));
+
     private static bool IsFinite(double d) => !double.IsNaN(d) && !double.IsInfinity(d);
 
     public ViewSettings Clone() => (ViewSettings)MemberwiseClone();
 
     public bool Equals(ViewSettings? o) => o is not null &&
-        Mode == o.Mode && PresetId == o.PresetId && Lighting == o.Lighting && RotationDeg.Equals(o.RotationDeg) &&
+        Mode == o.Mode && Style == o.Style && PresetId == o.PresetId && Lighting == o.Lighting && RotationDeg.Equals(o.RotationDeg) &&
         TimeOfDay.Equals(o.TimeOfDay) && ExposureEv.Equals(o.ExposureEv) && Shadows == o.Shadows &&
         TransparentBackground == o.TransparentBackground && MaxSamples == o.MaxSamples && ResolutionScale.Equals(o.ResolutionScale);
     public override bool Equals(object? obj) => obj is ViewSettings s && Equals(s);
     public override int GetHashCode() => (Mode, PresetId, Lighting, RotationDeg, TimeOfDay, ExposureEv).GetHashCode();
     public override string ToString() =>
-        $"{Mode}/{(Lighting == "preset" ? PresetId : Lighting)} ev={ExposureEv:0.##} hour={TimeOfDay:0.##} rot={RotationDeg:0}";
+        $"{Mode}/{(Lighting == "preset" ? PresetId : Lighting)} ev={ExposureEv:0.##} hour={TimeOfDay:0.##} rot={RotationDeg:0}" +
+        (Style.Length > 0 ? " " + Style : "");
 }
 
 /// <summary>One named view of the document, as listed to the app.</summary>

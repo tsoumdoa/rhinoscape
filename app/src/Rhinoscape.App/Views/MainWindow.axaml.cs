@@ -119,6 +119,15 @@ public partial class MainWindow : Window
 
     private void EnterFocusView(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => SetFocusView(true);
 
+    private void ChooseMode(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_vm != null && sender is Button { Tag: Look.ViewMode mode }) _vm.SelectedMode = mode;
+        MoreModes.Flyout?.Hide();
+    }
+
+    // An unfinished colour is dropped when the field loses focus: it shows the colour in use.
+    private void ColourFieldLostFocus(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => _vm?.RefreshColourText();
+
     private void SetFocusView(bool focus)
     {
         if (focus != Toolbar.IsVisible) return;

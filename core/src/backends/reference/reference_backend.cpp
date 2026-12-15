@@ -1,6 +1,8 @@
 #include "reference_backend.h"
 
 #include "../../parallel.h"
+#include "../../ground_matte.h"
+#include "../../key_light.h"
 
 #include <algorithm>
 #include <barrier>
@@ -31,6 +33,8 @@ struct MatRec {
     float metallic = 0, roughness = 0.5f, specular = 0.5f, transmission = 0, alpha = 1;
     Vec3 emission{0, 0, 0};
     bool shadow_transparent = false;
+    bool own_shader = false; // keeps its shading under a Photo surface override (see-through, emissive)
+    bool glass = false;      // clear glass in the stylised modes
 };
 
 struct InstRec {
@@ -41,6 +45,7 @@ struct InstRec {
     float object_index = 0;
     uint64_t key = 0; // scene instance id (stable tie-break)
     bool cast_shadows = true;
+    bool ghost = false, glazing = false; // layer flags
 };
 
 // Inverts the affine part of a row-major 4x4 (column-vector) matrix.
@@ -94,12 +99,14 @@ struct ReferenceBackend::World {
         });
         return found;
     }
-    bool occluded(Vec3 o, Vec3 d, float tmin, float tmax, bool photo) const {
+    // see_through: the stylised modes' rule (glass, ghost and glazing layers never occlude).
+    bool occluded(Vec3 o, Vec3 d, float tmin, float tmax, bool photo, bool see_through = false) const {
         if (!shadows) return false;
         const Vec3 inv = safe_inverse(d);
         return traverse(tlas, o, inv, tmin, tmax, [&](uint32_t i, float& tm) {
             const InstRec& r = inst[i];
             if (!r.cast_shadows || (photo && mats[r.mat].shadow_transparent)) return false;
+            if (see_through && (mats[r.mat].glass || r.ghost || r.glazing)) return false;
             return r.blas->occluded(r.to_object.point(o), r.to_object.vector(d), tmin, tm);
         });
     }
@@ -217,6 +224,10 @@ void ReferenceBackend::prepare_world(std::shared_ptr<const SceneSnapshot> scene,
         r.alpha = std::clamp(m.alpha, 0.0f, 1.0f);
         r.emission = v3(m.emission_color) * m.emission_strength;
         r.shadow_transparent = r.transmission >= 0.5f || r.alpha < 0.5f;
+        r.own_shader = m.transmission > 0 || m.alpha < 1 || (m.emission_strength > 0 && m.emission_color != std::array<float, 3>{0, 0, 0});
+        for (const Texture& t : m.textures)
+            r.own_shader |= t.slot == RS_TEX_ALPHA || t.slot == RS_TEX_TRANSMISSION;
+        r.glass = m.transmission >= 0.4f;
         mat_index[id] = uint32_t(w->mats.size());
         w->mats.push_back(r);
     }
@@ -275,6 +286,7 @@ void ReferenceBackend::prepare_world(std::shared_ptr<const SceneSnapshot> scene,
         r.mat = mi == mat_index.end() ? 0 : mi->second;
         auto li = scene->layers.find(p.inst->layer_id);
         r.layer_color = li == scene->layers.end() ? Vec3{0.8f, 0.8f, 0.8f} : v3(li->second.color);
+        if (li != scene->layers.end()) r.ghost = li->second.ghost, r.glazing = li->second.glazing;
         r.object_index = float(p.inst->object_index);
         r.cast_shadows = p.inst->cast_shadows;
         r.key = p.id;
@@ -346,6 +358,13 @@ struct CameraRays {
 struct PixelSample {
     Vec3 color, albedo, normal;
     float depth = kInf, ao = 1, id = -1;
+    float matte = 0; // transparent film: the ground's shadow opacity (ground_matte.h)
+    // Transparent film: coverage of a camera ray that left the scene through
+    // see-through surfaces (glass, cut-outs, x-ray shells); -1 = not such a ray.
+    float alpha = -1;
+    // Resin over a transparent film: what such a ray lets through of the
+    // backdrop, per channel (FrameBuffers::transmit).
+    Vec3 transmit{};
 };
 
 Vec3 random_unit(Rng& rng) {
@@ -358,6 +377,39 @@ Vec3 random_unit(Rng& rng) {
 Vec3 clamp_contrib(Vec3 c, float m) {
     const float mx = max_comp(c);
     return mx > m ? c * (m / mx) : c;
+}
+
+// ---- API 0.7 modes: approximations of the Cycles backend's shading
+// (cycles_materials.cpp build_mode_graph); same colours and tone levels.
+
+Vec3 mode_background(rs_mode m) {
+    if (m == RS_MODE_TOON) return {0.80f, 0.85f, 0.90f};
+    if (m == RS_MODE_XRAY) return {0.006f, 0.010f, 0.022f};
+    if (m == RS_MODE_AO) return {0.78f, 0.80f, 0.83f};
+    return {1, 1, 1};
+}
+
+Vec3 default_clay(rs_mode m) {
+    if (m == RS_MODE_RESIN) return v3(kDefaultResinTint);
+    return m == RS_MODE_XRAY ? Vec3{0.62f, 0.80f, 1.0f} : Vec3{0.80f, 0.77f, 0.71f};
+}
+
+// Toon tone of band k per channel (key_light.h, as the Cycles backend).
+Vec3 toon_level(uint32_t bands, uint32_t k) {
+    const auto l = toon::level(bands, k);
+    return {l[0], l[1], l[2]};
+}
+
+// Hue and saturation (x 0.8) at full brightness: the x-ray glow tint.
+Vec3 bright_hue(Vec3 c) {
+    const float mx = max_comp(c), mn = std::min(c.x, std::min(c.y, c.z));
+    if (mx <= 1e-6f) return {1, 1, 1};
+    const float s = (mx - mn) / mx * 0.8f;
+    const Vec3 n = c / mx; // value 1, original saturation
+    // Scale the distance from white by the reduced saturation.
+    const float s0 = (mx - mn) / mx;
+    const float k = s0 > 1e-6f ? s / s0 : 0.0f;
+    return Vec3{1, 1, 1} + (n - Vec3{1, 1, 1}) * k;
 }
 
 } // namespace
@@ -394,7 +446,8 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
     }
     if (cancel_.load()) return;
     if (st.mode == RS_MODE_MUTED) world_->setup_environment(muted_sky());
-    world_->shadows = st.shadows;
+    // AO mode is all occlusion. Resin casts no shadows: light soaks through the cast.
+    world_->shadows = (st.shadows || st.mode == RS_MODE_AO) && st.mode != RS_MODE_RESIN;
     const World& world = *world_;
 
     const float scale = (st.preview_scale > 0 && st.preview_scale <= 1) ? st.preview_scale : 1.0f;
@@ -406,8 +459,68 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
     rs_mode mode = st.mode;
     if (mode == RS_MODE_MUTED) mode = RS_MODE_PHOTO;
     const bool photo = mode == RS_MODE_PHOTO;
-    const int max_depth = photo ? 8 : 3;
+    const bool ao_mode = mode == RS_MODE_AO, toon = mode == RS_MODE_TOON, xray = mode == RS_MODE_XRAY;
+    const bool stylised = ao_mode || toon || xray;
+    // Resin: Photo's light, every surface a resin layer (cycles_materials.cpp resin_surface).
+    const bool resin = mode == RS_MODE_RESIN;
+    const float resin_global = std::clamp(st.resin_opacity, 0.0f, 1.0f);
+    // Sketch and Blueprint shade like Line (the display stage draws them).
+    const bool line_like = mode == RS_MODE_LINE || mode == RS_MODE_SKETCH || mode == RS_MODE_BLUEPRINT;
+    // Stylised modes and Resin: every loop step is a surface layer (glass, cut-outs, x-ray shells).
+    const int max_depth = photo ? 8 : resin ? 64 : xray ? 96 : stylised ? 24 : 3;
     const float ao_dist = st.ao_distance > 0 ? st.ao_distance : 1.0f;
+    const float ao_strength = std::clamp(st.ao_strength > 0 ? st.ao_strength : 1.0f, 0.25f, 4.0f);
+    const uint32_t bands = std::clamp(st.toon_bands ? st.toon_bands : 3u, 2u, 5u);
+    const Vec3 clay = st.clay_color == std::array<float, 3>{0, 0, 0} ? default_clay(mode) : v3(st.clay_color);
+    // The toon key light (key_light.h): a direction, or a point near the camera.
+    const keylight::KeyLight kl = toon && scene ? keylight::key_light(*scene, st.toon_light) : keylight::KeyLight{};
+    const Vec3 key_dir = normalize(Vec3{float(kl.direction[0]), float(kl.direction[1]), float(kl.direction[2])});
+    const Vec3 key_pos{float(kl.position[0]), float(kl.position[1]), float(kl.position[2])};
+    // Direction to the key light and how far shadow rays go.
+    auto key_at = [&](Vec3 p, float& tmax) {
+        if (!kl.point) {
+            tmax = kInf;
+            return key_dir;
+        }
+        const Vec3 d = key_pos - p;
+        tmax = length(d);
+        return tmax > 0 ? d / tmax : key_dir;
+    };
+    const Vec3 bg_colour = mode_background(mode);
+    // AO and Toon ground (RS_RENDER_GROUND): a plane under the model. Over a
+    // transparent film it is invisible and leaves only its shadow in alpha
+    // (ground_matte.h); Photo then gets one too, as the Cycles backend's
+    // shadow catcher (the document ground of an opaque Photo is not modelled).
+    const bool shadow_ground = st.transparent && (ao_mode || toon || st.mode == RS_MODE_PHOTO);
+    const bool ground = (ao_mode || toon || shadow_ground) && st.ground && !world.inst.empty();
+    float ground_z = 0, ground_r = 0;
+    Vec3 ground_c{};
+    if (ground) {
+        const Aabb b = world.tlas.bounds();
+        ground_z = scene && scene->environment.ground_mode == 1 ? float(scene->environment.ground_elevation) : b.lo.z - 1e-4f;
+        ground_c = (b.lo + b.hi) * 0.5f;
+        ground_r = ground::half_size(b.hi.x - b.lo.x, b.hi.y - b.lo.y, b.hi.z - b.lo.z);
+    }
+    // The colour a surface takes in the override and stylised modes.
+    // AO and Toon lay the material or layer colour over the clay colour at
+    // color_amount (fade_over_clay, backend.h); ghosts keep their glass colour.
+    const float color_amount = (ao_mode || toon) && (st.surface == RS_SURFACE_MATERIAL || st.surface == RS_SURFACE_LAYER)
+                                   ? std::clamp(st.color_amount, 0.0f, 1.0f)
+                                   : 1.0f;
+    auto faded = [&](Vec3 c) {
+        if (color_amount >= 1.0f) return c;
+        return Vec3{fade_over_clay(clay.x, c.x, color_amount), fade_over_clay(clay.y, c.y, color_amount),
+                    fade_over_clay(clay.z, c.z, color_amount)};
+    };
+    const Vec3 ghost_colour{.68f, .84f, .94f};
+    auto surface_colour = [&](const InstRec& ir, const MatRec& m) {
+        // Resin: a ghosted layer stays its pale glass whatever the surface, as
+        // in the Cycles backend, which keeps its ghost material there.
+        if (resin && ir.ghost) return ghost_colour;
+        if (st.surface == RS_SURFACE_CLAY) return clay;
+        if (st.surface == RS_SURFACE_LAYER) return faded(ir.layer_color);
+        return ir.ghost ? ghost_colour : faded(m.base);
+    };
 
     FrameBuffers fb;
     fb.width = W, fb.height = H;
@@ -420,6 +533,9 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
     std::vector<float> acc(npix * 4, 0.0f);   // rgb + ao
     std::vector<float> acc_aux(npix * 6, 0.0f); // albedo rgb + normal xyz
     std::vector<float> coverage(st.transparent ? npix : 0);
+    const bool tinted = resin && st.transparent; // FrameBuffers::transmit
+    std::vector<float> acc_transmit(tinted ? npix * 3 : 0, 0.0f);
+    if (tinted) fb.transmit.assign(npix * 3, 0.0f);
 
     auto trace = [&](uint32_t x, uint32_t y, uint32_t sample) {
         Rng rng((uint64_t(sample) << 32) ^ (uint64_t(y) * W + x));
@@ -429,11 +545,90 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
         PixelSample out;
         Vec3 T{1, 1, 1};
         bool last_specular = true;
+        bool camera_ray = true; // still the camera ray: only passed straight through surfaces
         for (int depth = 0; depth < max_depth; ++depth) {
             Hit hit;
-            if (!world.intersect(ray.o, ray.d, ray.tmin, ray.tmax, hit)) {
-                if (depth == 0 && st.transparent) break;
-                Vec3 bg = mode == RS_MODE_LINE ? Vec3{1, 1, 1} : world.sky(ray.d, last_specular);
+            const bool hit_scene = world.intersect(ray.o, ray.d, ray.tmin, ray.tmax, hit);
+            if (ground) {
+                // Ground plane: shaded like an opaque surface of the background
+                // colour; no object id (it belongs to the background).
+                const float tg = std::fabs(ray.d.z) > 1e-8f ? (ground_z - ray.o.z) / ray.d.z : -1.0f;
+                const Vec3 pg = ray.o + ray.d * tg;
+                if (tg > ray.tmin && (!hit_scene || tg < hit.t) && tg < ray.tmax &&
+                    std::fabs(pg.x - ground_c.x) < ground_r && std::fabs(pg.y - ground_c.y) < ground_r) {
+                    const Vec3 n{0, 0, ray.d.z < 0 ? 1.0f : -1.0f};
+                    const Vec3 po = pg + n * (5e-5f * std::max(1.0f, max_comp(vmax(pg, -pg))));
+                    if (shadow_ground) {
+                        // Shadow only: the share of the light the model takes
+                        // away (1 - shadowed / unshadowed), black, faded with
+                        // distance. AO: the occlusion; Toon: the shade band;
+                        // Photo: sun and sky.
+                        float lit = 1;
+                        auto lum = [](Vec3 v) { return 0.2126f * v.x + 0.7152f * v.y + 0.0722f * v.z; };
+                        if (ao_mode) {
+                            int open = 0;
+                            for (int k = 0; k < 4; ++k)
+                                open += !world.occluded(po, cosine_hemisphere(n, rng.uniform(), rng.uniform()), 0.0f, ao_dist, true, true);
+                            lit = std::pow(float(open) / 4.0f, ao_strength);
+                        } else if (toon) {
+                            float kt;
+                            const Vec3 key = key_at(po, kt);
+                            const Vec3 shade = toon_level(2, 0);
+                            if (dot(n, key) > 0 && world.occluded(po, key, 0.0f, kt, true, true))
+                                lit = (shade.x + shade.y + shade.z) / 3.0f;
+                        } else {
+                            float sky = 0, sky_seen = 0; // four sky rays, as the AO ground
+                            for (int k = 0; k < 4; ++k) {
+                                const Vec3 sd = cosine_hemisphere(n, rng.uniform(), rng.uniform());
+                                const float l = lum(world.sky(sd, false)) * (kPi / 4.0f);
+                                sky += l;
+                                if (!world.occluded(po, sd, 0.0f, kInf, true)) sky_seen += l;
+                            }
+                            float sun = 0, sun_seen = 0;
+                            const float c = dot(n, world.sun_dir);
+                            if (world.env.kind == RS_ENV_SUN_SKY && world.env.sun_strength > 0 && c > 0) {
+                                sun = lum(world.sun_color) * world.env.sun_strength * c;
+                                sun_seen = world.occluded(po, world.sun_dir, 0.0f, kInf, true) ? 0.0f : sun;
+                            }
+                            lit = sky + sun > 0 ? (sky_seen + sun_seen) / (sky + sun) : 1.0f;
+                        }
+                        const float fade = ground::shadow_fade(std::hypot(pg.x - ground_c.x, pg.y - ground_c.y), ground_r);
+                        out.matte = max_comp(T) * (1.0f - lit) * fade;
+                        break;
+                    }
+                    float shade = 1;
+                    if (ao_mode) {
+                        int open = 0;
+                        for (int k = 0; k < 4; ++k)
+                            open += !world.occluded(po, cosine_hemisphere(n, rng.uniform(), rng.uniform()), 0.0f, ao_dist, true, true);
+                        shade = std::pow(float(open) / 4.0f, ao_strength);
+                        out.color += T * bg_colour * shade;
+                    } else {
+                        float kt;
+                        const Vec3 key = key_at(po, kt);
+                        const bool dark = dot(n, key) <= 0 || world.occluded(po, key, 0.0f, kt, true, true);
+                        out.color += T * bg_colour * (dark ? toon_level(2, 0) : Vec3{1, 1, 1});
+                    }
+                    break;
+                }
+            }
+            if (!hit_scene) {
+                if (depth == 0 && st.transparent) {
+                    out.transmit = {1, 1, 1};
+                    break;
+                }
+                if (camera_ray && st.transparent) {
+                    // Through glass, a cut-out or x-ray shells and out of the scene:
+                    // no background here either, and only what those surfaces hold
+                    // back counts as coverage, so a backdrop shows through them.
+                    // Resin layers are tinted: coverage is the mean they hold back
+                    // (as Cycles' film), and the tint goes to the transmit buffer.
+                    const float through = resin ? (T.x + T.y + T.z) / 3.0f : max_comp(T);
+                    out.alpha = std::clamp(1.0f - through, 0.0f, 1.0f);
+                    out.transmit = T;
+                    break;
+                }
+                Vec3 bg = line_like ? Vec3{1, 1, 1} : stylised ? bg_colour : world.sky(ray.d, last_specular);
                 Vec3 c = T * bg;
                 out.color += depth > 0 ? clamp_contrib(c, 32.0f) : c;
                 break;
@@ -448,20 +643,98 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
             const Vec3 p_out = p + ng * eps;
             const MatRec& m = world.mats[ir.mat];
 
-            Vec3 albedo = mode == RS_MODE_LINE ? ir.layer_color : (photo ? m.base : Vec3{0.8f, 0.8f, 0.8f});
+            // Photo white model: opaque surfaces take the override colour as a
+            // matte diffuse; glass, cut-outs, emitters and ghosts keep their own.
+            const bool override_surface = photo && st.surface != RS_SURFACE_MATERIAL && !m.own_shader && !ir.ghost;
+            Vec3 albedo = line_like ? ir.layer_color
+                          : (stylised || resin || override_surface) ? surface_colour(ir, m)
+                          : (photo ? m.base : Vec3{0.8f, 0.8f, 0.8f});
             if (depth == 0) {
                 out.albedo = albedo;
                 out.normal = ns;
                 out.depth = hit.t;
                 out.id = ir.object_index;
                 Vec3 ad = cosine_hemisphere(ns, rng.uniform(), rng.uniform());
-                out.ao = world.occluded(p_out, ad, 0.0f, ao_dist, photo) ? 0.0f : 1.0f;
-                if (mode == RS_MODE_LINE) {
+                out.ao = world.occluded(p_out, ad, 0.0f, ao_dist, photo || stylised, stylised) ? 0.0f : 1.0f;
+                if (line_like) {
                     out.color = ir.layer_color * out.ao;
                     break;
                 }
             }
-            if (photo) {
+            if (stylised) {
+                const Vec3 c = albedo;
+                const Ray through{p - ng * eps, ray.d, 0.0f, kInf};
+                if (m.alpha < 1.0f && rng.uniform() >= m.alpha) { // cut-out
+                    ray = through;
+                    continue;
+                }
+                const bool glass = m.glass || ir.ghost || ir.glazing;
+                if (xray) {
+                    // See-through shell, glowing at grazing angles.
+                    const float f = 1.0f - std::fabs(dot(ns, ray.d));
+                    float glow = 0.85f * std::pow(f, 6.0f) + 0.014f;
+                    if (glass) glow *= 0.5f;
+                    const Vec3 g = st.surface == RS_SURFACE_CLAY ? clay : bright_hue(c);
+                    out.color += T * g * glow;
+                    T *= std::clamp(0.96f - 0.35f * f * f, 0.0f, 1.0f);
+                    ray = through;
+                    continue;
+                }
+                if (glass) { // faint (AO) or light (Toon) tint, mostly see-through
+                    Vec3 tint = st.surface == RS_SURFACE_CLAY && !ir.ghost ? Vec3{0.80f, 0.88f, 0.94f} : lerp(c, {1, 1, 1}, 0.5f);
+                    if (toon) tint = lerp(tint, {1, 1, 1}, 0.3f);
+                    const float a = ao_mode ? 0.15f : 0.3f;
+                    out.color += T * tint * a;
+                    T *= 1.0f - a;
+                    ray = through;
+                    continue;
+                }
+                if (ao_mode) {
+                    int open = 0;
+                    for (int k = 0; k < 4; ++k)
+                        open += !world.occluded(p_out, cosine_hemisphere(ns, rng.uniform(), rng.uniform()), 0.0f, ao_dist, true, true);
+                    out.color += T * c * std::pow(float(open) / 4.0f, ao_strength);
+                } else { // toon: flat bands from the key light, hard cast shadows
+                    float kt;
+                    const Vec3 key = key_at(p_out, kt);
+                    const float nl = dot(ns, key);
+                    uint32_t band = 0;
+                    if (dot(ng, key) > 0 && !world.occluded(p_out, key, 0.0f, kt, true, true))
+                        for (uint32_t k = 1; k < bands; ++k)
+                            if (nl > toon::threshold(bands, k)) band = k;
+                    out.color += T * c * toon_level(bands, band);
+                }
+                break;
+            }
+            if (resin) {
+                // Cut-outs pass straight through; otherwise the tinted
+                // see-through part or the matte plastic body, by the same
+                // opacity as the Cycles graph (backend.h). The body's
+                // translucency is left out.
+                const Ray through{p - ng * eps, ray.d, 0.0f, kInf};
+                if (!ir.ghost && m.alpha < 1.0f && rng.uniform() >= m.alpha) {
+                    ray = through;
+                    continue;
+                }
+                const float facing = 1.0f - std::fabs(dot(ns, ray.d));
+                const float transmission = ir.ghost || ir.glazing ? 1.0f : m.transmission;
+                const float opacity =
+                    resin_edge_opacity(resin_layer_opacity(resin_opacity(resin_global, transmission)), facing);
+                if (rng.uniform() >= opacity) {
+                    T *= v3(resin_tint({albedo.x, albedo.y, albedo.z}, resin_pigment(resin_global, transmission)));
+                    ray = through;
+                    if (camera_ray) {
+                        // Frost (kResinHaze): scattered about the view direction,
+                        // unless that would turn the ray back out of the surface.
+                        auto tent = [&] { return (rng.uniform() + rng.uniform() - 1.0f) * kResinHaze; };
+                        const float hx = tent(), hy = tent(), hz = tent();
+                        const Vec3 onward = normalize(ray.d + Vec3{hx, hy, hz});
+                        if (dot(onward, ng) < 0) ray.d = onward;
+                    }
+                    continue;
+                }
+            }
+            if (photo && !override_surface) {
                 out.color += T * m.emission;
                 if (m.alpha < 1.0f && rng.uniform() >= m.alpha) { // cut-out: pass through
                     ray = {p - ng * eps, ray.d, 0.0f, kInf};
@@ -485,16 +758,18 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
                     T *= lerp(Vec3{1, 1, 1}, m.base, m.metallic);
                     ray = {p_out, dir, 0.0f, kInf};
                     last_specular = a < 0.02f;
+                    camera_ray = false;
                     continue;
                 }
             }
             // Diffuse: next-event estimation towards the sun, then a cosine bounce.
-            out.color += T * albedo * world.sun_light(p_out, ns, rng, photo);
+            out.color += T * albedo * world.sun_light(p_out, ns, rng, photo || resin);
             Vec3 dir = cosine_hemisphere(ns, rng.uniform(), rng.uniform());
             if (dot(dir, ng) <= 0) break;
             T *= albedo;
             ray = {p_out, dir, 0.0f, kInf};
             last_specular = false;
+            camera_ray = false;
             if (max_comp(T) < 1e-3f) break;
         }
         return out;
@@ -521,7 +796,15 @@ void ReferenceBackend::run(std::function<void(FrameBuffers&, bool)> on_frame) {
             for (uint32_t x = x0; x < x1; ++x) {
                 const size_t i = size_t(y) * W + x;
                 const PixelSample s = trace(x, y, sample);
-                if (st.transparent && s.id >= 0) coverage[i] += 1.0f;
+                if (st.transparent) coverage[i] += s.alpha >= 0 ? s.alpha : s.id >= 0 ? 1.0f : s.matte;
+                if (tinted) {
+                    float* t = &acc_transmit[i * 3];
+                    t[0] += s.transmit.x, t[1] += s.transmit.y, t[2] += s.transmit.z;
+                    if (resolve) {
+                        float* o = &fb.transmit[i * 3];
+                        o[0] = t[0] * inv_n, o[1] = t[1] * inv_n, o[2] = t[2] * inv_n;
+                    }
+                }
                 float* a = &acc[i * 4];
                 a[0] += s.color.x, a[1] += s.color.y, a[2] += s.color.z, a[3] += s.ao;
                 float* b = &acc_aux[i * 6];

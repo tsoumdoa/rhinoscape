@@ -489,10 +489,12 @@ void blur_axis(const std::vector<float>& src, std::vector<float>& dst, uint32_t 
     }, threads, 4);
 }
 
-} // namespace
-
-float log_average_luminance(const float* rgba, uint32_t width, uint32_t height, size_t stride_floats) {
-    if (!rgba || width == 0 || height == 0) return 0.0f;
+// One pass over a subsampled frame. With a depth pass, a background pixel (no
+// geometry: sky, backdrop, the world's ground) counts 1/kMeterGeometryWeight
+// as much as a pixel of the model.
+Metering meter(const float* rgba, const float* depth, uint32_t width, uint32_t height, size_t stride_floats) {
+    Metering m;
+    if (!rgba || width == 0 || height == 0) return m;
     const double pixels = double(width) * height;
     const uint32_t step = std::max<uint32_t>(1, uint32_t(std::sqrt(pixels / 65536.0)));
     // Quarter-stop bins retain exact log sums, including for a uniform frame.
@@ -501,36 +503,80 @@ float log_average_luminance(const float* rgba, uint32_t width, uint32_t height, 
     uint64_t n = 0;
     for (uint32_t y = step / 2; y < height; y += step) {
         const float* row = rgba + size_t(y) * stride_floats;
+        const float* drow = depth ? depth + size_t(y) * width : nullptr;
         for (uint32_t x = step / 2; x < width; x += step) {
             const float* p = row + size_t(x) * 4;
             if (!(p[3] > 0)) continue;
             float l = luminance(p[0], p[1], p[2]);
             if (!std::isfinite(l) || l <= 0) continue;
+            const uint64_t weight = drow && std::isfinite(drow[x]) ? kMeterGeometryWeight : 1;
             const double ev = std::log2(double(std::clamp(l, 1e-6f, 1e6f)));
             auto& bin = bins[size_t((ev + 20) * 4)];
-            bin.sum += ev;
-            ++bin.count;
-            ++n;
+            bin.sum += ev * double(weight);
+            bin.count += weight;
+            n += weight;
         }
     }
-    if (!n) return 0;
+    if (!n) return m;
     // Trim deep shadows and bright windows before averaging the room in EV.
     const uint64_t first = n / 20, last = n - n / 5;
+    const uint64_t high = n - 1 - (n - 1) / 20; // rank of the highlight percentile
     double sum = 0;
     uint64_t start = 0;
     for (const auto& bin : bins) {
         const uint64_t end = start + bin.count;
         const auto lo = std::max(start, first), hi = std::min(end, last);
         if (hi > lo) sum += bin.sum * double(hi - lo) / double(bin.count);
+        if (high >= start && high < end) m.highlight = float(std::exp2(bin.sum / double(bin.count)));
         start = end;
     }
-    return float(std::exp2(sum / double(last - first)));
+    m.average = float(std::exp2(sum / double(last - first)));
+    return m;
+}
+
+} // namespace
+
+float log_average_luminance(const float* rgba, uint32_t width, uint32_t height, size_t stride_floats) {
+    return meter(rgba, nullptr, width, height, stride_floats).average;
+}
+
+Metering meter_frame(const float* rgba, const float* depth, uint32_t width, uint32_t height) {
+    return meter(rgba, depth, width, height, size_t(width) * 4);
+}
+
+float ToneContrast::gain(float lum) const {
+    if (!active || !(lum > kMinLum)) return 1.0f;
+    const float pos = std::clamp((fast_log2f(lum) - kLog2MiddleGrey - kMinStops) * kStepsPerStop, 0.0f, float(kSize - 1));
+    const int i = std::min(int(pos), kSize - 2);
+    const float f = pos - float(i);
+    return table[size_t(i)] + (table[size_t(i) + 1] - table[size_t(i)]) * f;
+}
+
+ToneContrast tone_contrast(float contrast) {
+    ToneContrast t;
+    if (!(contrast > 0) || !std::isfinite(contrast) || contrast == 1.0f) return t;
+    const float hi = std::max(0.1f, 1.0f + kContrastHighlights * (contrast - 1.0f));
+    const float lo = std::max(0.1f, 1.0f + kContrastShadows * (contrast - 1.0f));
+    for (int i = 0; i < ToneContrast::kSize; ++i) {
+        const float s = ToneContrast::kMinStops + float(i) / ToneContrast::kStepsPerStop; // stops from middle grey
+        const float blend = 1.0f / (1.0f + std::exp(-s / kContrastBlendStops));
+        t.table[size_t(i)] = std::exp2(s * (lo + (hi - lo) * blend) - s);
+    }
+    t.active = true;
+    return t;
 }
 
 float exposure_scale(const rs_look_desc& look, float log_avg) {
+    return exposure_scale(look, Metering{log_avg, 0.0f});
+}
+
+float exposure_scale(const rs_look_desc& look, const Metering& m) {
     float ev = look.exposure_ev;
     if (look.auto_exposure) {
-        float meter_ev = log_avg > 0 ? std::log2(kMiddleGrey / log_avg) : kAutoExposureMaxEv;
+        float meter_ev = m.average > 0 ? std::log2(kMiddleGrey / m.average) : kAutoExposureMaxEv;
+        // A frame whose highlights would stay dull (a pale model, a white
+        // room, an overcast day) is exposed up until they reach kAnchorWhite.
+        if (m.average > 0 && m.highlight > 0) meter_ev = std::max(meter_ev, std::log2(kAnchorWhite / m.highlight));
         ev += std::clamp(meter_ev, kAutoExposureMinEv, kAutoExposureMaxEv);
     }
     return std::exp2(ev);
@@ -593,13 +639,6 @@ float srgb_encode(float l) {
     if (!(l > 0.0f)) return 0.0f;
     if (l >= 1.0f) return 1.0f;
     return l <= 0.0031308f ? 12.92f * l : 1.055f * std::pow(l, 1.0f / 2.4f) - 0.055f;
-}
-
-float contrast_curve(float v, float contrast) {
-    v = std::clamp(v, 0.0f, 1.0f);
-    if (contrast == 1.0f) return v;
-    const float a = std::pow(v, contrast), b = std::pow(1.0f - v, contrast);
-    return a + b > 0 ? a / (a + b) : v;
 }
 
 float Haze::factor(float d) const {
@@ -694,13 +733,14 @@ void apply(const float* rgba, uint32_t w, uint32_t h, const rs_look_desc& look, 
     if (!rgba || !out || w == 0 || h == 0) return;
     const float haze_in = std::isfinite(look.haze) ? look.haze : 0.0f;
     const bool want_haze = depth && haze_in > 0;
-    const float log_avg = (look.auto_exposure || want_haze) ? log_average_luminance(rgba, w, h, size_t(w) * 4) : 0.18f;
-    const float exposure = exposure_scale(look, log_avg);
+    const Metering metering = (look.auto_exposure || want_haze) ? meter_frame(rgba, depth, w, h) : Metering{0.18f, 0.0f};
+    const float log_avg = metering.average;
+    const float exposure = exposure_scale(look, metering);
     Mat3 m = white_balance_matrix(look.white_balance_k);
     for (auto& e : m) e *= exposure;
     const Haze haze = resolve_haze(look, rgba, depth, w, h, associated, log_avg);
     const bool use_agx = look.view == RS_VIEW_AGX;
-    const float contrast = look.contrast > 0 ? look.contrast : 1.0f;
+    const ToneContrast tone = tone_contrast(look.contrast);
     const float sat = std::max(0.0f, look.saturation);
     const float grain = std::clamp(look.grain, 0.0f, 1.0f);
     const float vignette = std::clamp(look.vignette, 0.0f, 1.0f);
@@ -713,7 +753,7 @@ void apply(const float* rgba, uint32_t w, uint32_t h, const rs_look_desc& look, 
     // Fast path: default AgX with no haze, glare, vignette, grain, saturation or contrast edits.
     // Combine exposure*WB with Rec.709->E-Gamut into a single 3x3 matrix and cancel pow(2.4)/pow(1/2.4).
     if (use_agx && !haze.active && glare == 0.0f && vignette == 0.0f && grain == 0.0f && sat == 1.0f &&
-        contrast == 1.0f) {
+        !tone.active) {
         const auto& eg = agx_const.rec709_to_egamut_f;
         float me[9];
         for (int i = 0; i < 3; ++i)
@@ -786,7 +826,10 @@ void apply(const float* rgba, uint32_t w, uint32_t h, const rs_look_desc& look, 
                         const float a = shade(size_t(y) * w + x, c);
                         const float l = luminance(c[0], c[1], c[2]);
                         if (!(l > kGlareThreshold) || !std::isfinite(l)) continue;
-                        const float k = a * std::min(l - kGlareThreshold, 1e4f) / l;
+                        // The light a source can spread saturates, so a window a
+                        // thousand times brighter than the room glows, not floods.
+                        const float over = (l - kGlareThreshold) / kGlareKnee;
+                        const float k = a * kGlareKnee * (over / (1.0f + over)) / l;
                         for (int j = 0; j < 3; ++j) acc[j] += std::max(0.0f, c[j]) * k;
                     }
                 float* dst = &bright[(size_t(gy) * grid.w + gx) * 3];
@@ -835,6 +878,10 @@ void apply(const float* rgba, uint32_t w, uint32_t h, const rs_look_desc& look, 
                 const float k = 1.0f + vignette * (f * f - 1.0f);
                 for (int i = 0; i < 3; ++i) cf[i] *= k;
             }
+            if (tone.active) {
+                const float k = tone.gain(luminance(cf[0], cf[1], cf[2]));
+                for (int i = 0; i < 3; ++i) cf[i] *= k;
+            }
             float enc[3];
             if (fused_agx_srgb) {
                 float av[3];
@@ -857,7 +904,7 @@ void apply(const float* rgba, uint32_t w, uint32_t h, const rs_look_desc& look, 
             float n = 0.0f;
             if (grain > 0) n = (float(hash32(x * 0x9E3779B1u ^ hy) >> 8) * (1.0f / 16777216.0f) - 0.5f) * grain * 0.12f;
             for (int i = 0; i < 3; ++i) {
-                float e = contrast == 1.0f ? enc[i] : contrast_curve(enc[i], contrast);
+                float e = enc[i];
                 if (grain > 0) e += n * (0.25f + e * (1.0f - e) * 3.0f);
                 dst[x * 4 + i] = to_u8(e * a); // premultiplied
             }

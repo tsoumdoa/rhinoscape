@@ -22,6 +22,8 @@
 #include "cycles_materials.h"
 #include "cycles_devices.h"
 #include "parallel.h"
+#include "ground_matte.h"
+#include "key_light.h"
 
 #include "device/device.h"
 // Include order matters: scene/background.h declares NODE_SOCKET_API(Shader *, shader)
@@ -85,6 +87,7 @@ const char* const kPassPosition = "position";
 const char* const kPassNormal = "normal";
 const char* const kPassObjectId = "object_id";
 const char* const kPassAo = "ao";
+const char* const kPassTransmit = "rs_transmit";
 const char* const kAovAlbedo = "rs_albedo";
 
 // Physical sky (multiple scattering) radiance relative to the reference
@@ -94,6 +97,42 @@ const char* const kAovAlbedo = "rs_albedo";
 // physical sky still gets brighter with sun elevation, unlike the reference.
 // The sun lamp needs no scale: both backends treat sun_strength as irradiance.
 constexpr float kSkyScale = 0.0375f;
+
+// ---- what lies below the horizon, and the sky without a sun (docs/lighting.md) ----
+//
+// A model without a site sits on level ground that reflects the light falling
+// on it: its radiance is albedo * (sun + sky irradiance) / pi, so it stays in
+// step with the sunlit and shaded surfaces of the model in every preset and
+// lights soffits from below as real ground does. It is part of the world, so
+// it receives no shadows; the generated ground plane (RS_RENDER_GROUND) adds
+// them. Towards the horizon it fades into the sky's horizon colour.
+constexpr float kGroundAlbedo[3] = {0.27f, 0.26f, 0.245f}; // gravel or weathered concrete
+constexpr float kHorizonFade = 0.07f; // sine of the angle below the horizon where 63% is ground (4 degrees)
+
+// Irradiance of the physical sky alone on level ground at strength 1 (kSkyScale
+// included), by sun elevation in degrees. Measured with a grey card facing up,
+// 256 spp, altitude 100 m. Cycles cannot light a background, so the ground
+// colour is computed from this.
+struct SkyIrradiance {
+    float elevation_deg;
+    float rgb[3];
+};
+constexpr SkyIrradiance kSkyIrradiance[] = {
+    {-10.0f, {0.0000f, 0.0003f, 0.0014f}}, {-6.0f, {0.0002f, 0.0011f, 0.0048f}}, {-3.0f, {0.0056f, 0.0068f, 0.0171f}},
+    {-1.0f, {0.0277f, 0.0284f, 0.0468f}},  {0.0f, {0.0459f, 0.0487f, 0.0717f}},  {1.0f, {0.0646f, 0.0737f, 0.1031f}},
+    {3.0f, {0.0975f, 0.1283f, 0.1806f}},   {6.0f, {0.1354f, 0.2019f, 0.3075f}},  {10.0f, {0.1713f, 0.2752f, 0.4498f}},
+    {15.0f, {0.2025f, 0.3364f, 0.5702f}},  {25.0f, {0.2436f, 0.4135f, 0.7166f}}, {40.0f, {0.2836f, 0.4882f, 0.8586f}},
+    {60.0f, {0.3180f, 0.5528f, 0.9821f}},  {90.0f, {0.3374f, 0.5896f, 1.0514f}},
+};
+
+// An overcast sky is the CIE standard one: neutral, three times brighter at the
+// zenith than at the horizon, L(z) = Lz * (1 + 2 z) / 3. At strength 1 it gives
+// level ground the irradiance of the clear sky under a sun at 40 degrees, so a
+// preset's strength means the same amount of skylight with or without a sun.
+constexpr float kOvercastIrradiance = 0.47f;
+// A sun weaker than this is a sun behind cloud: the sky blends from clear to
+// overcast as sun_strength falls from kClearSunStrength to 0.
+constexpr float kClearSunStrength = 1.0f;
 
 // ---- one-time process setup ------------------------------------------------
 
@@ -172,6 +211,7 @@ enum PassBits : uint32_t {
     kPassBitAo = 1u << 3,
     kPassBitAlbedo = 1u << 4,
     kPassMaskAll = kPassBitPosition | kPassBitNormal | kPassBitObjectId | kPassBitAo | kPassBitAlbedo,
+    kPassBitTransmit = 1u << 5, // see transmit_pass_mask
 };
 
 uint32_t desired_pass_mask(const RenderSettings& st) {
@@ -181,7 +221,16 @@ uint32_t desired_pass_mask(const RenderSettings& st) {
         return kPassBitPosition | kPassBitNormal | kPassBitObjectId | kPassBitAo;
     case RS_MODE_LINE:
         return kPassBitPosition | kPassBitObjectId | kPassBitAo | kPassBitAlbedo;
-    default: // PHOTO, MUTED
+    case RS_MODE_SKETCH:    // hatching follows the normal, the tone and the occlusion
+    case RS_MODE_BLUEPRINT: // surfaces are shaded by facing (normal) and occlusion
+        return kPassBitPosition | kPassBitNormal | kPassBitObjectId | kPassBitAo | kPassBitAlbedo;
+    case RS_MODE_AO:
+    case RS_MODE_TOON:
+    case RS_MODE_XRAY:
+        // Outlines (depth, object id, normal) and the surface colour; the
+        // occlusion is already in the colour, so no AO pass rays.
+        return kPassBitPosition | kPassBitNormal | kPassBitObjectId | kPassBitAlbedo;
+    default: // PHOTO, MUTED, RESIN
         // Motion and settled preview both keep depth (position + object_id) so
         // aerial haze and the haze-driven exposure estimate stay consistent while
         // the camera moves, and so Cycles does not reallocate passes on the
@@ -189,6 +238,24 @@ uint32_t desired_pass_mask(const RenderSettings& st) {
         // are unused here and skipped.
         return kPassBitPosition | kPassBitObjectId;
     }
+}
+
+// RS_RENDER_AO_OVERLAY: the display stage smooths the AO pass along surfaces
+// (position, normal and object id), so previews of the overlay modes keep
+// those passes too. Adding passes leaves the combined image unchanged.
+uint32_t overlay_pass_mask(const RenderSettings& st) {
+    if (!st.ao_overlay) return 0;
+    if (st.mode != RS_MODE_PHOTO && st.mode != RS_MODE_MUTED && st.mode != RS_MODE_TOON) return 0;
+    return kPassBitPosition | kPassBitNormal | kPassBitObjectId | kPassBitAo;
+}
+
+// Resin over a transparent film: what the resin lets through of the backdrop,
+// per channel (FrameBuffers::transmit). Cycles' alpha holds only its mean. It
+// is Cycles' background pass with a world that is white to the camera
+// (sync_environment): a camera ray that leaves the scene through tinted
+// transparent layers writes its throughput there.
+uint32_t transmit_pass_mask(const RenderSettings& st) {
+    return st.mode == RS_MODE_RESIN && st.transparent ? uint32_t(kPassBitTransmit) : 0u;
 }
 
 // Row-major 4x4 (column vectors) -> Cycles 3x4 affine. Returns false if not finite.
@@ -213,13 +280,57 @@ ccl::Transform frame_z(ccl::float3 z) {
     return t;
 }
 
-enum class ModeClass { Photo, Clay, Line };
+enum class ModeClass { Photo, Clay, Line, Ao, Toon, Xray, Resin };
 ModeClass mode_class(rs_mode m) {
     switch (m) {
     case RS_MODE_CLAY: return ModeClass::Clay;
-    case RS_MODE_LINE: return ModeClass::Line;
+    case RS_MODE_AO: return ModeClass::Ao;
+    case RS_MODE_TOON: return ModeClass::Toon;
+    case RS_MODE_XRAY: return ModeClass::Xray;
+    case RS_MODE_RESIN: return ModeClass::Resin; // Photo's light, every object in resin
+    case RS_MODE_LINE:
+    case RS_MODE_SKETCH:    // API 0.7: both draw over the unlit pass, like Line
+    case RS_MODE_BLUEPRINT: return ModeClass::Line;
     default: return ModeClass::Photo; // PHOTO, MUTED (muting is a look-stage operation)
     }
+}
+
+// API 0.7 stylised modes: unlit or single key light, own background, no lamps.
+bool stylised(ModeClass m) { return m == ModeClass::Ao || m == ModeClass::Toon || m == ModeClass::Xray; }
+// Toon and x-ray are noise-free apart from anti-aliasing: denoising would only
+// soften band edges and glow lines, so they skip it.
+bool mode_denoises(ModeClass m) { return m != ModeClass::Toon && m != ModeClass::Xray; }
+
+// Backgrounds of the stylised modes (linear). AO: a light cool grey, so a
+// white clay model (and its sunlit roof) stands out from it. Toon: a pale,
+// slightly cool sky. X-ray: deep navy so the glow reads.
+ccl::float3 mode_background(ModeClass m) {
+    switch (m) {
+    case ModeClass::Ao: return ccl::make_float3(0.78f, 0.80f, 0.83f);
+    case ModeClass::Toon: return ccl::make_float3(0.80f, 0.85f, 0.90f);
+    case ModeClass::Xray: return ccl::make_float3(0.006f, 0.010f, 0.022f);
+    default: return ccl::make_float3(1.0f, 1.0f, 1.0f);
+    }
+}
+
+// Default override colours when clay_color is all zero: a warm white that
+// keeps detail under a strong sun (Photo, AO, Toon), a cool white glow (X-ray),
+// an aqua acrylic (Resin, kDefaultResinTint).
+std::array<float, 3> default_clay(ModeClass m) {
+    if (m == ModeClass::Xray) return {0.62f, 0.80f, 1.0f};
+    if (m == ModeClass::Resin) return kDefaultResinTint;
+    return {0.80f, 0.77f, 0.71f};
+}
+
+// Ghosted layers: pale blue thin glass (Photo builds its ghost shader from it too).
+Material ghost_material() {
+    Material ghost;
+    ghost.base_color = {.68f, .84f, .94f};
+    ghost.alpha = .24f;
+    ghost.roughness = .18f;
+    ghost.transmission = .75f;
+    ghost.thin_walled = true;
+    return ghost;
 }
 
 struct MeshKey {
@@ -331,6 +442,7 @@ private:
     void recover_device();
     void start_render(std::function<void(FrameBuffers&, bool)> on_frame);
     void publish_frame(const ccl::OutputDriver::Tile& tile);
+    void apply_ground_matte(FrameBuffers& fb) const;
     void fail_render(const std::string& message); // session thread
     void on_progress_update(ccl::Progress* progress);
 
@@ -338,11 +450,15 @@ private:
     void sync(const SceneSnapshot& scene, const RenderSettings& st, bool geo, bool mat, bool env);
     void sync_passes(uint32_t mask);
     void sync_camera(const Camera& c, uint32_t w, uint32_t h);
-    void sync_environment(const Environment& e, ModeClass mode);
+    void sync_environment(const Environment& e, ModeClass mode, bool transmit_pass);
     void sync_room(const SceneSnapshot& scene, const RenderSettings& st);
     void sync_integrator(ModeClass mode, const RenderSettings& st);
+    void sync_key_light(const SceneSnapshot& scene, const RenderSettings& st, ModeClass mode);
     void sync_material_shaders(const SceneSnapshot& scene, std::set<ccl::Shader*>& removed);
-    void sync_objects(const SceneSnapshot& scene, ModeClass mode, bool shadows);
+    void sync_objects(const SceneSnapshot& scene, const RenderSettings& st, ModeClass mode);
+    ModeGraphParams mode_params(ModeClass mode, const RenderSettings& st) const;
+    ccl::Shader* variant_shader(VariantKind kind, uint32_t id, bool unknown, const Material& m);
+    void sync_variants(ModeClass mode, const RenderSettings& st);
     ccl::Mesh* build_mesh(const Mesh& src, ccl::Shader* shader);
     void fill_mesh(ccl::Mesh* m, const Mesh& src, ccl::Shader* shader);
 
@@ -385,6 +501,16 @@ private:
     uint32_t frame_pass_mask_ = kPassMaskAll;
     ccl::Transform cam_tfm_{};
     bool cam_ortho_ = false;
+    // Viewplane (left, right, bottom, top) and tan(fov / 2) (perspective) or
+    // world units per viewplane unit (parallel): the ray through each pixel.
+    std::array<float, 4> cam_view_{-1, 1, -1, 1};
+    float cam_scale_ = 1;
+    // The generated ground over a transparent film this render (ground_matte.h):
+    // its shadow fades out with distance; AO's sampled shadow is smoothed.
+    struct GroundMatte {
+        bool on = false, smooth = false;
+        float cx = 0, cy = 0, z = 0, half = 0;
+    } frame_ground_;
     std::vector<uint32_t> publish_pass_index_; // object pass id - 1 -> object_index
     FrameBuffers fb_;
     std::vector<float> tmp_;
@@ -411,6 +537,8 @@ private:
         bool has_ground = false;
         std::array<float, 4> ground_xyzw{}; // cx, cy, z, r
         bool ground_catcher = false;
+        ccl::Shader* ground_shader = nullptr; // null: the default material
+        bool ground_id = true;                // visible in the object-id pass (Photo)
         bool operator==(const RoomState&) const = default;
     };
     // Room actually built in the Cycles scene; nullopt when unknown (fresh
@@ -422,6 +550,22 @@ private:
     std::set<ccl::Object*> room_objects_;
     std::set<ccl::Geometry*> room_geometry_;
     ccl::Shader* ghost_shader_ = nullptr;
+    // API 0.7 mode shaders (cycles_materials.h build_mode_graph), one per
+    // (kind, material). Valid for one (mode class, surface) pair; other
+    // settings changes rebuild their graphs in place so meshes stay keyed.
+    struct Variant {
+        VariantKind kind;
+        Material mat;
+        ccl::Shader* shader;
+        uint64_t gen = 0; // last sync_objects that used it
+    };
+    std::unordered_map<uint64_t, Variant> variants_;
+    std::vector<ccl::Shader*> stale_variants_; // delete once no mesh uses them
+    uint64_t variant_gen_ = 0;
+    std::optional<std::pair<ModeClass, rs_surface>> variant_key_;
+    ModeGraphParams variant_params_;
+    float material_bevel_ = 0; // soft-edge radius in the material graphs
+    rs_surface synced_surface_ = RS_SURFACE_MATERIAL;
     std::vector<uint32_t> pass_index_; // built by sync_objects
     std::unordered_map<uint32_t, int> pass_id_of_;
     bool pass_index_dirty_ = true;
@@ -432,6 +576,11 @@ private:
     ccl::Shader* sun_shader_ = nullptr;
     ccl::SunLight* sun_ = nullptr;
     ccl::Object* sun_object_ = nullptr;
+    // Toon's camera key light when it is a point (key_light.h): constant
+    // falloff, so it lights like the sun at any distance.
+    ccl::Shader* key_point_shader_ = nullptr;
+    ccl::PointLight* key_point_ = nullptr;
+    ccl::Object* key_point_object_ = nullptr;
     struct MatShader {
         Material mat;
         ccl::Shader* shader;
@@ -549,11 +698,19 @@ bool CyclesBackend::create_session(std::string* error) {
     default_material_ = clay_shader_ = line_shader_ = background_shader_ = sun_shader_ = nullptr;
     sun_ = nullptr;
     sun_object_ = nullptr;
+    key_point_shader_ = nullptr;
+    key_point_ = nullptr;
+    key_point_object_ = nullptr;
     synced_room_.reset();
     ground_object_ = nullptr;
     room_objects_.clear();
     room_geometry_.clear();
     ghost_shader_ = nullptr;
+    variants_.clear();
+    stale_variants_.clear();
+    variant_gen_ = 0;
+    variant_key_.reset();
+    material_bevel_ = 0;
     {
         std::lock_guard<std::mutex> lock(state_mutex_);
         session_failed_ = false;
@@ -751,8 +908,13 @@ void CyclesBackend::start_render(std::function<void(FrameBuffers&, bool)> on_fra
         last_published_denoised_ = false;
         frame_w_ = W;
         frame_h_ = H;
-        frame_denoise_ = denoise_request_ != RS_DENOISE_OFF;
+        frame_denoise_ = denoise_request_ != RS_DENOISE_OFF && mode_denoises(mode_class(st.mode));
         frame_pass_mask_ = synced_pass_mask_;
+        frame_ground_ = {};
+        if (st.transparent && synced_room_ && synced_room_->has_ground) {
+            const auto& g = synced_room_->ground_xyzw;
+            frame_ground_ = {true, mode_class(st.mode) == ModeClass::Ao, g[0], g[1], g[2], g[3]};
+        }
         if (pass_index_dirty_) {
             publish_pass_index_ = pass_index_;
             if (visible_ground_) publish_pass_index_.push_back(0);
@@ -868,6 +1030,7 @@ void CyclesBackend::publish_frame(const ccl::OutputDriver::Tile& tile) {
     } else {
         fb.object_id.clear();
     }
+    if (frame_ground_.on && oid_out) apply_ground_matte(fb);
 
     if (mask & kPassBitPosition) {
         fb.depth.resize(n);
@@ -990,6 +1153,14 @@ void CyclesBackend::publish_frame(const ccl::OutputDriver::Tile& tile) {
         fb.ao.clear();
     }
 
+    fb.transmit.clear();
+    if ((mask & kPassBitTransmit) && read(kPassTransmit, 3)) {
+        fb.transmit.resize(n * 3);
+        parallel_for(H, [&](uint32_t y) {
+            std::memcpy(&fb.transmit[size_t(y) * W * 3], &tmp[src_row(y) * 3], size_t(W) * 3 * sizeof(float));
+        }, 0, 32);
+    }
+
     last_published_samples_ = samples;
     last_published_denoised_ = denoised;
     if (denoised) {
@@ -997,6 +1168,38 @@ void CyclesBackend::publish_frame(const ccl::OutputDriver::Tile& tile) {
         saw_denoised_ = true;
     }
     on_frame_(fb, true); // zero-copy swap with session; exceptions fail the render, see publish()
+}
+
+// The generated ground's shadow over a transparent film (ground_matte.h):
+// fade it out with distance from the model on the ground plane, then (AO)
+// smooth the sampled occlusion the denoiser leaves in alpha. Shadow-only
+// pixels are black (premultiplied), so scaling or replacing alpha is exact.
+void CyclesBackend::apply_ground_matte(FrameBuffers& fb) const {
+    const GroundMatte g = frame_ground_;
+    const uint32_t W = fb.width, H = fb.height;
+    const ccl::Transform& t = cam_tfm_;
+    const ccl::float3 right = ccl::make_float3(t.x.x, t.y.x, t.z.x), up = ccl::make_float3(t.x.y, t.y.y, t.z.y);
+    const ccl::float3 fwd = ccl::make_float3(t.x.z, t.y.z, t.z.z), eye = ccl::make_float3(t.x.w, t.y.w, t.z.w);
+    const auto [l, r, b, top] = cam_view_;
+    const float k = cam_scale_;
+    const bool ortho = cam_ortho_;
+    parallel_for(H, [&](uint32_t y) {
+        const float vy = top - (float(y) + 0.5f) / float(H) * (top - b);
+        for (uint32_t x = 0; x < W; ++x) {
+            const size_t i = size_t(y) * W + x;
+            float* c = &fb.color[i * 4];
+            if (!ground::shadow_only(c, fb.object_id[i]) || c[3] <= 0.0f) continue;
+            const float vx = l + (float(x) + 0.5f) / float(W) * (r - l);
+            const ccl::float3 o = ortho ? eye + right * vx + up * vy : eye;
+            const ccl::float3 d = ortho ? fwd : fwd + (right * vx + up * vy) * k;
+            if (std::fabs(d.z) < 1e-12f) continue;
+            const float s = (g.z - o.z) / d.z;
+            if (!(s > 0.0f)) continue;
+            const float f = ground::shadow_fade(std::hypot(o.x + d.x * s - g.cx, o.y + d.y * s - g.cy), g.half);
+            if (f < 1.0f) c[0] *= f, c[1] *= f, c[2] *= f, c[3] *= f;
+        }
+    }, 0, 32);
+    if (g.smooth) ground::smooth_shadow_alpha(fb, ground::smoothing_radius(fb.samples));
 }
 
 // ---- scene translation -----------------------------------------------------
@@ -1012,11 +1215,11 @@ ccl::Shader* CyclesBackend::new_shader(const char* name, std::unique_ptr<ccl::Sh
 
 // Principled BSDF with textures, bump and displacement: cycles_materials.cpp.
 std::unique_ptr<ccl::ShaderGraph> CyclesBackend::material_graph(const Material& m) const {
-    return build_material_graph(m, GraphOptions{kAovAlbedo, false});
+    return build_material_graph(m, GraphOptions{kAovAlbedo, false, material_bevel_});
 }
 
 void CyclesBackend::set_material_graph(ccl::Shader* s, const Material& m, bool thin) {
-    s->set_graph(build_material_graph(m, GraphOptions{kAovAlbedo, thin}));
+    s->set_graph(build_material_graph(m, GraphOptions{kAovAlbedo, thin, material_bevel_}));
     s->set_displacement_method(m.displacement_method == RS_DISPLACE_TRUE && has_displacement(m) ? ccl::DISPLACE_BOTH
                                                                                                 : ccl::DISPLACE_BUMP);
     s->tag_update(session_->scene.get());
@@ -1027,6 +1230,86 @@ ccl::Shader* CyclesBackend::new_material_shader(uint32_t id, const Material& m, 
     s->name = ccl::ustring("rs_mat_" + std::to_string(id) + (thin ? "_thin" : ""));
     set_material_graph(s, m, thin);
     return s;
+}
+
+// ---- API 0.7 mode shaders --------------------------------------------------
+
+ModeGraphParams CyclesBackend::mode_params(ModeClass mode, const RenderSettings& st) const {
+    ModeGraphParams p;
+    switch (mode) {
+    case ModeClass::Ao: p.shading = ModeShading::Ao; break;
+    case ModeClass::Toon: p.shading = ModeShading::Toon; break;
+    case ModeClass::Xray: p.shading = ModeShading::Xray; break;
+    case ModeClass::Resin: p.shading = ModeShading::Resin; break;
+    default: p.shading = ModeShading::PhotoOverride; break;
+    }
+    p.surface = st.surface;
+    p.clay = st.clay_color == std::array<float, 3>{0, 0, 0} ? default_clay(mode) : st.clay_color;
+    p.ao_distance = st.ao_distance > 0 ? st.ao_distance : 1.0f;
+    p.ao_strength = std::clamp(st.ao_strength > 0 ? st.ao_strength : 1.0f, 0.25f, 4.0f);
+    // Occlusion rays per shading point and sample: 512 rays per pixel at 128
+    // samples; the denoiser (with real guides, see build_mode_graph) does the rest.
+    p.ao_samples = 4;
+    p.bands = std::clamp(st.toon_bands ? st.toon_bands : 3u, 2u, 5u);
+    p.bevel_radius = (mode == ModeClass::Photo || mode == ModeClass::Resin) && st.soft_edges
+                         ? std::clamp(st.edge_radius, 1e-5f, 0.1f)
+                         : 0.0f;
+    p.resin_opacity = mode == ModeClass::Resin ? std::clamp(st.resin_opacity, 0.0f, 1.0f) : 1.0f;
+    const ccl::float3 bg = mode_background(mode);
+    p.ground = {bg.x, bg.y, bg.z};
+    p.ground_cutout = mode == ModeClass::Ao && st.transparent;
+    // Only the fields the graphs of this shading use, so unrelated settings
+    // changes do not rebuild them.
+    if (p.shading != ModeShading::Ao) p.ao_distance = 1, p.ao_strength = 1, p.ground_cutout = false;
+    if (p.shading != ModeShading::Toon) p.bands = 3;
+    // The material or layer colour laid over the clay colour (AO, Toon).
+    const bool fades = (p.shading == ModeShading::Ao || p.shading == ModeShading::Toon) &&
+                       (p.surface == RS_SURFACE_MATERIAL || p.surface == RS_SURFACE_LAYER);
+    p.color_amount = fades ? std::clamp(st.color_amount, 0.0f, 1.0f) : 1.0f;
+    return p;
+}
+
+// The (kind, material) shader of the current mode class and surface; builds it
+// on first use, rebuilds its graph when the material changed.
+ccl::Shader* CyclesBackend::variant_shader(VariantKind kind, uint32_t id, bool unknown, const Material& m) {
+    const uint64_t key = (uint64_t(kind) << 33) | (uint64_t(unknown) << 32) | id;
+    auto it = variants_.find(key);
+    if (it == variants_.end()) {
+        ccl::Shader* sh = session_->scene->create_node<ccl::Shader>();
+        sh->name = ccl::ustring("rs_mode_" + std::to_string(uint32_t(kind)) + "_" + (unknown ? std::string("default") : std::to_string(id)));
+        it = variants_.emplace(key, Variant{kind, m, sh}).first;
+        sh->set_graph(build_mode_graph(m, kind, variant_params_, kAovAlbedo));
+        if (variant_params_.shading != ModeShading::PhotoOverride)
+            sh->set_emission_sampling_method(ccl::EMISSION_SAMPLING_NONE); // unlit: never a light
+        sh->tag_update(session_->scene.get());
+    } else if (!(it->second.mat == m)) {
+        it->second.mat = m;
+        it->second.shader->set_graph(build_mode_graph(m, kind, variant_params_, kAovAlbedo));
+        it->second.shader->tag_update(session_->scene.get());
+    }
+    it->second.gen = variant_gen_;
+    return it->second.shader;
+}
+
+// Before sync_objects: a new mode class or surface starts a new set of variant
+// shaders (the old ones are deleted at the end of sync, once no mesh or ground
+// uses them); other settings rebuild the existing graphs in place.
+void CyclesBackend::sync_variants(ModeClass mode, const RenderSettings& st) {
+    const ModeGraphParams p = mode_params(mode, st);
+    const std::pair<ModeClass, rs_surface> key{mode, st.surface};
+    if (!variant_key_ || *variant_key_ != key) {
+        for (auto& [k, v] : variants_) stale_variants_.push_back(v.shader);
+        variants_.clear();
+        variant_key_ = key;
+        variant_params_ = p;
+        return;
+    }
+    if (p == variant_params_) return;
+    variant_params_ = p;
+    for (auto& [k, v] : variants_) {
+        v.shader->set_graph(build_mode_graph(v.mat, v.kind, p, kAovAlbedo));
+        v.shader->tag_update(session_->scene.get());
+    }
 }
 
 bool CyclesBackend::mesh_closed(const std::shared_ptr<const Mesh>& mesh) {
@@ -1086,15 +1369,12 @@ void CyclesBackend::create_static_nodes() {
 
     // Default material for unknown ids: grey 0.8, roughness 0.5 (core.h).
     default_material_ = new_shader("rs_default", material_graph(Material{}));
-    Material ghost;
-    ghost.base_color = {.68f, .84f, .94f};
-    ghost.alpha = .24f;
-    ghost.roughness = .18f;
-    ghost.transmission = .75f;
-    ghost.thin_walled = true;
-    ghost_shader_ = new_shader("rs_ghost", material_graph(ghost));
+    ghost_shader_ = new_shader("rs_ghost", material_graph(ghost_material()));
     clay_shader_ = new_shader("rs_clay", clay_graph());
     line_shader_ = new_shader("rs_line", line_graph(1.0f));
+    // Unlit: never sample its emission as light (it lights nothing, and a mesh
+    // light per object costs light-tree builds and shadow rays).
+    line_shader_->set_emission_sampling_method(ccl::EMISSION_SAMPLING_NONE);
 
     background_shader_ = new_shader("rs_world", std::make_unique<ccl::ShaderGraph>());
     scene->background->set_shader(background_shader_);
@@ -1119,6 +1399,38 @@ void CyclesBackend::create_static_nodes() {
         sun_object_->set_geometry(sun_);
         sun_object_->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
         sun_object_->set_tfm(frame_z(ccl::make_float3(0, 0, 1)));
+        // Every light also lights the shadow catcher's unshadowed reference
+        // (Cycles leaves a light out of it unless its object is flagged), else
+        // the ground's shadow ratio is >= 1 everywhere and no shadow reaches
+        // alpha. Lights are never catchers themselves (Scene::has_shadow_catcher).
+        sun_object_->set_is_shadow_catcher(true);
+    }
+    // Toon key point light: emission times the squared distance (Light Falloff
+    // "Constant"), so its irradiance does not fall off. Off until Toon uses it.
+    {
+        auto g = std::make_unique<ccl::ShaderGraph>();
+        auto* fo = g->create_node<ccl::LightFalloffNode>();
+        fo->set_strength(1.0f);
+        fo->set_smooth(0.0f);
+        auto* em = g->create_node<ccl::EmissionNode>();
+        em->set_color(ccl::make_float3(1, 1, 1));
+        g->connect(fo->output("Constant"), em->input("Strength"));
+        g->connect(em->output("Emission"), g->output()->input("Surface"));
+        key_point_shader_ = new_shader("rs_key_point", std::move(g));
+        key_point_ = scene->create_node<ccl::PointLight>();
+        ccl::array<ccl::Node*> used;
+        used.push_back_slow(key_point_shader_);
+        key_point_->set_used_shaders(used);
+        key_point_->set_strength(ccl::zero_float3());
+        key_point_->set_radius(0.0f);
+        key_point_->set_normalize(false);
+        key_point_->set_use_mis(false); // a point: never hit by BSDF rays
+        key_point_->set_cast_shadow(true);
+        key_point_object_ = scene->create_node<ccl::Object>();
+        key_point_object_->set_geometry(key_point_);
+        key_point_object_->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
+        key_point_object_->set_tfm(ccl::transform_identity());
+        key_point_object_->set_is_shadow_catcher(true);
     }
     // Background light: importance sampling of sky / HDRI (Cycles enables it
     // only when the background varies spatially).
@@ -1132,6 +1444,7 @@ void CyclesBackend::create_static_nodes() {
         auto* ob = scene->create_node<ccl::Object>();
         ob->set_geometry(bl);
         ob->set_tfm(ccl::transform_identity());
+        ob->set_is_shadow_catcher(true);
     }
 }
 
@@ -1141,8 +1454,14 @@ void CyclesBackend::sync_passes(uint32_t mask) {
     std::set<ccl::Pass*> dead;
     for (ccl::Pass* p : scene->passes) {
         const ccl::ustring name = p->get_name();
+        // The albedo AOV pass stays (created in create_static_nodes; the mask
+        // only decides whether it is read back). Compiled shaders write it at
+        // the offset Cycles last gave it, and Cycles keeps that offset when the
+        // pass goes, so those writes would land in whatever pass takes its
+        // place (in a Photo preview: the shadow catcher's, the ground came
+        // out opaque).
         if (name == kPassPosition || name == kPassNormal || name == kPassObjectId || name == kPassAo ||
-            name == kAovAlbedo)
+            name == kPassTransmit)
             dead.insert(p);
     }
     if (!dead.empty()) scene->delete_nodes(dead);
@@ -1156,7 +1475,7 @@ void CyclesBackend::sync_passes(uint32_t mask) {
     if (mask & kPassBitNormal) add_pass(ccl::PASS_NORMAL, kPassNormal);
     if (mask & kPassBitObjectId) add_pass(ccl::PASS_OBJECT_ID, kPassObjectId);
     if (mask & kPassBitAo) add_pass(ccl::PASS_AO, kPassAo);
-    if (mask & kPassBitAlbedo) add_pass(ccl::PASS_AOV_COLOR, kAovAlbedo);
+    if (mask & kPassBitTransmit) add_pass(ccl::PASS_BACKGROUND, kPassTransmit);
     synced_pass_mask_ = mask;
 }
 
@@ -1176,6 +1495,23 @@ void CyclesBackend::sync_integrator(ModeClass mode, const RenderSettings& st) {
             it->set_max_glossy_bounce(4);
             it->set_max_transmission_bounce(8);
             it->set_transparent_max_bounce(8);
+        }
+        break;
+    case ModeClass::Resin:
+        // Photo's light through many resin layers: every wall is a transparent
+        // layer, so a room seen through a house takes a few dozen.
+        if (st.motion) {
+            it->set_max_bounce(6);
+            it->set_max_diffuse_bounce(3);
+            it->set_max_glossy_bounce(2);
+            it->set_max_transmission_bounce(4);
+            it->set_transparent_max_bounce(24);
+        } else {
+            it->set_max_bounce(12);
+            it->set_max_diffuse_bounce(6);
+            it->set_max_glossy_bounce(4);
+            it->set_max_transmission_bounce(8);
+            it->set_transparent_max_bounce(32);
         }
         break;
     case ModeClass::Clay:
@@ -1200,7 +1536,25 @@ void CyclesBackend::sync_integrator(ModeClass mode, const RenderSettings& st) {
         it->set_max_transmission_bounce(0);
         it->set_transparent_max_bounce(4);
         break;
+    case ModeClass::Ao:   // unlit emission x AO node rays
+    case ModeClass::Toon: // direct light from the key sun only, no bounce light
+    case ModeClass::Xray: // emission on transparent shells
+        it->set_max_bounce(0);
+        it->set_max_diffuse_bounce(0);
+        it->set_max_glossy_bounce(0);
+        it->set_max_transmission_bounce(0);
+        // Glass and cut-outs are transparent closures: enough layers to see
+        // through windows into lit rooms, and for x-ray through a whole building.
+        it->set_transparent_max_bounce(mode == ModeClass::Xray ? (st.motion ? 48 : 96) : (st.motion ? 12 : 24));
+        break;
     }
+    // Stylised modes: no Russian roulette on transparent layers (it would add
+    // noise to otherwise deterministic shading); the defaults elsewhere.
+    // Resin: none on the first layers either, where the picture is made; deeper
+    // ones may end early.
+    it->set_transparent_min_bounce(stylised(mode)           ? it->get_transparent_max_bounce()
+                                   : mode == ModeClass::Resin ? (st.motion ? 8 : 16)
+                                                              : 0);
     it->set_max_volume_bounce(0);
     it->set_caustics_reflective(false);
     it->set_caustics_refractive(false);
@@ -1216,7 +1570,11 @@ void CyclesBackend::sync_integrator(ModeClass mode, const RenderSettings& st) {
     if (denoise) {
         it->set_denoiser_type(ccl::DENOISER_OPENIMAGEDENOISE);
         it->set_denoise_use_gpu(denoise_request_ != RS_DENOISE_CPU);
-        it->set_denoise_start_sample(1);
+        // Modes that skip denoising (mode_denoises) postpone it to the last
+        // sample (Cycles always denoises that one) and publish the noisy pass.
+        // Switching use_denoise off and on again instead leaves this Cycles
+        // build with a black denoised pass on the next denoised render.
+        it->set_denoise_start_sample(mode_denoises(mode) ? 1 : ccl::Integrator::MAX_SAMPLES);
         it->set_denoiser_passes(ccl::DENOISER_PASS_ALBEDO | ccl::DENOISER_PASS_NORMAL);
         // docs/m0.md: settled previews use prefilter FAST, quality BALANCED.
         // Continuous camera motion uses fast OIDN for lower frame latency.
@@ -1278,18 +1636,44 @@ void CyclesBackend::sync_camera(const Camera& c, uint32_t W, uint32_t H) {
     std::lock_guard<std::mutex> lock(publish_mutex_);
     cam_tfm_ = t;
     cam_ortho_ = ortho;
+    cam_view_ = {cam->get_viewplane_left(), cam->get_viewplane_right(), cam->get_viewplane_bottom(),
+                 cam->get_viewplane_top()};
+    cam_scale_ = ortho ? 1.0f : std::tan(0.5f * cam->get_fov());
 }
 
-void CyclesBackend::sync_environment(const Environment& e, ModeClass mode) {
+void CyclesBackend::sync_environment(const Environment& e, ModeClass mode, bool transmit_pass) {
     ccl::Scene* scene = session_->scene.get();
     auto g = std::make_unique<ccl::ShaderGraph>();
     auto* bgn = g->create_node<ccl::BackgroundNode>();
-    g->connect(bgn->output("Background"), g->output()->input("Surface"));
+    if (transmit_pass) {
+        // The transmit pass (transmit_pass_mask): the camera, also through
+        // transparent layers, sees white, so the background pass holds the
+        // throughput of those layers. Every other ray sees the environment,
+        // and the film is transparent, so the picture itself is unchanged.
+        auto* path = g->create_node<ccl::LightPathNode>();
+        auto* white = g->create_node<ccl::BackgroundNode>();
+        white->set_color(ccl::make_float3(1, 1, 1));
+        white->set_strength(1.0f);
+        auto* pick = g->create_node<ccl::MixClosureNode>();
+        g->connect(path->output("Is Camera Ray"), pick->input("Fac"));
+        g->connect(bgn->output("Background"), pick->input("Closure1"));
+        g->connect(white->output("Background"), pick->input("Closure2"));
+        g->connect(pick->output("Closure"), g->output()->input("Surface"));
+    } else {
+        g->connect(bgn->output("Background"), g->output()->input("Surface"));
+    }
     ccl::float3 sun_rgb = ccl::zero_float3();
     ccl::float3 sun_dir = ccl::make_float3(0, 0, 1);
 
+    // Stylised modes see their own flat background, which lights nothing (it
+    // is constant, so Cycles adds no background light, and it is hidden from
+    // every ray but the camera's).
+    scene->background->set_visibility(stylised(mode) ? uint32_t(ccl::PATH_RAY_VISIBILITY_CAMERA) : uint32_t(ccl::PATH_RAY_VISIBILITY_ALL));
     if (mode == ModeClass::Line) {
         bgn->set_color(ccl::make_float3(1, 1, 1)); // diagram paper
+        bgn->set_strength(1.0f);
+    } else if (stylised(mode)) {
+        bgn->set_color(mode_background(mode)); // the key light (Toon) is set by sync_key_light
         bgn->set_strength(1.0f);
     } else if (e.kind == RS_ENV_UNIFORM) {
         bgn->set_color(f3(e.sky_color));
@@ -1297,36 +1681,109 @@ void CyclesBackend::sync_environment(const Environment& e, ModeClass mode) {
     } else if (e.kind == RS_ENV_SUN_SKY) {
         sun_dir = ccl::normalize(f3(e.sun_direction));
         const float elev = std::asin(std::clamp(sun_dir.z, -1.0f, 1.0f));
-        auto* sky = g->create_node<ccl::SkyTextureNode>();
-        sky->set_sky_type(ccl::NODE_SKY_MULTIPLE_SCATTERING);
-        sky->set_sun_disc(false); // the sun is a separate light (sharp shadows, angle)
-        sky->set_sun_elevation(elev);
-        // Cycles sky azimuth: measured from +Y towards +X.
-        sky->set_sun_rotation(std::atan2(sun_dir.x, sun_dir.y));
-        sky->set_altitude(100.0f);
-        // Below the horizon the physical sky is near black; blend to a ground
-        // colour like the reference backend's (fades in over ~3 degrees).
-        auto* geo = g->create_node<ccl::GeometryNode>(); // background: Position = view direction
-        auto* xyz = g->create_node<ccl::SeparateXYZNode>();
-        auto* fac = g->create_node<ccl::MathNode>();
-        fac->set_math_type(ccl::NODE_MATH_MULTIPLY);
-        fac->set_value2(-20.0f);
-        fac->set_use_clamp(true);
-        auto* mix = g->create_node<ccl::MixColorNode>();
-        const float daylight = 0.04f + 0.96f * smoothstep(-0.1f, 0.25f, sun_dir.z);
-        mix->set_b(ccl::make_float3(0.32f, 0.30f, 0.27f) * (0.35f * daylight / kSkyScale));
-        g->connect(geo->output("Position"), xyz->input("Vector"));
-        g->connect(xyz->output("Z"), fac->input("Value1"));
-        g->connect(fac->output("Value"), mix->input("Factor"));
-        g->connect(sky->output("Color"), mix->input("A"));
-        g->connect(mix->output("Result"), bgn->input("Color"));
-        bgn->set_strength(e.strength * kSkyScale);
         // Sun colour: warm near the horizon, off below it (same curve as the
         // reference backend, so presets look alike across backends).
         const float z = sun_dir.z;
         const float t = smoothstep(0.0f, 0.4f, z), vis = smoothstep(-0.03f, 0.03f, z);
         const ccl::float3 lo = ccl::make_float3(1.0f, 0.45f, 0.2f), hi = ccl::make_float3(1.0f, 0.96f, 0.9f);
-        sun_rgb = (lo + (hi - lo) * t) * (vis * std::max(0.0f, e.sun_strength));
+        const float sun_strength = std::max(0.0f, e.sun_strength);
+        sun_rgb = (lo + (hi - lo) * t) * (vis * sun_strength);
+        // No sun, or a weak one: overcast (see kClearSunStrength).
+        const float cloud = 1.0f - smoothstep(0.0f, kClearSunStrength, sun_strength);
+        const float sky_gain = std::max(0.0f, e.strength);
+
+        auto math = [&](ccl::NodeMathType type, ccl::ShaderOutput* a, float b) {
+            auto* n = g->create_node<ccl::MathNode>();
+            n->set_math_type(type);
+            n->set_use_clamp(false);
+            g->connect(a, n->input("Value1"));
+            n->set_value2(b);
+            return n->output("Value");
+        };
+        auto mix = [&](ccl::ShaderOutput* fac, float constant_fac, ccl::ShaderOutput* a, ccl::ShaderOutput* b) {
+            auto* n = g->create_node<ccl::MixColorNode>();
+            n->set_blend_type(ccl::NODE_MIX_BLEND);
+            if (fac) g->connect(fac, n->input("Factor"));
+            else n->set_fac(constant_fac);
+            g->connect(a, n->input("A"));
+            g->connect(b, n->input("B"));
+            return n;
+        };
+        auto* geo = g->create_node<ccl::GeometryNode>(); // background: Position = view direction
+        auto* xyz = g->create_node<ccl::SeparateXYZNode>();
+        g->connect(geo->output("Position"), xyz->input("Vector"));
+        // Below the horizon the sky keeps its horizon colour; the physical sky
+        // is near black there and would draw a dark band along the horizon.
+        ccl::ShaderOutput* up = math(ccl::NODE_MATH_MAXIMUM, xyz->output("Z"), 0.0f);
+
+        ccl::ShaderOutput* clear = nullptr;
+        ccl::float3 irradiance = ccl::zero_float3(); // sky on level ground, for the ground colour
+        if (cloud < 1.0f) {
+            auto* sky = g->create_node<ccl::SkyTextureNode>();
+            sky->set_sky_type(ccl::NODE_SKY_MULTIPLE_SCATTERING);
+            sky->set_sun_disc(false); // the sun is a separate light (sharp shadows, angle)
+            sky->set_sun_elevation(elev);
+            // Cycles sky azimuth: measured from +Y towards +X.
+            sky->set_sun_rotation(std::atan2(sun_dir.x, sun_dir.y));
+            sky->set_altitude(100.0f);
+            auto* dir = g->create_node<ccl::CombineXYZNode>();
+            g->connect(xyz->output("X"), dir->input("X"));
+            g->connect(xyz->output("Y"), dir->input("Y"));
+            g->connect(up, dir->input("Z"));
+            g->connect(dir->output("Vector"), sky->input("Vector"));
+            auto* scale = g->create_node<ccl::VectorMathNode>();
+            scale->set_math_type(ccl::NODE_VECTOR_MATH_SCALE);
+            scale->set_scale(sky_gain * kSkyScale);
+            g->connect(sky->output("Color"), scale->input("Vector1"));
+            clear = scale->output("Vector");
+
+            const float deg = elev * 180.0f / kPi;
+            const size_t n = std::size(kSkyIrradiance);
+            size_t i = 1;
+            while (i + 1 < n && kSkyIrradiance[i].elevation_deg < deg) ++i;
+            const SkyIrradiance& a = kSkyIrradiance[i - 1];
+            const SkyIrradiance& b = kSkyIrradiance[i];
+            const float f = std::clamp((deg - a.elevation_deg) / (b.elevation_deg - a.elevation_deg), 0.0f, 1.0f);
+            for (int k = 0; k < 3; ++k)
+                irradiance[k] = (a.rgb[k] + (b.rgb[k] - a.rgb[k]) * f) * sky_gain * (1.0f - cloud);
+        }
+        ccl::ShaderOutput* overcast = nullptr;
+        if (cloud > 0.0f) {
+            // Irradiance of L(z) = Lz (1 + 2 z) / 3 on level ground is Lz * 7 pi / 9.
+            // Daylight fades with the sun as it does for the clear sky.
+            const float daylight = 0.04f + 0.96f * smoothstep(-0.1f, 0.25f, sun_dir.z);
+            const float e_level = kOvercastIrradiance * sky_gain * daylight;
+            const float zenith = e_level * 9.0f / (7.0f * kPi);
+            auto* grey = g->create_node<ccl::MathNode>();
+            grey->set_math_type(ccl::NODE_MATH_MULTIPLY_ADD);
+            grey->set_use_clamp(false);
+            g->connect(up, grey->input("Value1"));
+            grey->set_value2(zenith * 2.0f / 3.0f);
+            grey->set_value3(zenith / 3.0f);
+            auto* white = g->create_node<ccl::CombineColorNode>();
+            for (const char* channel : {"Red", "Green", "Blue"}) g->connect(grey->output("Value"), white->input(channel));
+            overcast = white->output("Color");
+            irradiance += ccl::make_float3(1, 1, 1) * (e_level * cloud);
+        }
+        ccl::ShaderOutput* sky_rgb = clear && overcast ? mix(nullptr, cloud, clear, overcast)->output("Result")
+                                                       : (clear ? clear : overcast);
+
+        const ccl::float3 lit = irradiance + sun_rgb * std::max(0.0f, sun_dir.z);
+        auto* ground = g->create_node<ccl::CombineColorNode>();
+        ground->set_r(kGroundAlbedo[0] * lit.x / kPi);
+        ground->set_g(kGroundAlbedo[1] * lit.y / kPi);
+        ground->set_b(kGroundAlbedo[2] * lit.z / kPi);
+        // 1 - exp(z / fade) below the horizon, 0 above it.
+        ccl::ShaderOutput* down = math(ccl::NODE_MATH_MINIMUM, xyz->output("Z"), 0.0f);
+        ccl::ShaderOutput* fade = math(ccl::NODE_MATH_EXPONENT, math(ccl::NODE_MATH_MULTIPLY, down, 1.0f / kHorizonFade), 0.0f);
+        auto* one_minus = g->create_node<ccl::MathNode>();
+        one_minus->set_math_type(ccl::NODE_MATH_SUBTRACT);
+        one_minus->set_use_clamp(true);
+        one_minus->set_value1(1.0f);
+        g->connect(fade, one_minus->input("Value2"));
+        g->connect(mix(one_minus->output("Value"), 0, sky_rgb, ground->output("Color"))->output("Result"),
+                   bgn->input("Color"));
+        bgn->set_strength(1.0f);
     } else { // RS_ENV_HDRI
         auto* geo = g->create_node<ccl::GeometryNode>();
         auto* map = g->create_node<ccl::MappingNode>();
@@ -1399,6 +1856,10 @@ ccl::Mesh* CyclesBackend::build_mesh(const Mesh& src, ccl::Shader* shader) {
 
 void CyclesBackend::fill_mesh(ccl::Mesh* m, const Mesh& src, ccl::Shader* shader) {
     const size_t nv = src.positions.size() / 3, nt = src.indices.size() / 3;
+    // Cycles skips compiling a shader nothing uses. One that lost its last mesh
+    // (a material while a clay or layer surface overrode it) must be compiled
+    // again before a mesh uses it, or its surfaces render black.
+    shader->tag_used(session_->scene.get());
     ccl::array<ccl::Node*> used;
     used.push_back_slow(shader);
     m->set_used_shaders(used);
@@ -1434,8 +1895,10 @@ void CyclesBackend::fill_mesh(ccl::Mesh* m, const Mesh& src, ccl::Shader* shader
     }
 }
 
-void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, bool shadows) {
+void CyclesBackend::sync_objects(const SceneSnapshot& scene, const RenderSettings& st, ModeClass mode) {
     ccl::Scene* cs = session_->scene.get();
+    const bool shadows = st.shadows;
+    ++variant_gen_;
     struct Item {
         uint64_t id;
         const Instance* inst;
@@ -1484,20 +1947,50 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, boo
             if (armed) owner.merge(pending);
         }
     } return_meshes{meshes_, next};
+    static const Material kDefaultMaterial{};
     for (const Item& it : visible) {
-        ccl::Shader* shader = default_material_;
-        if (mode == ModeClass::Clay) shader = clay_shader_;
-        else if (mode == ModeClass::Line) shader = line_shader_;
-        else if (auto ms = material_shaders_.find(it.inst->material_id); ms != material_shaders_.end()) {
-            shader = ms->second.shader;
+        const auto ms = material_shaders_.find(it.inst->material_id);
+        const bool known = ms != material_shaders_.end();
+        const Material& mat = known ? ms->second.mat : kDefaultMaterial;
+        const bool ghost = it.layer && it.layer->ghost;
+        const bool glazing = it.layer && it.layer->glazing;
+        // The material's own shader (Photo, and see-through materials under a
+        // Photo surface override).
+        auto own_shader = [&]() -> ccl::Shader* {
+            if (!known) return default_material_;
             // Single-surface glass (an open mesh) renders thin-walled: a pane
             // modelled as one surface would otherwise refract like a solid block.
             if (wants_thin_variant(ms->second.mat) && !mesh_closed(it.mesh)) {
                 if (!ms->second.thin) ms->second.thin = new_material_shader(ms->first, ms->second.mat, true);
-                shader = ms->second.thin;
+                return ms->second.thin;
             }
+            return ms->second.shader;
+        };
+        ccl::Shader* shader = default_material_;
+        // Glass in the stylised modes: see-through, never occludes or shadows.
+        bool see_through = false;
+        if (mode == ModeClass::Clay) shader = clay_shader_;
+        else if (mode == ModeClass::Line) shader = line_shader_;
+        else if (stylised(mode)) {
+            see_through = ghost || glazing || glass_like(mat);
+            if (ghost) shader = variant_shader(VariantKind::Ghost, 0, false, ghost_material());
+            else
+                shader = variant_shader(glazing ? VariantKind::Glass : VariantKind::Material, it.inst->material_id,
+                                        !known, mat);
+        } else if (mode == ModeClass::Resin) {
+            // Every object in resin, glass and cut-outs included (ghosts stay
+            // ghost glass, below). It is lit, so objects stay visible to every ray.
+            if (!ghost)
+                shader = variant_shader(glazing ? VariantKind::Glass : VariantKind::Material, it.inst->material_id,
+                                        !known, mat);
+        } else if (st.surface != RS_SURFACE_MATERIAL && !ghost && !keeps_own_shader(mat)) {
+            // Photo white model: opaque surfaces take the override colour;
+            // glass, cut-outs and emitters keep their own shader.
+            shader = variant_shader(VariantKind::Material, it.inst->material_id, !known, mat);
+        } else {
+            shader = own_shader();
         }
-        if (it.layer && it.layer->ghost && mode != ModeClass::Line)
+        if (ghost && mode != ModeClass::Line && !stylised(mode))
             shader = ghost_shader_;
         const MeshKey key{it.mesh.get(), shader};
         ccl::Mesh* mesh = nullptr;
@@ -1528,7 +2021,21 @@ void CyclesBackend::sync_objects(const SceneSnapshot& scene, ModeClass mode, boo
         const int pid = pid_it->second;
         const ccl::float3 col = !it.layer ? ccl::make_float3(0.8f, 0.8f, 0.8f) : f3(it.layer->color);
         uint32_t vis = ccl::PATH_RAY_VISIBILITY_ALL;
-        if (!shadows || !it.inst->cast_shadows) vis &= ~uint32_t(ccl::PATH_RAY_VISIBILITY_SHADOW);
+        // AO mode is all occlusion: the no-shadows flag does not flatten it.
+        // X-ray has no light to cast shadows. Resin casts none: light soaks
+        // through a resin cast, and every object is see-through, so each shadow
+        // ray would cross and shade dozens of layers (five times the render time
+        // of a house interior).
+        const bool casts = mode == ModeClass::Ao ? it.inst->cast_shadows && !see_through
+                         : mode == ModeClass::Xray || mode == ModeClass::Resin ? false
+                                                   : shadows && it.inst->cast_shadows && !see_through;
+        if (!casts) vis &= ~uint32_t(ccl::PATH_RAY_VISIBILITY_SHADOW);
+        // Stylised modes: Cycles still traces one BSDF bounce at max_bounce 0
+        // and adds the emission it hits, which would light the AO guide and the
+        // toon closures with their neighbours' unlit colour. Only camera rays
+        // (including their transparent continuation) and occlusion / shadow
+        // rays see the objects.
+        if (stylised(mode)) vis &= uint32_t(ccl::PATH_RAY_VISIBILITY_CAMERA | ccl::PATH_RAY_VISIBILITY_SHADOW);
 
         if (auto oit = objects_.find(it.id); oit != objects_.end()) {
             ObjectEntry& oe = oit->second;
@@ -1621,15 +2128,29 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
 
     RoomState desired;
     desired.shadows = st.shadows;
-    if (st.mode != RS_MODE_LINE && st.mode != RS_MODE_MUTED) {
+    const ModeClass mode = mode_class(st.mode);
+    const bool photo = st.mode == RS_MODE_PHOTO;
+    // Document lamps light Photo, Resin and Clay. Line-like modes are unlit; the
+    // stylised modes have their own light (none, or the toon key light). Resin
+    // has no ground and no portals: its objects cast no shadows, so nothing
+    // falls on a ground and no wall keeps the sky out.
+    const bool lit = (mode == ModeClass::Photo && st.mode != RS_MODE_MUTED) || mode == ModeClass::Resin ||
+                     mode == ModeClass::Clay;
+    // AO and Toon: the ground flag alone adds a ground under the model that
+    // takes the occlusion / cast shadow and otherwise matches the background.
+    const bool stylised_ground = (mode == ModeClass::Ao || mode == ModeClass::Toon) && st.ground;
+    if (lit || stylised_ground) {
         desired.active = true;
         const auto& env = scene.environment;
-        if (st.lamps) {
+        if (lit && st.lamps) {
             for (const auto& lamp : env.lights)
                 if (lamp.power > 0) desired.lamps.push_back(lamp);
         }
-        const bool ground = st.ground && env.ground_mode != 0;
-        if (st.mode == RS_MODE_PHOTO && (ground || st.portals)) {
+        // Photo: the document's ground plane; over a transparent film (a
+        // backdrop) the switch alone adds a shadow-only ground at the model's
+        // base, so a model without a site does not float.
+        const bool ground = photo ? st.ground && (env.ground_mode != 0 || st.transparent) : stylised_ground;
+        if ((photo && st.portals) || ground) {
             struct Window {
                 uint64_t id;
                 float3 p, x, z;
@@ -1641,7 +2162,7 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
                 const auto layer = scene.layers.find(inst.layer_id);
                 if (!inst.visible || (layer != scene.layers.end() && !layer->second.visible)) continue;
                 const auto material = scene.materials.find(inst.material_id);
-                const bool glass = st.portals && ((layer != scene.layers.end() && layer->second.glazing) ||
+                const bool glass = photo && st.portals && ((layer != scene.layers.end() && layer->second.glazing) ||
                     (material != scene.materials.end() && material->second.transmission >= .4f));
                 if (!glass && !ground) continue;
                 const auto it = scene.meshes.find(inst.mesh_id);
@@ -1698,11 +2219,21 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
             }
             if (ground && bounds.valid()) {
                 const auto c = bounds.center(), size = bounds.size();
-                const float z = env.ground_mode == 2 ? bounds.min.z - .0001f : float(env.ground_elevation);
-                const float r = 8 * std::max({size.x, size.y, size.z, 1.0f});
+                // Fixed elevation (ground_mode 1) or automatic: just below the model.
+                const float z = env.ground_mode == 1 ? float(env.ground_elevation) : bounds.min.z - .0001f;
+                const float r = ground::half_size(size.x, size.y, size.z);
                 desired.has_ground = true;
                 desired.ground_xyzw = {c.x, c.y, z, r};
-                desired.ground_catcher = env.ground_shadow_catcher || st.transparent;
+                if (photo) {
+                    desired.ground_catcher = env.ground_shadow_catcher || st.transparent;
+                } else {
+                    // Toon over a transparent film: Cycles' shadow catcher keeps the
+                    // cast shadow. AO's ground shader keeps only the occlusion itself.
+                    desired.ground_catcher = mode == ModeClass::Toon && st.transparent;
+                    desired.ground_shader = variant_shader(VariantKind::Ground, 0, false, Material{});
+                    // Part of the background: no object id, depth or outline.
+                    desired.ground_id = false;
+                }
             }
         }
     }
@@ -1720,6 +2251,10 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
         return;
     }
 
+    // Cycles caches whether the scene has a shadow catcher (it decides the
+    // matte passes) and only re-checks after Object::tag_update; deleting or
+    // creating the ground does not tag it.
+    cs->tag_shadow_catcher_modified();
     if (!room_objects_.empty()) cs->delete_nodes(room_objects_);
     if (!room_geometry_.empty()) cs->delete_nodes(room_geometry_);
     room_objects_.clear();
@@ -1758,7 +2293,9 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
         t.x.w = p.x;
         t.y.w = p.y;
         t.z.w = p.z;
-        place(l, t)->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
+        auto* ob = place(l, t);
+        ob->set_visibility(ccl::PATH_RAY_VISIBILITY_ALL & ~ccl::PATH_RAY_VISIBILITY_CAMERA);
+        ob->set_is_shadow_catcher(true);
     };
     auto axes = [](float3 x, float3 z) {
         const auto y = ccl::normalize(ccl::cross(z, x));
@@ -1826,18 +2363,64 @@ void CyclesBackend::sync_room(const SceneSnapshot& scene, const RenderSettings& 
         Mesh floor;
         floor.positions = {cx - r, cy - r, z, cx + r, cy - r, z, cx + r, cy + r, z, cx - r, cy + r, z};
         floor.indices = {0, 1, 2, 0, 2, 3};
-        auto* ob = place(build_mesh(floor, default_material_), ccl::transform_identity());
+        auto* ob = place(build_mesh(floor, desired.ground_shader ? desired.ground_shader : default_material_),
+                         ccl::transform_identity());
         ground_object_ = ob;
         const bool catcher = desired.ground_catcher;
-        visible_ground_ = !catcher;
+        visible_ground_ = !catcher && desired.ground_id;
         if (visible_ground_) {
             ob->set_pass_id(int(pass_index_.size()) + 1);
             pass_index_dirty_ = true;
         }
+        if (desired.ground_shader) // stylised modes, see sync_objects
+            ob->set_visibility(ccl::PATH_RAY_VISIBILITY_CAMERA | ccl::PATH_RAY_VISIBILITY_SHADOW);
         ob->set_is_shadow_catcher(catcher);
         cs->film->set_use_approximate_shadow_catcher(catcher);
     }
     synced_room_ = std::move(desired);
+}
+
+// The environment branch a mode class uses (sync_environment): switching
+// between classes with the same branch keeps the background shader.
+int env_class(ModeClass m) {
+    switch (m) {
+    case ModeClass::Line: return 1;
+    case ModeClass::Ao: return 2;
+    case ModeClass::Toon: return 3;
+    case ModeClass::Xray: return 4;
+    case ModeClass::Resin: return 5; // its world is white to the camera over a transparent film
+    default: return 0;
+    }
+}
+
+void CyclesBackend::sync_key_light(const SceneSnapshot& scene, const RenderSettings& st, ModeClass mode) {
+    ccl::Scene* cs = session_->scene.get();
+    bool point = false;
+    if (mode == ModeClass::Toon) {
+        // A white light of irradiance 1 with a sharp disc: the toon closures are
+        // scaled for exactly this (cycles_materials.cpp build_mode_graph).
+        const keylight::KeyLight k = keylight::key_light(scene, st.toon_light);
+        point = k.point;
+        sun_->set_strength(point ? ccl::zero_float3() : ccl::make_float3(1, 1, 1));
+        sun_->set_angle(0.0f);
+        sun_->set_cast_shadow(st.shadows);
+        sun_object_->set_tfm(frame_z(ccl::make_float3(float(k.direction[0]), float(k.direction[1]), float(k.direction[2]))));
+        if (point) {
+            // Point lights of radius 0 without normalisation: eval 1/pi over
+            // the squared distance, which the falloff node cancels.
+            key_point_->set_strength(ccl::make_float3(kPi, kPi, kPi));
+            key_point_->set_cast_shadow(st.shadows);
+            key_point_object_->set_tfm(ccl::transform_translate(
+                ccl::make_float3(float(k.position[0]), float(k.position[1]), float(k.position[2]))));
+        }
+    } else {
+        sun_->set_cast_shadow(true); // the other modes control shadows per object
+    }
+    if (!point) key_point_->set_strength(ccl::zero_float3());
+    if (sun_->is_modified()) sun_->tag_update(cs);
+    if (sun_object_->is_modified()) sun_object_->tag_update(cs);
+    if (key_point_->is_modified()) key_point_->tag_update(cs);
+    if (key_point_object_->is_modified()) key_point_object_->tag_update(cs);
 }
 
 void CyclesBackend::sync(const SceneSnapshot& scene, const RenderSettings& st, bool geo, bool mat, bool env) {
@@ -1850,30 +2433,73 @@ void CyclesBackend::sync(const SceneSnapshot& scene, const RenderSettings& st, b
         line_shader_->tag_update(session_->scene.get());
         synced_ao_ = ao;
     }
+    // Soft edges round the material graphs (Photo).
+    const float bevel = mode == ModeClass::Photo && st.soft_edges ? std::clamp(st.edge_radius, 1e-5f, 0.1f) : 0.0f;
+    if (bevel != material_bevel_) {
+        material_bevel_ = bevel;
+        for (auto& [id, ms] : material_shaders_) {
+            set_material_graph(ms.shader, ms.mat, false);
+            if (ms.thin) set_material_graph(ms.thin, ms.mat, true);
+        }
+        set_material_graph(default_material_, Material{}, false);
+    }
+    sync_variants(mode, st);
     std::set<ccl::Shader*> removed_shaders;
     if (first || mat) sync_material_shaders(scene, removed_shaders);
-    if (first || geo || mat || mode_changed || st.shadows != synced_shadows_)
-        sync_objects(scene, mode, st.shadows);
+    const bool objects = first || geo || mat || mode_changed || st.shadows != synced_shadows_ ||
+                         st.surface != synced_surface_;
+    if (objects) sync_objects(scene, st, mode);
     if (!removed_shaders.empty()) {
         // No mesh uses them any more (sync_objects re-keyed every mesh).
         for (ccl::Shader* s : removed_shaders) session_->scene->delete_node(s);
     }
-    const bool line_changed = first || ((mode == ModeClass::Line) != (synced_mode_ == ModeClass::Line));
+    const bool env_changed = first || env_class(mode) != env_class(synced_mode_);
     const auto light = st.mode == RS_MODE_MUTED ? muted_sky() : scene.environment;
     if (first || geo || mat || !same(light, synced_env_) || st.mode != room_settings_.mode ||
         st.lamps != room_settings_.lamps || st.portals != room_settings_.portals ||
-        st.ground != room_settings_.ground || st.shadows != synced_shadows_ || st.transparent != synced_transparent_) {
+        st.ground != room_settings_.ground || st.shadows != synced_shadows_ || st.transparent != synced_transparent_ ||
+        st.surface != room_settings_.surface) {
         sync_room(scene, st);
         room_settings_ = st;
     }
-    if (first || env || line_changed || !same(light, synced_env_) || st.transparent != synced_transparent_) {
+    // Variant shaders nothing uses any more: those of the previous mode or
+    // surface, and those of materials no object uses. The room ground is
+    // rebuilt above whenever its shader would change.
+    if (objects) {
+        ccl::Shader* ground = synced_room_ ? synced_room_->ground_shader : nullptr;
+        for (auto it = variants_.begin(); it != variants_.end();) {
+            if (it->second.gen != variant_gen_ && it->second.shader != ground) {
+                stale_variants_.push_back(it->second.shader);
+                it = variants_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    if (!stale_variants_.empty()) {
+        std::set<ccl::Shader*> dead(stale_variants_.begin(), stale_variants_.end());
+        stale_variants_.clear();
+        session_->scene->delete_nodes(dead);
+    }
+    if (first || env || env_changed || !same(light, synced_env_) || st.transparent != synced_transparent_) {
         session_->scene->background->set_transparent(st.transparent);
-        sync_environment(light, mode);
+        sync_environment(light, mode, transmit_pass_mask(st) != 0);
         synced_env_ = light;
     }
+    sync_key_light(scene, st, mode);
     synced_transparent_ = st.transparent;
     synced_shadows_ = st.shadows;
-    sync_passes(desired_pass_mask(st));
+    synced_surface_ = st.surface;
+    sync_passes(desired_pass_mask(st) | overlay_pass_mask(st) | transmit_pass_mask(st));
+    // Cycles writes depth, normal and object id at the first surface at least
+    // half opaque. X-ray shells are nearly clear but are what the outlines and
+    // depth must follow. So are the outer resin shells: the clearest one (white
+    // glass at the lowest opacity) still holds back 0.5% (cut-outs, fully
+    // clear, still pass them on). Elsewhere glass and cut-outs pass them on
+    // (default).
+    session_->scene->film->set_pass_alpha_threshold(mode == ModeClass::Xray    ? 0.0f
+                                                    : mode == ModeClass::Resin ? 0.004f
+                                                                               : 0.5f);
     sync_integrator(mode, st);
     synced_mode_ = mode;
     synced_once_ = true;

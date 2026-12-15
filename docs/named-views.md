@@ -7,13 +7,14 @@ the .3dm. Recall updates the look while Rhino controls the camera.
 
 | Setting | Stored as |
 | --- | --- |
-| Mode | `Photo`, `Line` or `Muted` |
+| Mode | `Photo`, `Muted`, `Ao`, `Toon`, `Line`, `Sketch`, `Blueprint`, `XRay` or `Resin`. A legacy `Clay` loads as Photo with a clay surface. |
+| Mode style | the mode's own settings, only those that differ from the defaults (see below) |
 | Lighting | `preset` (preset lighting), `rhino` (Rhino sun) or a bundled panorama id (`cloudy`, `midday`, `sunset`, `dusk`, `studio`, `warehouse`) |
 | Preset | preset id, e.g. `golden-hour` |
 | Rotation | panorama rotation, degrees |
 | Time of day | hours |
 | Exposure | EV |
-| Shadows, Transparent sky | flags |
+| Shadows, Transparent background | flags |
 | Max samples, Resolution scale | Advanced values |
 
 The preset, time of day and rotation are stored for every lighting source, so
@@ -57,7 +58,9 @@ Attribute User Text panel does not show them.
   id moves its name entry to the id key.
 - The value is a percent-escaped `key=value` list with a version:
   `v=1;view=Entrance;mode=Clay;preset=golden-hour;lighting=sunset;rotation=135;hour=17.5;ev=-0.7;shadows=0;transparent=1;samples=1024;scale=0.75`.
-  Version 1 ignores unknown keys. Save and Forget refuse unreadable or
+  The mode style follows as further keys, e.g. `;sf=clay;tb=4;bg=ffffff%2Cd5dade`.
+  Version 1 ignores unknown keys, so an older plugin still reads the rest of the
+  record. Save and Forget refuse unreadable or
   unsupported versions, including legacy entries during migration.
 - The plugin writes only when the app sends **Save** or **Forget**, and skips
   the write when the stored value is already identical. Listing, matching,
@@ -89,6 +92,30 @@ session and ignores replies to requests it did not make in that session.
 `RotationDeg` f64, `TimeOfDay` f64, `ExposureEv` f64, `Shadows` bool,
 `TransparentBackground` bool, `MaxSamples` u32 (0 = no limit),
 `ResolutionScale` f64. Non-finite numbers are decode failures.
+
+The mode style rides in the `Mode` string as `Mode?key=value&key=value`, so the
+payload layout and protocol version did not change. A plugin that predates it
+stores and returns the combined string unchanged (a 128-character cap applies;
+the keys are short so that the longest style fits, which a test checks). An app
+that does not know a style key or value skips it and names it on the status line.
+
+| Style key | Values | Default | Modes |
+| --- | --- | --- | --- |
+| `sf` | surface: `material`, `clay`, `layer` | `material` | Photo, AO, Toon, X-ray, Resin |
+| `clay` | sRGB hex `rrggbb`. Not stored in views saved in Resin, which does not use it; a Resin view leaves the current clay colour alone | `efebe4` | with a clay surface, and as the base under a faded colour (not Resin) |
+| `ca` | colour amount (0.1–1): how strongly the material or layer colour shows over the clay colour | `0.5` | AO, Toon with a material or layer surface |
+| `ao` | AO distance, metres (0.05–20), or `auto` | `auto` (from the model's size) | AO, and the overlay |
+| `aos` | AO strength (0.25–4) | `1.2` | AO, and the overlay |
+| `aoo` | `1` = ambient occlusion overlay on | off | Photo, Muted, Toon |
+| `tb` | tone steps (2–5) | `3` | Toon |
+| `key` | key light: `sun`, `camera` | `camera` | Toon, Sketch |
+| `ink` | `1` = ink outlines on | off | Photo, Muted, AO, Resin |
+| `lw` | line weight (0.25–4) | `1` | modes that draw outlines |
+| `gr` | `0` = no generated ground | on | AO, Toon |
+| `soft` | `1` = soft edges on | off | Photo, Resin |
+| `op` | resin opacity (0.05–1). Stored only in views saved in Resin; a view from another mode leaves the current opacity alone | `0.5` | Resin |
+| `rc` | resin colour, sRGB hex `rrggbb`, its own setting apart from `clay`. Stored only in views saved in Resin; a view from another mode leaves the current resin colour alone | `35b8b0` (aqua) | Resin with a clay surface |
+| `bg` | `rrggbb` (solid) or `rrggbb,rrggbb` (gradient, top then bottom) | scene | all; transparent uses the `transparent` flag. A named preset is stored as its colours and is recognised again on load. In Sketch and Blueprint the colour is the sheet |
 
 | Id | Direction | Message | Fields |
 | --- | --- | --- | --- |
